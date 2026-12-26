@@ -1441,24 +1441,10 @@ fn local_governance_command(executable: impl AsRef<std::ffi::OsStr>) -> Command 
 }
 
 fn ran_local_archive_fixture_child(test: &str) -> bool {
-    if !HOSTED_GOVERNANCE_ENV
-        .iter()
-        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
-    {
-        return false;
-    }
-    let output = local_governance_command(std::env::current_exe().expect("fixture test binary"))
-        .args(["--exact", test])
-        .output()
-        .expect("run the local archive fixture independently of hosted event context");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success() && stdout.lines().any(|line| line == "running 1 test"),
-        "{test}: {}\n{stdout}\n{stderr}",
-        output.status
-    );
-    true
+    ran_without_host_git_config(
+        local_governance_command(std::env::current_exe().expect("fixture test binary")),
+        test,
+    )
 }
 
 fn native_governance_archive_projection(root: &std::path::Path) -> Value {
@@ -1589,6 +1575,12 @@ fn ordinary_archive_governance_reports_missing_records_locally_and_at_release() 
         gate_plan::{GatePlanInput, load_manifest, plan_gate_route},
         parity_inputs::PARITY_PAGES,
     };
+
+    if ran_local_archive_fixture_child(
+        "archive_and_lineage::ordinary_archive_governance_reports_missing_records_locally_and_at_release",
+    ) {
+        return;
+    }
 
     let id = "WI-918025-v9-8-7-ordinary-release";
     let prior = "WI-918026-prior-cycle";

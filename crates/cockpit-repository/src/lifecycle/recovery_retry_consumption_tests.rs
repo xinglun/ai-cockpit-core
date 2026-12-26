@@ -1071,6 +1071,9 @@ fn process_exit_selects_only_committed_verification_outcomes() {
             runtime
         };
         let (receipt, snapshot) = publication_receipt(&root, ID, &runtime);
+        if let Some(directory) = std::env::var_os(PUBLICATION_BASELINE) {
+            write_publication_baseline(&root, ID, &runtime, Path::new(&directory));
+        }
         let point = match cut.to_str().unwrap() {
             "prepared" => PublicationPoint::Prepared,
             "evidence" => {
@@ -1095,10 +1098,10 @@ fn process_exit_selects_only_committed_verification_outcomes() {
         let root = dir.path();
         prepare_publication(root, ID, &runtime);
         let read = || crate::outcome_render_input_with_runtime(root, ID, &runtime);
-        let before = read().expect("original Outcome");
         let summary = root.join(format!(".ai/work-items/active/{ID}.summary.json"));
-        let original_summary = fs::read(&summary).unwrap();
-        exit_record_process(root, cut);
+        let baseline = exit_record_process(root, cut);
+        let before = baseline.outcome();
+        let original_summary = baseline.record("summary.json");
         let evidence = root.join(format!(".ai/evidence/{ID}.verification.json"));
         assert_eq!(evidence.try_exists().unwrap(), cut != "prepared");
         if cut != "committed" {
@@ -1142,7 +1145,7 @@ fn process_exit_selects_only_committed_verification_outcomes() {
             assert_eq!(status.unwrap().evidence_freshness.state, "missing");
         }
         match cut {
-            "prepared" => assert_eq!(read().unwrap().outcome, before.outcome),
+            "prepared" => assert_eq!(read().unwrap().outcome, before),
             "evidence" => {
                 for error in [
                     read().unwrap_err(),
@@ -1161,7 +1164,7 @@ fn process_exit_selects_only_committed_verification_outcomes() {
             }
             _ => {
                 let after = read().unwrap();
-                assert_ne!(before.outcome.state, after.outcome.state);
+                assert_ne!(before.state, after.outcome.state);
                 assert_eq!(
                     after.outcome.state,
                     cockpit_protocol::OutcomeState::Verified
@@ -1184,10 +1187,9 @@ fn interrupted_first_verification_recovers_at_the_normal_entry() {
     let root = dir.path();
     let runtime = publication_runtime();
     prepare_publication(root, id, &runtime);
-    let before = crate::outcome_render_input_with_runtime(root, id, &runtime).unwrap();
-    exit_record_process(root, "partial");
+    let baseline = exit_record_process(root, "partial");
     let recovered = crate::outcome_render_input_with_runtime(root, id, &runtime).unwrap();
-    assert_eq!(recovered.outcome, before.outcome);
+    assert_eq!(recovered.outcome, baseline.outcome());
     let (receipt, snapshot) = publication_receipt(root, id, &runtime);
     record_verification_with_runtime(root, id, &receipt, &runtime, &snapshot).unwrap();
     assert_eq!(
@@ -1269,8 +1271,15 @@ fn interrupted_report_set_selects_one_complete_generation() {
             ]
             .map(|path| fs::read(path).unwrap())
         };
-        let old = files();
-        exit_record_process(root, cut);
+        let baseline = exit_record_process(root, cut);
+        let old = [
+            "verification.json",
+            "summary.json",
+            "outcome.json",
+            "task-report.json",
+            "task-report.md",
+        ]
+        .map(|record| baseline.record(record));
         let physical = files();
         let changed = physical
             .iter()
@@ -2299,11 +2308,106 @@ fn retry_decision_process_exit_and_resubmission() {
 }
 
 #[cfg(target_os = "linux")]
-fn exit_record_process(root: &Path, cut: &str) {
+const PUBLICATION_BASELINE: &str = "COCKPIT_TEST_VERIFICATION_PUBLICATION_BASELINE";
+
+/// What the repository held when the interrupted process began to publish.
+/// The verification that precedes publication durably records its processes in
+/// the Summary, so records read before that run are not what recovery restores.
+#[cfg(target_os = "linux")]
+struct PublicationBaseline(tempfile::TempDir);
+
+#[cfg(target_os = "linux")]
+impl PublicationBaseline {
+    fn record(&self, name: &str) -> Vec<u8> {
+        fs::read(self.0.path().join(name)).expect(name)
+    }
+
+    fn outcome(&self) -> cockpit_protocol::OutcomeV2 {
+        serde_json::from_slice(&self.record("rendered-outcome")).expect("baseline Outcome")
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn publication_records(root: &Path, id: &str) -> [(&'static str, std::path::PathBuf); 5] {
+    let active = root.join(".ai/work-items/active");
+    let record = |name: &'static str| (name, active.join(format!("{id}.{name}")));
+    [
+        (
+            "verification.json",
+            root.join(format!(".ai/evidence/{id}.verification.json")),
+        ),
+        record("summary.json"),
+        record("outcome.json"),
+        record("task-report.json"),
+        record("task-report.md"),
+    ]
+}
+
+#[cfg(target_os = "linux")]
+fn write_publication_baseline(root: &Path, id: &str, runtime: &RuntimeContext, directory: &Path) {
+    for (name, path) in publication_records(root, id) {
+        if path.try_exists().expect("record presence") {
+            fs::copy(path, directory.join(name)).expect("baseline record");
+        }
+    }
+    let rendered = crate::outcome_render_input_with_runtime(root, id, runtime)
+        .expect("Outcome before publication");
+    fs::write(
+        directory.join("rendered-outcome"),
+        serde_json::to_vec(&rendered.outcome).expect("Outcome JSON"),
+    )
+    .expect("baseline Outcome");
+}
+
+/// The verification that precedes publication may only record its processes in
+/// the Summary. Every other record must still be what it was before that run.
+#[cfg(target_os = "linux")]
+fn assert_verification_only_recorded_processes(
+    earlier: &[(&str, Option<Vec<u8>>)],
+    baseline: &PublicationBaseline,
+) {
+    let without_process_record = |bytes: &[u8]| {
+        let mut summary: serde_json::Value = serde_json::from_slice(bytes).expect("Summary JSON");
+        let fields = summary.as_object_mut().expect("Summary object");
+        fields.remove("processCleanup");
+        fields.remove("updatedAt");
+        summary
+    };
+    for (name, before) in earlier {
+        let path = baseline.0.path().join(name);
+        let after = path
+            .try_exists()
+            .expect("record presence")
+            .then(|| fs::read(path).expect("baseline record"));
+        if *name == "summary.json" {
+            assert_eq!(
+                after.as_deref().map(without_process_record),
+                before.as_deref().map(without_process_record),
+                "{name}"
+            );
+        } else {
+            assert_eq!(&after, before, "{name}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn exit_record_process(root: &Path, cut: &str) -> PublicationBaseline {
+    let earlier = publication_records(root, "WI-PUBLICATION-EXIT").map(|(name, path)| {
+        let bytes = path
+            .try_exists()
+            .expect("record presence")
+            .then(|| fs::read(path).expect("earlier record"));
+        (name, bytes)
+    });
+    let baseline = PublicationBaseline(tempfile::tempdir().expect("baseline directory"));
     let output = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "lifecycle::recovery_retry_consumption_tests::process_exit_selects_only_committed_verification_outcomes", "--nocapture"])
-            .current_dir(root).env("COCKPIT_TEST_VERIFICATION_PUBLICATION_CUT", cut).output().unwrap();
+            .current_dir(root).env("COCKPIT_TEST_VERIFICATION_PUBLICATION_CUT", cut)
+            .env(PUBLICATION_BASELINE, baseline.0.path()).output().unwrap();
     assert_eq!(output.status.code(), Some(73), "{cut}: {output:?}");
+    assert_verification_only_recorded_processes(&earlier, &baseline);
+    baseline
 }
 
 #[cfg(target_os = "linux")]

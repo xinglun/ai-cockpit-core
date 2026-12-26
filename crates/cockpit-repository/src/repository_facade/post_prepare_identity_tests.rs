@@ -167,6 +167,7 @@ fn revoked_task_cannot_spawn_the_cache_drift_fallback() {
     .unwrap();
     super::checkpoint_work_item_with_caller(&root, wi, &runtime, Some(&caller)).unwrap();
     request.work_item_id = Some(wi.into());
+    request.base_commit = crate::declared_verification_fixture::declared_base_revision(&root, wi);
     request.runtime_digest = runtime.runtime_digest.to_string();
     let frozen_plan = crate::declared_verification_fixture::freeze_declared_plan(
         &root,

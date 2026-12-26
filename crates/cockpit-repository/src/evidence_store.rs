@@ -33,6 +33,18 @@ struct ReceiptStoreIndex {
     receipts: BTreeMap<String, String>,
 }
 
+/// Releases the receipt index lock when it goes out of scope. Closing the file
+/// is not enough on Unix: a child that another thread has forked but not yet
+/// replaced holds a duplicate of the handle, and the lock stays with it.
+struct ReceiptIndexLock(fs::File);
+
+impl Drop for ReceiptIndexLock {
+    fn drop(&mut self) {
+        // A failed release still ends when the last handle closes.
+        let _ = self.0.unlock();
+    }
+}
+
 pub fn load_reusable_receipt(
     root: &Path,
     binding: &ReceiptStoreBinding,
@@ -102,6 +114,7 @@ pub(super) fn load_reusable_receipt_after_lock_open(
             return Ok(unavailable_receipt("index_unreadable", 0));
         }
     }
+    let _lock = ReceiptIndexLock(lock);
     #[cfg(windows)]
     match read_optional_cap_file_nofollow_bounded(
         &reuse,
@@ -305,6 +318,7 @@ pub fn persist_reusable_receipt(
             std::fs::TryLockError::Error(source) => source,
         },
     })?;
+    let _lock = ReceiptIndexLock(lock);
 
     let receipt_name = receipt_file_name(&receipt.receipt_id);
     let receipt_path = receipts_path.join(&receipt_name);
@@ -959,6 +973,26 @@ fn replace_cap_entry(
         Err(std::io::Error::last_os_error())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod receipt_index_lock_tests {
+    use super::ReceiptIndexLock;
+
+    #[test]
+    fn dropping_the_lock_releases_it_while_a_duplicate_handle_survives() {
+        let directory = tempfile::tempdir().expect("lock directory");
+        let path = directory.path().join("index.lock");
+        let held = std::fs::File::create(&path).expect("lock file");
+        let duplicate = held.try_clone().expect("duplicate handle");
+        held.try_lock().expect("exclusive lock");
+        drop(ReceiptIndexLock(held));
+        std::fs::File::open(&path)
+            .expect("independent handle")
+            .try_lock()
+            .expect("released lock");
+        drop(duplicate);
     }
 }
 

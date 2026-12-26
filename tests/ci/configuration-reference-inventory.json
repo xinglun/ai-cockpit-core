@@ -331,6 +331,7 @@
   {"path":"crates/cockpit-repository/tests/rule_publication/local_git_custody.rs","family":"Git and temporary environment","occurrences":3,"sha256":"9e40837b2ed88395e1647b441528709911b26918ed75ed0d64145adb047bc4ad"},
   {"path":"crates/cockpit-repository/tests/status_projection/archive_and_lineage.rs","family":"Git and temporary environment","occurrences":1,"sha256":"83ef00c1cf874564015188a80f63a82313ca4aa80ad33421119dc555f4de69b0"},
   {"path":"crates/cockpit-repository/tests/support/configured_object_rule_checkout.rs","family":"Git and temporary environment","occurrences":4,"sha256":"f5a98be04dd95dfe52b701897850718bf57835c334c2753f3a1d267fb16ee27b"},
+  {"path":"crates/cockpit-repository/tests/support/host_git_config.rs","family":"Git and temporary environment","occurrences":2,"sha256":"b8e1638050992c627b6178f3429d264d963f1f30f209ea15e3a719c56fe655b6"},
   {"path":"crates/cockpit-repository/tests/task_authorization.rs","family":"Git and temporary environment","occurrences":1,"sha256":"bf33e0f91ee646d80d48b02252c54414360f492445cf1c9ee40a3455e1da9fd7"},
   {"path":"crates/cockpit-repository/tests/task_authorization.rs","family":"time budget","occurrences":1,"sha256":"d47b8661897793da6058f9986d6a35160b1b3821ad84e39e748dbd55dff3af3d"},
   {"path":"crates/cockpit-repository/tests/verification_context.rs","family":"Git and temporary environment","occurrences":1,"sha256":"909fe64eaf4a32cb28fc792ebd7f75edeb57141a04208254b11d68783ac4a571"},

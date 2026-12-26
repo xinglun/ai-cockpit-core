@@ -1853,6 +1853,9 @@ use crate as repository;
 #[path = "../tests/support/declared_verification_fixture.rs"]
 mod declared_verification_fixture;
 #[cfg(test)]
+#[path = "../tests/support/host_git_config.rs"]
+mod host_git_config;
+#[cfg(test)]
 mod native_test_verification_fixture;
 #[cfg(test)]
 #[path = "../tests/support/unbound_verification_fixture.rs"]

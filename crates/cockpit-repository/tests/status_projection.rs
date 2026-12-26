@@ -28,6 +28,9 @@ use std::{
 
 #[path = "support/declared_verification_fixture.rs"]
 mod declared_verification_fixture;
+#[path = "support/host_git_config.rs"]
+mod host_git_config;
+use host_git_config::ran_without_host_git_config;
 
 include!("status_projection/status_index.rs");
 

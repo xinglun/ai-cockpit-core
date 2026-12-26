@@ -1630,18 +1630,35 @@ mod tests {
 
     #[test]
     fn verified_resource_archive_in_a_pull_request_awaits_finalization() {
-        assert_resource_archive_lifecycle(false);
+        without_host_git_config(
+            "verified_resource_archive_in_a_pull_request_awaits_finalization",
+            || assert_resource_archive_lifecycle(false),
+        );
     }
 
     #[test]
     fn published_conditional_ledger_is_valid_during_review_and_after_resource_close() {
-        assert_resource_archive_lifecycle(true);
+        without_host_git_config(
+            "published_conditional_ledger_is_valid_during_review_and_after_resource_close",
+            || assert_resource_archive_lifecycle(true),
+        );
     }
 
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_checkout_alias_proves_the_same_closed_archive_without_following_repo_links() {
-        assert_resource_archive_lifecycle_at(false, Some(Path::new("/var/tmp")));
+        without_host_git_config(
+            "macos_checkout_alias_proves_the_same_closed_archive_without_following_repo_links",
+            || assert_resource_archive_lifecycle_at(false, Some(Path::new("/var/tmp"))),
+        );
+    }
+
+    fn without_host_git_config(test: &str, case: impl FnOnce()) {
+        let child = std::process::Command::new(std::env::current_exe().expect("test binary"));
+        let test = format!("promotion_selection::hosted_archive::tests::{test}");
+        if !crate::host_git_config::ran_without_host_git_config(child, &test) {
+            case();
+        }
     }
 
     fn assert_resource_archive_lifecycle(separate_context: bool) {
@@ -1936,6 +1953,11 @@ mod tests {
                 assert!(crate::pending_parity::proves_local_unfinalized_checkout(
                     &root, id, &context, &base,
                 ));
+                git(&["config", "filter.tripwire.clean", "must-not-start"]);
+                assert!(!crate::pending_parity::proves_local_unfinalized_checkout(
+                    &root, id, &context, &base,
+                ));
+                git(&["config", "--unset", "filter.tripwire.clean"]);
             } else {
                 assert!(
                     historical_report["findings"]
