@@ -53,3 +53,5 @@ restriction = "deny"
 这条路径要发布的任何规则变更都先等待决定，包括第一条规则、新增和收紧。提交时把当前规则和拟议规则记录到 `.ai/decisions/<work-item>.rule-change.json`，返回 `awaiting_approval`，不发布任何内容，WI 状态显示需要人类决定。Agent 到此停止。项目规则负责人用 `ai-cockpit work-item rule-change-decision --repo <path> --id <work-item> --request <request> --human-decision approve_rule_change --actor <name> --authority-source <source> --reason <reason>`（或 `reject_rule_change`）记录指示；批准后再次提交未改动的规则。一个决定只对应针对某个分支顶端的一次确切变更，被拒绝的请求不会复活。
 
 保证范围分两层。在 AI Cockpit 自身的提交入口内，没有针对该确切变更的批准记录，就不会生成或发送规则提交。入口之外没有保证：决定是自行声明的（`independentApprovalVerified:false`），持有 Git 凭据的任何人（包括 Agent）都可以记录它或直接推送远端。Agent 不得凭自己的判断记录决定。
+
+推送 Work Item 分支本身，见[发布 Work Item 分支](branch-publication.zh-CN.md)。

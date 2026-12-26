@@ -1,0 +1,33 @@
+---
+author: Ray
+title: 发布 Work Item 分支
+description: 受管分支发布入口检查什么，以及管不到什么。
+audience: [maintainer]
+status: current
+authority: translation
+canonical: docs/reference/branch-publication.md
+verificationGate: docs_acceptance
+---
+
+# 发布 Work Item 分支
+
+**当前源码的边界。** 下文描述当前源码中的实现，不代表已安装的版本或已连接的工具一定支持。
+
+`ai-cockpit work-item publish-branch --repo <工作区> --id <work-item>` 把当前已提交的分支推送一次。MCP 工具 `work_item_publish_branch` 行为相同，并要求 `apply=true`。
+
+## 推送时检查什么
+
+- Work Item 是普通（非委托）且活动中的 WI，Contract 已授权并打过检查点，没有正在等待决定的规则变更。
+- 当前分支不是开发基线，自 merge base 以来改动的每个路径都在 Contract 范围内。
+- 开发基线上的现行项目规则允许向配置的目标发布。没有项目规则的仓库不增加限制。
+- 发送前立即重新确认精确的提交、规则和目标。推送是带 lease 保护的快进推送，目标为本地或规范 SSH 远端，不使用仓库的 hook 和配置。
+
+结果为 `refused`（未发送）、`awaiting_approval`、`published` 或 `unconfirmed`。遇到 `unconfirmed` 时重跑同一命令回读远端。
+
+## 规则要求复核时
+
+Agent 停下来，把请求展示给负责人。负责人用 `work-item branch-publication-decision` 记录决定，参数为 `--request`、`--human-decision approve_branch_publication` 或 `reject_branch_publication`、`--actor`、`--authority-source`、`--reason`。MCP 不能记录决定。一个决定只覆盖一组提交、目标和规则；新提交需要重新决定。
+
+## 保证等级
+
+检查只适用于经过本入口的推送。任何持有 Git 凭据的人（包括 Agent）都可以直接推送或记录决定，因此报告写明 `otherRemoteAccess:not_controlled`、`approval:self_declared`、`independentApprovalVerified:false`。限制远端本身是托管服务的职责。

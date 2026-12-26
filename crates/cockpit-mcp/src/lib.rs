@@ -211,6 +211,7 @@ tools! {
     DelegatedEvidenceList => ("delegated_evidence_list", "List repository-bound provider evidence receipts.", Boundary::OBSERVED),
     RepositoryObserve => ("repository_observe", "Observe repository facts and profile evolution without governance writes.", Boundary::OBSERVED),
     ProjectRuleSubmit => ("project_rule_submit", "Check and submit the exact staged rule for an ordinary Work Item to its exact configured local or canonical SSH Git destination. This writes Git state; requires apply=true.", Boundary::covered(Effect::Execution, "ordinary exact rule submission", "ci_hci_declared_rule_review_execution", "crates/cockpit-repository/tests/formal/ordinary_rule_submission_scope.rs")),
+    WorkItemPublishBranch => ("work_item_publish_branch", "Check the current Work Item, project rules and contract scope, then push the exact committed branch once to its exact configured local or canonical SSH Git destination. A rule requiring review waits for the responsible person, whose decision cannot be recorded through this tool. This writes remote Git state; requires apply=true.", Boundary::covered(Effect::Execution, "exact committed branch publication", "ci_hci_declared_rule_review_execution", "crates/cockpit-core/tests/formal/branch_publication.rs")),
     GitlabMergeObserve => (OBSERVE_TOOL, OBSERVE_ABOUT, Boundary::OBSERVED),
     CapabilityShow => ("capability_show", "Show Runtime- and repository-bound capability truth, or a deterministic read-only interface description.", Boundary::OBSERVED),
     Preflight => ("preflight", "Evaluate and explicitly persist preflight for a repository-relative Contract; repeated identical input is idempotent and the response lists changedPaths.", Boundary::covered(Effect::Governance, "committed preflight checklist", "ci_hci_execution_checklist_preparation", "crates/cockpit-repository/tests/formal/execution_checklist_preparation.rs")),
@@ -644,6 +645,10 @@ fn handle_request_for_repo_with_cleanup_discovery(
                 repo, work_item, runtime, false,
             )
         }),
+        ToolCall::WorkItemPublishBranch(work_item) => require_compatible(repo, runtime).map(|_| {
+            cockpit_repository::governance::branch_publication::publish_work_item_branch(repo, work_item)
+                .report()
+        }),
         ToolCall::GitlabMergeObserve(iid) => {
             require_compatible(repo, runtime).map(|_| observe_host_merge(repo, iid, gitlab_host))
         }
@@ -1068,7 +1073,8 @@ fn handle_request_for_repo_with_cleanup_discovery(
             if let Some(prompt) = activation_recovery_prompt {
                 content.push(json!({"type":"text","text":prompt}));
             }
-            let is_error = (name == "project_rule_submit" && value["state"] != "published")
+            let is_error = (matches!(name, "project_rule_submit" | "work_item_publish_branch")
+                && value["state"] != "published")
                 || (name == "work_item_ordinary_cleanup" && value["result"]["state"] != "verified")
                 || (name == "work_item_composition"
                     && cockpit_repository::composition_invocation_refused(&value));

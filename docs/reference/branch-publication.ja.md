@@ -1,0 +1,33 @@
+---
+author: Ray
+title: Work Item ブランチの公開
+description: 管理されたブランチ公開の入口が確認する内容と、制御できない範囲。
+audience: [maintainer]
+status: current
+authority: translation
+canonical: docs/reference/branch-publication.md
+verificationGate: docs_acceptance
+---
+
+# Work Item ブランチの公開
+
+**現在のソースの範囲。** 以下はリポジトリ内の実装の説明であり、インストール済みのリリースや接続中のツールが対応していることを意味しません。
+
+`ai-cockpit work-item publish-branch --repo <checkout> --id <work-item>` は、コミット済みの現在のブランチを一度だけ push します。MCP ツール `work_item_publish_branch` も同じ動作で、`apply=true` が必要です。
+
+## push の時点で確認すること
+
+- Work Item が通常（委任ではない）かつ進行中で、Contract が承認され checkpoint 済みであり、判断待ちのルール変更がないこと。
+- 現在のブランチが開発ベースではなく、merge base 以降に変更した全パスが Contract の範囲内であること。
+- 開発ベースにある現行のプロジェクトルールが、設定された送信先への公開を許可していること。ルールのないリポジトリでは制限は追加されません。
+- 送信直前にコミット、ルール、送信先を再確認します。push は lease で保護した fast-forward で、送信先はローカルまたは正規の SSH リモートです。リポジトリの hook と設定は使いません。
+
+結果は `refused`（未送信）、`awaiting_approval`、`published`、`unconfirmed` のいずれかです。`unconfirmed` の場合は同じコマンドを再実行してリモートを読み戻します。
+
+## ルールがレビューを要求する場合
+
+Agent は停止して、責任者に要求内容を示します。責任者は `work-item branch-publication-decision` に `--request`、`--human-decision approve_branch_publication` または `reject_branch_publication`、`--actor`、`--authority-source`、`--reason` を指定して判断を記録します。MCP からは記録できません。判断はコミット、送信先、ルールの一組だけに有効で、新しいコミットには改めて必要です。
+
+## 保証レベル
+
+確認はこの入口を通る push にだけ適用されます。Git の認証情報を持つ者は Agent を含め、直接 push することも判断を記録することもできます。そのため報告には `otherRemoteAccess:not_controlled`、`approval:self_declared`、`independentApprovalVerified:false` と記載します。リモート側の制限はホスティングサービスの役割です。

@@ -675,6 +675,10 @@ fn submit_project_rule_uses_configured_ssh_and_one_attempt() {
 }
 
 fn call_submission_mcp(repo: &Path, arguments: serde_json::Value) -> serde_json::Value {
+    call_mcp_tool(repo, "project_rule_submit", arguments)
+}
+
+fn call_mcp_tool(repo: &Path, name: &str, arguments: serde_json::Value) -> serde_json::Value {
     use std::io::Write;
     let mut child = Command::new(crate::stable_fixture_cli::path())
         .args(["mcp", "--repo"])
@@ -689,7 +693,7 @@ fn call_submission_mcp(repo: &Path, arguments: serde_json::Value) -> serde_json:
     for request in [
         serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"rule-fixture","version":"1"}}}),
         serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-        serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"project_rule_submit","arguments":arguments}}),
+        serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":name,"arguments":arguments}}),
     ] {
         writeln!(input, "{request}").unwrap();
     }
@@ -705,7 +709,7 @@ fn call_submission_mcp(repo: &Path, arguments: serde_json::Value) -> serde_json:
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .find(|frame| frame["id"] == 2)
-        .expect("project rule MCP response")["result"]
+        .expect("MCP tool response")["result"]
         .clone()
 }
 

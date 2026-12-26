@@ -140,6 +140,11 @@ impl Publication {
         (!tip.is_empty()).then_some(tip)
     }
 
+    fn publish_mcp(&self, apply: bool) -> Value {
+        let arguments = serde_json::json!({"workItemId": WI, "apply": apply});
+        call_mcp_tool(&self.linked, "work_item_publish_branch", arguments)
+    }
+
     fn refused_for(&self, reason: &str) -> Value {
         let (ok, report) = self.publish();
         assert!(!ok, "{report}");
@@ -200,7 +205,11 @@ fn a_review_rule_waits_for_a_decision_on_the_exact_commit() {
     let (ok, waiting) = case.publish();
     assert!(!ok && waiting["state"] == "awaiting_approval", "{waiting}");
     let request = waiting["request"].as_str().unwrap().to_owned();
-    assert_eq!(case.publish().1["request"], request.as_str());
+    let refused = case.publish_mcp(false);
+    assert_eq!(refused["isError"], true, "{refused}");
+    let held = case.publish_mcp(true);
+    assert_eq!(held["isError"], true, "{held}");
+    assert_eq!(held["structuredContent"]["request"], request.as_str());
     assert_eq!(case.remote_tip(), None);
     let status = success(&case.linked, &["work-item", "status", "--id", WI, "--json"]);
     assert!(
@@ -218,8 +227,9 @@ fn a_review_rule_waits_for_a_decision_on_the_exact_commit() {
             .status
             .success()
     );
-    let (ok, report) = case.publish();
-    assert!(ok, "{report}");
+    let sent = case.publish_mcp(true);
+    assert_eq!(sent["isError"], false, "{sent}");
+    assert_eq!(sent["structuredContent"]["state"], "published", "{sent}");
     assert_eq!(case.remote_tip().as_deref(), Some(first.as_str()));
 
     // The approval covered one commit only.

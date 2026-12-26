@@ -53,3 +53,5 @@ restriction = "deny"
 この経路が公開するルール変更は、最初のルール、追加、厳格化を含め、すべて先に判断を待ちます。提出時に現行ルールと提案ルールを `.ai/decisions/<work-item>.rule-change.json` に記録して `awaiting_approval` を返し、何も公開せず、WI の状態には人の判断が必要と表示されます。Agent はそこで停止します。プロジェクトルールの責任者は `ai-cockpit work-item rule-change-decision --repo <path> --id <work-item> --request <request> --human-decision approve_rule_change --actor <name> --authority-source <source> --reason <reason>`（または `reject_rule_change`）で指示を記録し、承認後に変更していないルールを再提出します。一つの判断は、あるブランチ先端に対する一つの正確な変更だけに対応し、却下した要求は復活しません。
 
 保証の範囲は二つに分かれます。AI Cockpit 自身の提出入口では、その正確な変更に対する承認記録がなければ、ルールのコミットは作成も送信もされません。入口の外は保証しません。判断は自己申告であり（`independentApprovalVerified:false`）、Git の認証情報を持つ者は Agent を含め、判断を記録することも、リモートへ直接 push することもできます。Agent は自分の判断で決定を記録してはいけません。
+
+Work Item ブランチ自体の push については [Work Item ブランチの公開](branch-publication.ja.md) を参照してください。

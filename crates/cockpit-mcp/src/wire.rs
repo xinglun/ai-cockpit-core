@@ -20,6 +20,7 @@ pub(super) enum ToolCall<'a> {
     Status,
     RepositoryObserve,
     ProjectRuleSubmit(&'a str),
+    WorkItemPublishBranch(&'a str),
     GitlabMergeObserve(std::num::NonZeroU64),
     CapabilityShow {
         surface: Option<&'a str>,
@@ -101,6 +102,7 @@ impl ToolCall<'_> {
             Self::Status => ToolName::Status,
             Self::RepositoryObserve => ToolName::RepositoryObserve,
             Self::ProjectRuleSubmit(_) => ToolName::ProjectRuleSubmit,
+            Self::WorkItemPublishBranch(_) => ToolName::WorkItemPublishBranch,
             Self::GitlabMergeObserve(..) => ToolName::GitlabMergeObserve,
             Self::CapabilityShow { .. } => ToolName::CapabilityShow,
             Self::KnowledgeQuery(..) => ToolName::KnowledgeQuery,
@@ -270,6 +272,15 @@ pub(super) fn decode_tool_arguments(
             Ok(DecodedTool {
                 caller: None,
                 call: ToolCall::ProjectRuleSubmit(require_string(object, "workItemId", name)?),
+            })
+        }
+        ToolName::WorkItemPublishBranch => {
+            if object.get("apply").and_then(Value::as_bool) != Some(true) {
+                return Err("work_item_publish_branch requires explicit apply=true".into());
+            }
+            Ok(DecodedTool {
+                caller: None,
+                call: ToolCall::WorkItemPublishBranch(require_string(object, "workItemId", name)?),
             })
         }
         ToolName::WorkItemGet | ToolName::WorkItemValidate => {
@@ -1331,6 +1342,10 @@ mod tests {
             (
                 ToolName::ProjectRuleSubmit,
                 json!({"workItemId":"WI-RULE","apply":true}),
+            ),
+            (
+                ToolName::WorkItemPublishBranch,
+                json!({"workItemId":id,"apply":true}),
             ),
             (ToolName::WorkItemList, json!({})),
             (ToolName::GitlabMergeObserve, json!({(OBSERVE_IID):7})),
