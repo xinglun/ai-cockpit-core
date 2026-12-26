@@ -458,6 +458,14 @@ fn observe_reports_unverified_operation_assurance_without_claiming_a_timestamp()
         })
         .collect();
     assert_eq!(
+        value["managedEntries"][0]["mcpTool"],
+        "work_item_publish_branch"
+    );
+    assert_eq!(
+        value["managedEntries"][0]["otherRemoteAccess"],
+        "not_controlled"
+    );
+    assert_eq!(
         value["operationAssurance"],
         serde_json::json!({"schemaVersion": 1, "operations": expected})
     );

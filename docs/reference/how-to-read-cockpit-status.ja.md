@@ -80,6 +80,8 @@ CLI の `observe` と MCP の `repository_observe` の出力には、既存の
 レポート作成日時や Work Item の緑表示は操作の保証を意味しない。
 これは読み取り専用の観測であり、操作を実行するための許可ではない。
 
+どちらの出力にも `managedEntries` が含まれます。送信の時点で操作を確認する製品側の入口で、現在はブランチ公開とプロジェクトルールの提出です。確認がその入口にのみ有効であること（`otherRemoteAccess: not_controlled`）と、記録された判断が自己申告であることを各項目に示します。上記のホスト保証レベルは変わりません。
+
 ## 言語と adopter への継承
 
 Runtime が生成する見出し、marker、status、summary、unknown code、recovery hint は `AI_COCKPIT_LANGUAGE`（または adapter の言語）に従います。

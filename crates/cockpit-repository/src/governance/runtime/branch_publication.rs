@@ -12,6 +12,7 @@ use super::rule_approval::{
     RuleApprovalError, complete_decision, read_decision_record, rule_change_awaiting,
     write_decision_record,
 };
+use crate::governance::assurance_projection::BRANCH_PUBLICATION_ENTRY;
 use cockpit_core::{
     Digest,
     governance::{
@@ -117,12 +118,7 @@ impl BranchPublicationOutcome {
                 "next": "The push ran once and its result is not established. Run the same command again to read it back; do not push by another route.",
             }),
         };
-        report["assurance"] = serde_json::json!({
-            "managedEntry": "checked_at_push",
-            "otherRemoteAccess": "not_controlled",
-            "approval": "self_declared",
-            "independentApprovalVerified": false,
-        });
+        report["assurance"] = serde_json::json!(BRANCH_PUBLICATION_ENTRY);
         report
     }
 }

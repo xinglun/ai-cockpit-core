@@ -79,6 +79,8 @@ CLI 的 `observe` 与 MCP 的 `repository_observe` 输出在原有
 报告生成时间及 Work Item 绿灯不代表操作已经得到保证。
 这是只读观测，不代表获得执行操作的授权。
 
+两个入口还返回 `managedEntries`：在发送点检查操作的产品入口，目前是分支发布和项目规则提交。每一项都写明检查只对该入口有效（`otherRemoteAccess: not_controlled`），记录的决定是自我声明的。它不改变上面的宿主保证等级。
+
 ## 语言与 adopter 继承
 
 Runtime 生成的标题、标记、状态、摘要、unknown code 和恢复提示遵循 `AI_COCKPIT_LANGUAGE`（或 adapter

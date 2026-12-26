@@ -98,6 +98,12 @@ host evidence, the row is unverified and the basis and time are `null`; the
 report time or a green Work Item does not establish an operation guarantee.
 This is a read-only observation, not authorization to perform an operation.
 
+Both surfaces also include `managedEntries`: the product entries that check an
+operation at the point of sending, currently branch publication and project-rule
+submission. Each states that the check holds for that entry only
+(`otherRemoteAccess: not_controlled`) and that recorded decisions are
+self-declared. It does not change the host grades above.
+
 ## Language and adopter inheritance
 
 Runtime-generated headings, markers, statuses, summaries, unknown codes, and

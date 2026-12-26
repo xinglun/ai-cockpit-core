@@ -52,6 +52,41 @@ pub struct OperationAssuranceProjection {
     operations: [OperationAssuranceRow; 5],
 }
 
+/// What one product entry guarantees. It holds for calls through that entry
+/// only and never describes the host or the remote around it.
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedEntryAssurance {
+    pub operation: &'static str,
+    pub command: &'static str,
+    pub mcp_tool: &'static str,
+    pub managed_entry: &'static str,
+    pub other_remote_access: &'static str,
+    pub approval: &'static str,
+    pub independent_approval_verified: bool,
+}
+
+const fn git_entry(command: &'static str, mcp_tool: &'static str) -> ManagedEntryAssurance {
+    ManagedEntryAssurance {
+        operation: "publish",
+        command,
+        mcp_tool,
+        managed_entry: "checked_at_push",
+        other_remote_access: "not_controlled",
+        approval: "self_declared",
+        independent_approval_verified: false,
+    }
+}
+
+pub const BRANCH_PUBLICATION_ENTRY: ManagedEntryAssurance =
+    git_entry("work-item publish-branch", "work_item_publish_branch");
+const RULE_SUBMISSION_ENTRY: ManagedEntryAssurance =
+    git_entry("submit-project-rule", "project_rule_submit");
+
+pub fn managed_entry_assurance() -> [ManagedEntryAssurance; 2] {
+    [BRANCH_PUBLICATION_ENTRY, RULE_SUBMISSION_ENTRY]
+}
+
 pub fn observed_operation_assurance() -> OperationAssuranceProjection {
     let evidence = HostEvidence::Unverified;
     let operations = [

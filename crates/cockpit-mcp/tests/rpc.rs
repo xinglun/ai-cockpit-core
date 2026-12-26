@@ -2967,6 +2967,14 @@ fn repository_observe_accepts_the_attached_profile_wrapper() {
         })
         .collect();
     assert_eq!(
+        response["result"]["structuredContent"]["managedEntries"][0]["mcpTool"],
+        "work_item_publish_branch"
+    );
+    assert_eq!(
+        response["result"]["structuredContent"]["managedEntries"][0]["otherRemoteAccess"],
+        "not_controlled"
+    );
+    assert_eq!(
         response["result"]["structuredContent"]["operationAssurance"],
         serde_json::json!({"schemaVersion": 1, "operations": expected})
     );

@@ -1792,6 +1792,7 @@ fn repository_observe(repo: &Path) -> Result<Value, String> {
         "profileUpdateProposal": profile_update_proposal,
         "governanceAssurance": cockpit_repository::governance::assurance_projection::observed_governance_assurance(),
         "operationAssurance": cockpit_repository::governance::assurance_projection::observed_operation_assurance(),
+        "managedEntries": cockpit_repository::governance::assurance_projection::managed_entry_assurance(),
     }))
 }
 

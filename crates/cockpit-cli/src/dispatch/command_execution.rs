@@ -291,6 +291,9 @@ pub(super) fn run_with_hosts(
                 cockpit_repository::governance::assurance_projection::observed_operation_assurance(
                 ),
             )?;
+            output["managedEntries"] = serde_json::to_value(
+                cockpit_repository::governance::assurance_projection::managed_entry_assurance(),
+            )?;
             println!("{}", serde_json::to_string_pretty(&output)?);
         }
         CommandKind::IsolationManifest { .. } => {
