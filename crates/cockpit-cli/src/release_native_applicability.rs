@@ -568,8 +568,8 @@ mod tests {
         let manifest = load_manifest(REGISTERED_REPOSITORY_GATE_MANIFEST).unwrap();
         validate_all_hosts(&manifest).unwrap();
         let (ids, order) = full_gate_inventory(&manifest).unwrap();
-        assert_eq!(ids.len(), 327);
-        assert_eq!(order.len(), 327);
+        assert_eq!(ids.len(), 328);
+        assert_eq!(order.len(), 328);
         let mut counts = [0usize; 3];
         for gate in &manifest.gates {
             for host in ReleaseHost::ALL {
@@ -601,7 +601,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(counts, [21, 18, 1596]);
+        assert_eq!(counts, [21, 18, 1601]);
     }
 
     #[test]
