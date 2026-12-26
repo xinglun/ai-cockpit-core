@@ -299,6 +299,25 @@ fn baseline_at(git: &Git<'_>, revision: &str) -> Result<Baseline, String> {
     Ok(baseline)
 }
 
+/// Every chain root any commit of this history recorded must be the same one,
+/// so deleting the record or merging an older branch cannot start a new chain.
+/// Rewritten history is not detected.
+fn single_root(git: &Git<'_>, head: &str, root: &str) -> Result<(), String> {
+    let commits = text(git, &["rev-list", "--full-history", head, "--", BASELINE])?;
+    for commit in commits.lines() {
+        if exists(git, commit, BASELINE) {
+            let recorded = baseline_at(git, commit)?;
+            if recorded.previous.is_none() && recorded.revision != root {
+                return Err(format!(
+                    "history already starts a chain at {}, so a baseline must name its predecessor",
+                    recorded.revision
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The baseline must be an accepted ancestor. Each later one must name the one
 /// before it and still pass the difference check against it, so moving the
 /// baseline cannot absorb an unchecked change.
@@ -321,23 +340,7 @@ fn verified_baseline(git: &Git<'_>, head: &str) -> Result<Baseline, String> {
             ));
         }
         if link.previous.is_none() {
-            // Deleting the record must not start a new chain.
-            let recorded = text(
-                git,
-                &[
-                    "rev-list",
-                    "--full-history",
-                    "-1",
-                    &link.revision,
-                    "--",
-                    BASELINE,
-                ],
-            )?;
-            return if recorded.is_empty() {
-                Ok(current)
-            } else {
-                Err("an earlier baseline exists, so this one must name its predecessor".into())
-            };
+            return single_root(git, head, &link.revision).map(|()| current);
         }
         let earlier = baseline_at(git, &link.revision)?;
         if link.previous.as_deref() != Some(earlier.revision.as_str()) {
@@ -386,30 +389,47 @@ fn is_record(path: &str) -> bool {
     })
 }
 
-/// Records and user documents need no decision. A document that Rust compiles
-/// in, or that a source symlink points at, is source.
-fn is_source(git: &Git<'_>, head: &str, path: &str, linked: &BTreeSet<String>) -> bool {
-    if is_record(path) {
-        return false;
-    }
-    let document = path.ends_with(".md") && (path.starts_with("docs/") || !path.contains('/'));
-    if !document || linked.contains(path) {
-        return true;
-    }
+/// Whether Rust or Cargo compiles this file in, however the call is wrapped.
+fn compiled_in(git: &Git<'_>, head: &str, path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    git(&[
+    let listing = git(&[
         "grep",
-        "-q",
-        "-E",
-        &format!(
-            "(include|include_str|include_bytes|path =).*{}",
-            name.replace('.', "\\.")
-        ),
+        "-l",
+        "-z",
+        "-F",
+        name,
         head,
         "--",
         "*.rs",
-    ])
-    .is_ok()
+        "*Cargo.toml",
+    ]);
+    // Git reports no match as a failure.
+    let Ok(listing) = listing else { return false };
+    listing
+        .split(|byte| *byte == 0)
+        .filter_map(|hit| std::str::from_utf8(hit).ok()?.split_once(':'))
+        .any(|(_, file)| {
+            blob(git, head, file).is_ok_and(|bytes| {
+                let dense: String = String::from_utf8_lossy(&bytes)
+                    .chars()
+                    .filter(|character| !character.is_whitespace())
+                    .collect();
+                dense.match_indices(name).any(|(at, _)| {
+                    let before = &dense[..at];
+                    let open = before.rfind('"').map_or("", |quote| &before[..quote]);
+                    ["include!(", "include_str!(", "include_bytes!(", "path="]
+                        .iter()
+                        .any(|call| open.ends_with(call))
+                })
+            })
+        })
+}
+
+/// Records and user documents need no decision, unless they are compiled in or
+/// a source symlink points at them.
+fn is_source(git: &Git<'_>, head: &str, path: &str, linked: &BTreeSet<String>) -> bool {
+    let document = path.ends_with(".md") && (path.starts_with("docs/") || !path.contains('/'));
+    !(is_record(path) || document) || linked.contains(path) || compiled_in(git, head, path)
 }
 
 /// What the non-document symlinks of a commit point at.
@@ -441,12 +461,25 @@ fn link_targets(git: &Git<'_>, head: &str) -> Result<BTreeSet<String>, String> {
     Ok(targets)
 }
 
-fn blob_id(git: &Git<'_>, revision: &str, path: &str) -> Option<String> {
-    text(
-        git,
-        &["rev-parse", "--verify", "-q", &format!("{revision}:{path}")],
-    )
-    .ok()
+/// Mode and object of every committed path.
+type Tree = BTreeMap<String, String>;
+
+fn tree_of(git: &Git<'_>, revision: &str) -> Result<Tree, String> {
+    let listing = git(&["ls-tree", "-r", "-z", "--full-tree", revision])?;
+    listing
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            let entry = std::str::from_utf8(entry).map_err(|_| "a tree entry is not UTF-8")?;
+            let (meta, path) = entry.split_once('\t').ok_or("unreadable tree entry")?;
+            let mut meta = meta.split(' ');
+            let (mode, _, object) = (meta.next(), meta.next(), meta.next());
+            let (Some(mode), Some(object)) = (mode, object) else {
+                return Err("unreadable tree entry".to_owned());
+            };
+            Ok((path.to_owned(), format!("{mode} {object}")))
+        })
+        .collect()
 }
 
 fn is_formal_root(path: &str) -> bool {
@@ -459,14 +492,18 @@ fn registered_proof(git: &Git<'_>, head: &str, path: &str) -> bool {
         && exists(git, head, path)
         && git(&[
             "grep",
-            "-q",
+            "-h",
             "-F",
             &format!("\"{path}\""),
             head,
             "--",
             PROOF_REGISTRY,
         ])
-        .is_ok()
+        .is_ok_and(|hits| {
+            String::from_utf8_lossy(&hits)
+                .lines()
+                .any(|line| !line.trim_start().starts_with("//"))
+        })
 }
 
 /// The production file a `#[path]` line of a formal root compiles.
@@ -479,14 +516,29 @@ fn compiled_source(formal: &str, line: &str) -> Option<String> {
     Some(format!("{krate}/src/{relative}"))
 }
 
+/// The production files a formal root compiles unconditionally.
+fn compiled_sources(git: &Git<'_>, head: &str, formal: &str) -> BTreeSet<String> {
+    let Ok(bytes) = blob(git, head, formal) else {
+        return BTreeSet::new();
+    };
+    let mut conditional = false;
+    let mut sources = BTreeSet::new();
+    for line in String::from_utf8_lossy(&bytes).lines().map(str::trim) {
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        if !conditional && let Some(source) = compiled_source(formal, line) {
+            sources.insert(source);
+        }
+        // An attribute applies to the next item, so remember a condition.
+        conditional = line.starts_with("#[cfg") || (conditional && line.starts_with("#["));
+    }
+    sources
+}
+
 /// A formal root proves a rule file only if it compiles that very file.
 fn proves(git: &Git<'_>, head: &str, formal: &str, rule_path: &str) -> bool {
-    registered_proof(git, head, formal)
-        && blob(git, head, formal).is_ok_and(|source| {
-            String::from_utf8_lossy(&source)
-                .lines()
-                .any(|line| compiled_source(formal, line).as_deref() == Some(rule_path))
-        })
+    registered_proof(git, head, formal) && compiled_sources(git, head, formal).contains(rule_path)
 }
 
 /// Every production file some formal root of this commit compiles.
@@ -515,9 +567,10 @@ fn is_pure_rule(path: &str) -> bool {
     path.ends_with("_rule.rs") || path.ends_with("/rule.rs")
 }
 
-/// Whether the plan was accepted and committed while every path it names still
-/// had its baseline content.
-fn planned_first(git: &Git<'_>, base: &str, head: &str, decision: &Decision) -> bool {
+/// Whether the plan was accepted and committed before anything it names
+/// changed: its paths still held their baseline content, and every commit since
+/// the baseline that touches them descends from it.
+fn planned_first(git: &Git<'_>, base: (&str, &Tree), head: &str, decision: &Decision) -> bool {
     let Some(revision) = decision.plan_revision.as_deref() else {
         return false;
     };
@@ -528,53 +581,158 @@ fn planned_first(git: &Git<'_>, base: &str, head: &str, decision: &Decision) -> 
     let Ok(plan) = serde_json::from_slice::<Decision>(&bytes) else {
         return false;
     };
-    let kinds = |decision: &Decision| -> Vec<ObligationKind> {
-        decision.obligations.iter().map(|item| item.kind).collect()
+    // Obligation evidence and gate digests may only be known afterwards.
+    let shape = |decision: &Decision| {
+        serde_json::json!([
+            decision.id,
+            decision.baseline,
+            decision.requirement,
+            decision.paths,
+            decision
+                .obligations
+                .iter()
+                .map(|item| item.kind as u8)
+                .collect::<Vec<_>>(),
+            decision
+                .gates
+                .iter()
+                .map(|item| &item.id)
+                .collect::<Vec<_>>(),
+            decision.retired_gates,
+            decision.scope_corrections,
+        ])
     };
-    let retired = |decision: &Decision| -> Vec<String> {
-        decision
-            .retired_gates
-            .iter()
-            .map(|item| item.id.clone())
-            .collect()
+    if !full_revision(revision)
+        || !plan.accepted().unwrap_or(false)
+        || shape(&plan) != shape(decision)
+        || git(&["merge-base", "--is-ancestor", revision, head]).is_err()
+    {
+        return false;
+    }
+    let Ok(then) = tree_of(git, revision) else {
+        return false;
     };
-    full_revision(revision)
-        && git(&["merge-base", "--is-ancestor", revision, head]).is_ok()
-        && plan.accepted().unwrap_or(false)
-        && plan.id == decision.id
-        && plan.requirement == decision.requirement
-        && plan.paths == decision.paths
-        && kinds(&plan) == kinds(decision)
-        && retired(&plan) == retired(decision)
-        && plan.scope_corrections == decision.scope_corrections
-        && decision
-            .paths
-            .iter()
-            .all(|path| blob_id(git, revision, path) == blob_id(git, base, path))
+    if decision
+        .paths
+        .iter()
+        .any(|path| then.get(path) != base.1.get(path))
+    {
+        return false;
+    }
+    let range = format!("{}..{head}", base.0);
+    let mut touching = vec!["rev-list", "--full-history", "--no-merges", &range, "--"];
+    touching.extend(decision.paths.iter().map(String::as_str));
+    let since = format!("{revision}..{head}");
+    let (Ok(touching), Ok(after)) = (
+        text(git, &touching),
+        text(git, &["rev-list", "--ancestry-path", &since]),
+    ) else {
+        return false;
+    };
+    let after: BTreeSet<&str> = after.lines().collect();
+    touching.lines().all(|commit| after.contains(commit))
 }
 
-/// A command with the flags that cannot change what it witnesses removed.
+/// What a test command selects; reporting flags do not change that.
 fn witnessed(command: &Value) -> BTreeSet<String> {
-    command
+    let mut selected = BTreeSet::new();
+    let mut arguments = command
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(Value::as_str)
-        .filter(|argument| {
-            !matches!(
-                *argument,
-                "--quiet"
-                    | "-q"
-                    | "--verbose"
-                    | "-v"
-                    | "--locked"
-                    | "--offline"
-                    | "--nocapture"
-                    | "--"
-            )
-        })
-        .map(str::to_owned)
+        .filter_map(Value::as_str);
+    while let Some(argument) = arguments.next() {
+        if matches!(
+            argument,
+            "--color" | "--format" | "--test-threads" | "--message-format"
+        ) {
+            arguments.next();
+        } else if !argument.starts_with('-')
+            || matches!(argument, "--lib" | "--ignored" | "--include-ignored")
+        {
+            selected.insert(argument.to_owned());
+        }
+    }
+    selected
+}
+
+fn dense(bytes: &[u8]) -> Vec<u8> {
+    bytes
+        .iter()
+        .copied()
+        .filter(|byte| !byte.is_ascii_whitespace())
         .collect()
+}
+
+/// What a retired gate guaranteed, and so what has to carry it on.
+struct Duty {
+    /// A physical fact or trusted structure: only a gate can carry it.
+    witness: bool,
+    /// A rule or call route: a proof or a type boundary carries it.
+    logic: bool,
+}
+
+fn duty(row: &Value, entry: Option<&LedgerEntry>) -> Duty {
+    let Some(entry) = entry else {
+        return Duty {
+            witness: !row["responsibility"].is_null(),
+            logic: false,
+        };
+    };
+    let yes = |prefix: &str| {
+        entry
+            .questions
+            .iter()
+            .any(|(name, answer)| name.starts_with(prefix) && *answer == Answer::Yes)
+    };
+    Duty {
+        witness: entry.class != LedgerClass::OutsideDomain || yes("q4") || yes("q5"),
+        logic: entry.class != LedgerClass::Redundant && (yes("q1") || yes("q2")),
+    }
+}
+
+/// Every part of the retired duty names something that can carry it.
+#[allow(clippy::too_many_arguments)]
+fn carried(
+    git: &Git<'_>,
+    revisions: (&str, &str),
+    trees: (&Tree, &Tree),
+    before: &Value,
+    after: &BTreeMap<String, Value>,
+    decision: &Decision,
+    replacement: &[String],
+    duty: &Duty,
+) -> bool {
+    let (base, head) = trees;
+    let (base_revision, head_revision) = revisions;
+    // A new admitted witness, or a gate that selects everything this one did.
+    let witness = |item: &String| {
+        after.get(item).is_some_and(|row| {
+            (!row["responsibility"].is_null()
+                && decision.gates.iter().any(|entry| &entry.id == item))
+                || witnessed(&before["command"]).is_subset(&witnessed(&row["command"]))
+        })
+    };
+    let proof = |item: &String| {
+        registered_proof(git, head_revision, item)
+            && !compiled_sources(git, head_revision, item).is_empty()
+    };
+    let boundary = |item: &String| {
+        item.starts_with("crates/")
+            && item.ends_with(".rs")
+            && decision.paths.contains(item)
+            && head.contains_key(item)
+            && blob(git, head_revision, item).is_ok_and(|now| {
+                !base.contains_key(item)
+                    || blob(git, base_revision, item).is_ok_and(|old| dense(&old) != dense(&now))
+            })
+    };
+    !replacement.is_empty()
+        && replacement
+            .iter()
+            .all(|item| witness(item) || proof(item) || boundary(item))
+        && (!duty.witness || replacement.iter().any(witness))
+        && (!duty.logic || replacement.iter().any(|item| proof(item) || boundary(item)))
 }
 
 /// The declared input must be backed by something the manifest makes run: a
@@ -663,19 +821,21 @@ fn judge(
         accepted.push(current);
     }
 
+    let before_tree = tree_of(git, base)?;
+    let after_tree = tree_of(git, head)?;
     // Review records of the baseline are append-only.
-    let recorded = git(&["ls-tree", "-r", "-z", "--name-only", base, "--", DECISIONS])?;
-    for path in recorded
-        .split(|byte| *byte == 0)
-        .filter(|path| !path.is_empty())
-    {
-        let path = std::str::from_utf8(path).map_err(|_| "a decision path is not UTF-8")?;
-        if blob_id(git, base, path) != blob_id(git, head, path) {
+    for (path, content) in &before_tree {
+        if path.starts_with(DECISIONS) && after_tree.get(path) != Some(content) {
             violations.push(format!(
                 "{path}: an earlier decision was changed or removed"
             ));
         }
     }
+    let planned: Vec<bool> = decisions
+        .iter()
+        .zip(&accepted)
+        .map(|(decision, ok)| *ok && planned_first(git, (base, &before_tree), head, decision))
+        .collect();
 
     let changed = changed_paths(git, base, head)?;
     let linked = link_targets(git, head)?;
@@ -684,20 +844,25 @@ fn judge(
         .filter(|path| is_source(git, head, path, &linked))
         .collect();
     let proven_before = proven_sources(git, base);
+    // A rule proven at the baseline stays proven while its file exists.
+    let proven_now = proven_sources(git, head);
+    for path in &proven_before {
+        if after_tree.contains_key(path) && !proven_now.contains(path) {
+            violations.push(format!("{path}: its proof was removed"));
+        }
+    }
+    let adds_source = sources.iter().any(|path| !before_tree.contains_key(*path));
     for &path in &sources {
-        let content = blob_id(git, head, path);
+        let content = after_tree.get(path).cloned();
         let naming: Vec<_> = decisions
             .iter()
-            .zip(&accepted)
+            .zip(&planned)
             .filter(|(decision, _)| decision.paths.contains(path))
             .collect();
         // Only a decision that planned first and accepted this content counts.
         let current: Vec<_> = naming
             .iter()
-            .filter(|(decision, ok)| {
-                **ok && decision.contents.get(path) == Some(&content)
-                    && planned_first(git, base, head, decision)
-            })
+            .filter(|(decision, ok)| **ok && decision.contents.get(path) == Some(&content))
             .map(|(decision, _)| *decision)
             .collect();
         let pure = is_pure_rule(path) || proven_before.contains(path);
@@ -714,10 +879,11 @@ fn judge(
                 return proofs(decision, path);
             }
             // A removed rule is followed by the proof of its successor.
-            decision
-                .obligations
-                .iter()
-                .any(|item| item.kind == ObligationKind::RuleWithdrawn)
+            (!adds_source
+                && decision
+                    .obligations
+                    .iter()
+                    .any(|item| item.kind == ObligationKind::RuleWithdrawn))
                 || decision
                     .paths
                     .iter()
@@ -894,25 +1060,17 @@ fn judge(
                 .find(|retirement| &retirement.id == id)
                 .map(|retirement| (decision, retirement))
         });
-        // A real fact or trusted structure can only be carried by another gate.
-        let needs_gate = !before[id]["responsibility"].is_null()
-            || base_ledger.get(id).is_some_and(|entry| {
-                matches!(
-                    entry.class,
-                    LedgerClass::PhysicalWitness | LedgerClass::TcbStructure
-                )
-            });
         let replaced = retiring.is_some_and(|(decision, retirement)| {
-            !retirement.replacement.is_empty()
-                && retirement.replacement.iter().all(|item| {
-                    after.contains_key(item)
-                        || (!needs_gate
-                            && (registered_proof(git, head, item)
-                                || (item.starts_with("crates/")
-                                    && item.ends_with(".rs")
-                                    && decision.paths.contains(item)
-                                    && exists(git, head, item))))
-                })
+            carried(
+                git,
+                (base, head),
+                (&before_tree, &after_tree),
+                &before[id],
+                &after,
+                decision,
+                &retirement.replacement,
+                &duty(&before[id], base_ledger.get(id)),
+            )
         });
         let retirement = retiring.map(|(_, retirement)| retirement);
         let withdrawn = retirement.is_some_and(|retirement| {

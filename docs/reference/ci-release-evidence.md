@@ -70,9 +70,13 @@ baseline recorded under `tests/ci/guardrail/`. Every changed source must be
 named by a change decision that was accepted and committed before the change,
 and that afterwards accepts the exact committed content, by a reviewer who did
 not implement it. The migration ledger is judged the same way, earlier decisions
-are append-only, and a baseline chain cannot be restarted. A changed or removed
-pure rule needs a registered Verus proof; a pure rule is recognised only by its
-file name (`rule.rs`, `*_rule.rs`) or by a proof already compiling it. A new or
+are append-only, and a second chain start anywhere in the commit history is
+refused (rewritten history is not detected). "Before the change" is established
+from commit ancestry, which an author can rearrange. A changed pure rule needs a
+registered Verus proof, a proven file keeps one while it exists, and a removed
+rule needs its successor's proof or a declared withdrawal. A pure rule is
+recognised only by its file name (`rule.rs`, `*_rule.rs`) or by a proof already
+compiling it. A new or
 changed repository gate must pass the admission rule, and its declared input is
 checked only as far as the manifest shows something runs that could observe it.
 A release also refuses every gate that has not been migrated. The report binds

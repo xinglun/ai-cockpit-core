@@ -159,13 +159,17 @@ impl Fixture {
             .paths
             .iter()
             .map(|path| {
-                let spec = format!("{head}:{path}");
-                let id = run(
+                let listing = run(
                     self.directory.path(),
-                    &["rev-parse", "--verify", "-q", &spec],
+                    &["ls-tree", "--full-tree", &head, "--", path],
                 )
-                .ok()
-                .map(|bytes| String::from_utf8(bytes).unwrap().trim().to_owned());
+                .unwrap();
+                let id = String::from_utf8(listing).unwrap();
+                let id = id.split_once('\t').map(|(meta, _)| {
+                    let mut meta = meta.split(' ');
+                    let mode = meta.next().unwrap();
+                    format!("{mode} {}", meta.nth(1).unwrap())
+                });
                 (path.clone(), id)
             })
             .collect();
@@ -503,4 +507,90 @@ fn earlier_decisions_are_append_only_and_retired_ids_stay_retired() {
     refused(&fixture.judge(), "reuses the ID");
     fs::remove_file(fixture.directory.path().join(format!("{DECISIONS}d1.json"))).unwrap();
     refused(&fixture.judge(), "earlier decision was changed or removed");
+}
+
+#[test]
+fn a_second_chain_root_is_refused_wherever_it_comes_from() {
+    let fixture = Fixture::new();
+    // A commit without parents that carries changed code.
+    fixture.write("src/a.rs", "unreviewed");
+    fs::remove_file(fixture.directory.path().join(BASELINE)).unwrap();
+    let head = fixture.commit();
+    let orphan = run(
+        fixture.directory.path(),
+        &["commit-tree", &fixture.tree(&head), "-m", "orphan"],
+    )
+    .unwrap();
+    let orphan = String::from_utf8(orphan).unwrap().trim().to_owned();
+    run(
+        fixture.directory.path(),
+        &[
+            "merge",
+            "-q",
+            "-s",
+            "ours",
+            "--allow-unrelated-histories",
+            &orphan,
+        ],
+    )
+    .unwrap();
+    fixture.accept_baseline(&orphan, None);
+    assert!(fixture.judge_at(false).unwrap_err().contains("predecessor"));
+}
+
+#[test]
+fn a_plan_must_precede_every_commit_that_touches_its_paths() {
+    let fixture = Fixture::new();
+    // Implement, revert, plan, then restore.
+    fixture.write("src/a.rs", "two");
+    fixture.commit();
+    fixture.write("src/a.rs", "one");
+    fixture.change(&["src/a.rs"], json!({}), |f| f.write("src/a.rs", "two"));
+    refused(&fixture.judge(), "planned first");
+
+    // A wrapped include still compiles the document in.
+    let wrapped = Fixture::new();
+    wrapped.write("src/a.rs", "include_str!(\n    \"../docs/table.md\"\n)");
+    wrapped.write("docs/table.md", "rows");
+    refused(&wrapped.judge(), "docs/table.md: changed without");
+}
+
+#[test]
+fn a_conditional_or_commented_proof_does_not_count_and_an_unrelated_gate_replaces_nothing() {
+    let formal = "crates/x/tests/formal/pay.rs";
+    let registry = format!("{PROOF_REGISTRY}/intake.rs");
+    for (proof, entry) in [
+        (
+            "#[cfg(any())]\n#[path = \"../../src/pay_rule.rs\"]\nmod rule;",
+            format!("\"{formal}\""),
+        ),
+        (
+            "#[path = \"../../src/pay_rule.rs\"]\nmod rule;",
+            format!("// \"{formal}\""),
+        ),
+    ] {
+        let fixture = Fixture::new();
+        let rule_path = "crates/x/src/pay_rule.rs";
+        fixture.change(
+            &[rule_path, formal, &registry],
+            json!({"obligations":[{"kind":"verus_proof","reason":"r","evidence":[formal]}]}),
+            |f| {
+                f.write(rule_path, "rule");
+                f.write(formal, proof);
+                f.write(&registry, &entry);
+            },
+        );
+        refused(&fixture.judge(), "no registered proof");
+    }
+
+    let row = witness("native", "probe", "REPLACE_V1");
+    let fixture = Fixture::new();
+    fixture.change(
+        &[MANIFEST, LEDGER],
+        json!({"retiredGates":[{"id":"legacy","replacement":["native"]}],
+            "gates":[{"id":"native","registrationDigest":registration_digest(&row)}]}),
+        |f| f.manifest(std::slice::from_ref(&row)),
+    );
+    // The legacy entry is outside the legal domain: its rule needs a proof.
+    refused(&fixture.judge(), "removed without");
 }
