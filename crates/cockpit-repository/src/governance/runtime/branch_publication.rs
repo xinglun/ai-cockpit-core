@@ -6,7 +6,8 @@
 //! reports say so.
 
 use super::effective_project_rule::{
-    ConfiguredRuleReviewBase, ConfiguredRuleReviewError, observe_configured_ordinary_rule_transport,
+    ConfiguredRuleReviewBase, ConfiguredRuleReviewError, ConfiguredRuleTransport,
+    observe_configured_ordinary_rule_transport,
 };
 use super::rule_approval::{
     RuleApprovalError, complete_decision, read_decision_record, rule_change_awaiting,
@@ -195,6 +196,65 @@ fn contract_is_checkpointed(root: &Path, work_item: &str) -> bool {
     current.is_some() && checkpointed == current
 }
 
+/// What the rules in force say about publication, read from the configured
+/// development base. Contract review and the publication itself share this.
+pub(crate) struct CurrentPublicationRule {
+    base: ConfiguredRuleReviewBase,
+    transport: ConfiguredRuleTransport,
+    rules_retained: bool,
+    rule: ScopeRuleDecision,
+}
+
+impl CurrentPublicationRule {
+    /// The refusal that already applies before any candidate exists. A required
+    /// review is not one: it is decided on the exact commit at publication.
+    pub(crate) fn refuses_contract(&self) -> Option<&'static str> {
+        if !self.rules_retained {
+            return Some("project_rules_removed_outside_approval");
+        }
+        match self.rule {
+            ScopeRuleDecision::Compatible | ScopeRuleDecision::ProjectReviewRequired => None,
+            ScopeRuleDecision::ProjectDenied => Some("protected_scope_project_rule_denied"),
+            ScopeRuleDecision::BuiltInConflict => Some("protected_scope_builtin_conflict"),
+            ScopeRuleDecision::PolicyUnavailable => Some("protected_scope_policy_unavailable"),
+        }
+    }
+}
+
+pub(crate) fn current_publication_rule(
+    root: &Path,
+) -> Result<CurrentPublicationRule, &'static str> {
+    let (base, transport) =
+        observe_configured_ordinary_rule_transport(root).map_err(|error| match error {
+            ConfiguredRuleReviewError::Unconfigured => "development_base_not_configured",
+            _ => "current_rules_unavailable",
+        })?;
+    let git = GitRepository::discover(root).map_err(|_| "repository_unavailable")?;
+    let (base_oid, rules) = match &base {
+        ConfiguredRuleReviewBase::Current { oid, rules, .. } => (oid, Some(rules)),
+        ConfiguredRuleReviewBase::NoProjectRules { oid } => (oid, None),
+    };
+    let rules_retained = rules.is_some()
+        || !git
+            .path_in_history_bounded(base_oid, PROJECT_RULE_DRAFT_PATH, OUTPUT_LIMIT)
+            .map_err(|_| "rule_history_unavailable")?;
+    // Asked as a preflight so that a review requirement is reported; the
+    // execution-time form treats a required review as already done.
+    let rule = evaluate_registered_scope_rule(
+        Effect::Publish,
+        &ProjectRuleSelector::configured_publication(),
+        true,
+        Some(rules),
+        true,
+    );
+    Ok(CurrentPublicationRule {
+        base,
+        transport,
+        rules_retained,
+        rule,
+    })
+}
+
 fn observe(root: &Path, work_item: &str) -> Result<Observed, &'static str> {
     crate::validate_work_item_id(work_item).map_err(|_| "work_item_invalid")?;
     let relative = format!(".ai/work-items/active/{work_item}.contract.json");
@@ -203,14 +263,12 @@ fn observe(root: &Path, work_item: &str) -> Result<Observed, &'static str> {
     crate::reject_duplicate_json_keys(&source).map_err(|_| "work_item_contract_unavailable")?;
     let contract: crate::Contract =
         serde_json::from_slice(&source).map_err(|_| "work_item_contract_unavailable")?;
-    let (base, transport) =
-        observe_configured_ordinary_rule_transport(root).map_err(|error| match error {
-            ConfiguredRuleReviewError::Unconfigured => "development_base_not_configured",
-            _ => "current_rules_unavailable",
-        })?;
-    if contract.repository_id != transport.repository_id {
-        return Err("work_item_repository_mismatch");
-    }
+    let CurrentPublicationRule {
+        base,
+        transport,
+        rules_retained,
+        rule,
+    } = current_publication_rule(root)?;
     let git = GitRepository::discover(root).map_err(|_| "repository_unavailable")?;
     let branch = git
         .current_branch_ref_bounded()
@@ -243,19 +301,6 @@ fn observe(root: &Path, work_item: &str) -> Result<Observed, &'static str> {
         })
         .cloned()
         .collect();
-    let rules_retained = rules.is_some()
-        || !git
-            .path_in_history_bounded(base_oid, PROJECT_RULE_DRAFT_PATH, OUTPUT_LIMIT)
-            .map_err(|_| "rule_history_unavailable")?;
-    // Asked as a preflight so that a review requirement is reported; the
-    // execution-time form treats a required review as already done.
-    let rule = evaluate_registered_scope_rule(
-        Effect::Publish,
-        &ProjectRuleSelector::configured_publication(),
-        true,
-        Some(rules.as_ref().map(|(rules, _)| *rules)),
-        true,
-    );
     let subject = BranchPublicationSubject {
         schema_version: 1,
         repository: transport.repository_id.clone(),

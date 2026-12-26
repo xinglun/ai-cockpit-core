@@ -32,3 +32,11 @@ The Agent stops and shows the request to the responsible person, who records `wo
 ## Assurance
 
 The check applies only to pushes made through this entry. Anyone holding the Git credentials, an Agent included, can push directly or record a decision: the report says `otherRemoteAccess:not_controlled`, `approval:self_declared` and `independentApprovalVerified:false`. Restricting the remote itself is the hosting service's job.
+
+## Declaring publication as the deliverable
+
+A Work Item started with `--deliverable project_operation:publish_branch`
+needs the project capability declaration to list that operation. Its Contract
+is then reviewed against the same current rules this entry enforces: a denying
+rule refuses it at start and preflight, while a review requirement is decided
+later on the exact commit.

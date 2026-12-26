@@ -33,3 +33,7 @@ Agent 停下来，把请求展示给负责人。负责人用 `work-item branch-p
 ## 保证等级
 
 检查只适用于经过本入口的推送。任何持有 Git 凭据的人（包括 Agent）都可以直接推送或记录决定，因此报告写明 `otherRemoteAccess:not_controlled`、`approval:self_declared`、`independentApprovalVerified:false`。限制远端本身是托管服务的职责。
+
+## 把发布声明为交付物
+
+用 `--deliverable project_operation:publish_branch` 启动的 Work Item，需要项目能力声明中列出该操作。它的 Contract 按本入口执行时使用的同一套当前规则审查：规则拒绝时在启动和预检阶段就拒绝；要求审查时，则在发布时针对确切提交作决定。

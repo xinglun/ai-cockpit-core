@@ -33,3 +33,7 @@ Agent は停止して、責任者に要求内容を示します。責任者は `
 ## 保証レベル
 
 確認はこの入口を通る push にだけ適用されます。Git の認証情報を持つ者は Agent を含め、直接 push することも判断を記録することもできます。そのため報告には `otherRemoteAccess:not_controlled`、`approval:self_declared`、`independentApprovalVerified:false` と記載します。リモート側の制限はホスティングサービスの役割です。
+
+## 公開を成果物として宣言する
+
+`--deliverable project_operation:publish_branch` で開始する Work Item は、プロジェクトの capability 宣言にその操作が必要です。その Contract はこの入口が適用するのと同じ現在のルールで審査されます。拒否ルールがあれば開始と preflight の時点で拒否し、レビュー要求は後で正確な commit に対して判断します。

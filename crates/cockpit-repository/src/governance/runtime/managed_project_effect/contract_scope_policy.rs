@@ -99,6 +99,18 @@ pub(crate) fn check_declared_scope<'a>(
     let Some(entry) = registered(operation) else {
         return Ok(None);
     };
+    // The shipped entries have no synchronized session. An ordinary Contract
+    // publishes through the managed branch publication, so it is reviewed
+    // against the same current rules that entry enforces.
+    if policy.is_none() && task.is_none() {
+        let refusal = crate::governance::branch_publication::current_publication_rule(root)
+            .map(|rule| rule.refuses_contract())
+            .unwrap_or_else(Some);
+        return match refusal {
+            None => Ok(None),
+            Some(reason) => Err(scope_error(root, entry.wire, reason)),
+        };
+    }
     let target = task
         .filter(|task| task.allowed_actions.iter().any(|action| action == entry.wire))
         .and_then(|task| task.public_target.as_ref())

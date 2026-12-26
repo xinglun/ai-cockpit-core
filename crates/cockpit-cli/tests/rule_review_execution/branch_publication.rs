@@ -89,6 +89,29 @@ impl Publication {
         }
     }
 
+    /// Intake only admits an operation the project says it supports.
+    fn declare_publication_capability(&self) {
+        let snapshot = cockpit_git::GitRepository::discover(&self.linked)
+            .unwrap()
+            .snapshot()
+            .unwrap();
+        let declaration = serde_json::json!({
+            "schemaVersion": 1,
+            "repositoryId": cockpit_repository::repository_id(&self.linked),
+            "repositorySnapshotDigest": cockpit_repository::snapshot_digest(&snapshot).unwrap(),
+            "capabilities": ["delivery"],
+            "nonCapabilities": [],
+            "criticalDomains": [],
+            "operationMappings": {"publish_branch": ["delivery"]}
+        });
+        fs::create_dir_all(self.linked.join(".ai/project")).unwrap();
+        fs::write(
+            self.linked.join(".ai/project/capabilities.json"),
+            serde_json::to_vec(&declaration).unwrap(),
+        )
+        .unwrap();
+    }
+
     fn checkpoint(&self) {
         success(
             &self.linked,
@@ -302,4 +325,69 @@ fn a_repository_that_never_had_rules_publishes_without_any_configuration() {
     let (ok, report) = case.publish();
     assert!(ok, "{report}");
     assert_eq!(case.remote_tip().as_deref(), Some(first.as_str()));
+}
+
+#[test]
+fn contract_review_applies_the_current_rules_to_a_declared_publication() {
+    if run_without_fixture_git_config() {
+        return;
+    }
+    let review = SCHEMA_TWO.replace("restriction = \"deny\"", "restriction = \"require_review\"");
+    for (rules, refusal) in [
+        (NO_RULES, None),
+        (review.as_str(), None),
+        (SCHEMA_TWO, Some("protected_scope_project_rule_denied")),
+    ] {
+        let case = Publication::new(rules);
+        case.declare_publication_capability();
+        let output = run(
+            &case.linked,
+            &[
+                "start",
+                "--deliverable",
+                "project_operation:publish_branch",
+                "--id",
+                "WI-DECLARED",
+                "--intent",
+                "Publish the notes",
+                "--goal",
+                "Publish the notes",
+                "--scope",
+                "notes.txt",
+                "--authority",
+                "authorized",
+                "--acceptance",
+                "A1: notes are published",
+                "--required-evidence",
+                "verification",
+            ],
+        );
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        match refusal {
+            None => {
+                assert!(output.status.success(), "{text}");
+                success(
+                    &case.linked,
+                    &[
+                        "preflight",
+                        "--contract",
+                        ".ai/work-items/active/WI-DECLARED.contract.json",
+                    ],
+                );
+            }
+            Some(reason) => {
+                assert!(!output.status.success() && text.contains(reason), "{text}");
+                assert!(
+                    !case
+                        .linked
+                        .join(".ai/work-items/active/WI-DECLARED.contract.json")
+                        .exists()
+                );
+            }
+        }
+    }
 }
