@@ -1056,6 +1056,15 @@ pub(super) const GATES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "ci_hci_executable_link_boundary",
+        &[
+            "environment_identity_tests::a_link_cannot_carry_a_program_across_the_repository_boundary",
+            "environment_identity_tests::a_repository_link_to_an_installed_tool_keeps_its_identity",
+            "environment_identity_tests::executable_linked_from_outside_its_install_prefix_keeps_a_pinned_identity",
+            "environment_identity_tests::retargeting_a_link_changes_the_identity_even_with_identical_bytes",
+        ],
+    ),
+    (
         "ci_hci_delegated_scope_protected_paths",
         &[
             "archived_reopen::scope_review_legacy_parity_tests::delegated_scope_grant_refuses_protected_paths_without_writes",

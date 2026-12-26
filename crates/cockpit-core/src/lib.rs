@@ -1215,6 +1215,8 @@ impl TryFrom<String> for Digest {
 
 pub mod cleanup_policy;
 
+pub mod executable_link;
+
 pub mod governance_reachability;
 
 pub mod governance;

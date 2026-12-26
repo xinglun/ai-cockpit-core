@@ -422,7 +422,7 @@ pub(super) fn resolved_executable_identity(
 fn executable_components_digest(components: &[ExecutableComponent]) -> Option<String> {
     let identities = components
         .iter()
-        .map(|component| (&component.path, &component.digest))
+        .map(|component| (&component.path, &component.target, &component.digest))
         .collect::<Vec<_>>();
     let bytes = serde_json::to_vec(&identities).ok()?;
     Some(digest_raw_bytes(&bytes))
@@ -654,9 +654,18 @@ pub(super) fn merge_execution_environment(
     inherited
 }
 
-pub(super) fn resolve_executable(root: &Path, program: &str) -> Option<PathBuf> {
+struct LocatedExecutable {
+    /// The path as declared, or as found on `PATH`.
+    declared: PathBuf,
+    /// The same entry with its directory canonicalized; the file may be a link.
+    path: PathBuf,
+    /// The file that would actually run.
+    target: PathBuf,
+}
+
+fn locate_executable(root: &Path, program: &str) -> Option<LocatedExecutable> {
     let requested = Path::new(program);
-    let executable = if requested.is_absolute() {
+    let declared = if requested.is_absolute() {
         resolve_platform_executable(requested)?
     } else if requested.components().count() > 1 {
         resolve_platform_executable(&root.join(requested))?
@@ -666,13 +675,71 @@ pub(super) fn resolve_executable(root: &Path, program: &str) -> Option<PathBuf> 
             .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
             .find_map(|directory| resolve_platform_executable(&directory.join(requested)))?
     };
-    let executable_name = executable.file_name()?.to_owned();
-    let executable_parent = fs::canonicalize(executable.parent()?).ok()?;
-    let executable = executable_parent.join(executable_name);
-    if !is_executable_file(&executable) {
+    let executable_name = declared.file_name()?.to_owned();
+    let executable_parent = fs::canonicalize(declared.parent()?).ok()?;
+    let path = executable_parent.join(executable_name);
+    if !is_executable_file(&path) {
         return None;
     }
-    Some(executable)
+    let target = fs::canonicalize(&path).ok()?;
+    Some(LocatedExecutable {
+        declared,
+        path,
+        target,
+    })
+}
+
+pub(super) fn resolve_executable(root: &Path, program: &str) -> Option<PathBuf> {
+    let located = locate_executable(root, program)?;
+    executable_scope_admitted(root, &located).then_some(located.path)
+}
+
+/// A program reached through a link must have a confirmed identity and stay in
+/// its declared scope. Without both, running it by name is refused.
+pub(super) fn executable_link_unconfirmed(root: &Path, program: &str) -> bool {
+    locate_executable(root, program).is_some_and(|located| {
+        located.target != located.path || !executable_scope_admitted(root, &located)
+    })
+}
+
+fn executable_scope_admitted(root: &Path, located: &LocatedExecutable) -> bool {
+    let Ok(canonical_root) = fs::canonicalize(root) else {
+        return false;
+    };
+    let lexically_inside = !located
+        .declared
+        .components()
+        .any(|component| component == std::path::Component::ParentDir)
+        && (located.declared.starts_with(root) || located.declared.starts_with(&canonical_root));
+    let declared_inside = lexically_inside || located.path.starts_with(&canonical_root);
+    let target_inside = located.target.starts_with(&canonical_root);
+    let target_installed =
+        declared_inside && !target_inside && installed_outside_repository(&canonical_root, located);
+    cockpit_core::executable_link::executable_link_admitted(
+        declared_inside,
+        target_inside,
+        target_installed,
+    )
+}
+
+/// Whether the operator's `PATH`, ignoring entries inside the repository,
+/// already offers this exact file.
+fn installed_outside_repository(canonical_root: &Path, located: &LocatedExecutable) -> bool {
+    let Some(search) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let names = [located.path.file_name(), located.target.file_name()];
+    std::env::split_paths(&search)
+        .filter(|directory| directory.is_absolute())
+        .filter_map(|directory| fs::canonicalize(directory).ok())
+        .filter(|directory| !directory.starts_with(canonical_root))
+        .any(|directory| {
+            names.iter().flatten().any(|name| {
+                resolve_platform_executable(&directory.join(name))
+                    .and_then(|candidate| fs::canonicalize(candidate).ok())
+                    .is_some_and(|candidate| candidate == located.target)
+            })
+        })
 }
 
 #[cfg(not(windows))]
@@ -712,6 +779,10 @@ pub(super) fn collect_executable_identities(
     if components.iter().any(|component| component.path == key) {
         return None;
     }
+    let target = fs::canonicalize(executable)
+        .ok()?
+        .to_string_lossy()
+        .into_owned();
     let file = open_pinned_executable(executable)?;
     let (mut file, resolved_execution_path) =
         if staging.is_some_and(|_| should_stage_executable(executable)) {
@@ -724,6 +795,7 @@ pub(super) fn collect_executable_identities(
     let (digest, first_line) = hash_executable_and_first_line(&mut file)?;
     components.push(ExecutableComponent {
         path: key,
+        target,
         #[cfg(unix)]
         execution_path: resolved_execution_path,
         digest,
@@ -1103,6 +1175,8 @@ pub(super) struct ResolvedExecutableIdentity {
 
 pub(super) struct ExecutableComponent {
     pub(super) path: String,
+    /// The file behind `path`; retargeting a link changes the identity.
+    pub(super) target: String,
     #[cfg(unix)]
     pub(super) execution_path: String,
     pub(super) digest: String,

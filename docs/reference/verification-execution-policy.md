@@ -35,3 +35,21 @@ verification cleanup.
 
 This policy controls cache placement and does not grant verification,
 authorization, merge, release, or human-approval status.
+
+## Programs reached through a link
+
+The verification identity records the file that would actually run, not only
+the name used to reach it, so retargeting a link requires fresh verification.
+
+A link may not carry a program across the repository boundary:
+
+- a name outside the repository that leads into repository content is refused;
+- a repository path that leads outside is accepted only when your own `PATH`
+  (ignoring entries inside the repository) already offers that same file, as
+  with a virtual environment interpreter.
+
+A linked program whose identity cannot be confirmed is refused with
+`verification_executable_link_unconfirmed` or
+`verification_executable_identity_unavailable` rather than run by name. Declare
+the program by its installed name, or by a path on the same side of the
+boundary as the file it runs.

@@ -350,6 +350,24 @@ pub(super) const RULE_WRITE: ProofRegistration = ProofRegistration {
     assertion: "assert(blocked.is_none())",
 };
 
+const EXECUTABLE_LINK: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/executable_link.rs",
+    positive: "executable_link::a_link_never_crosses_the_boundary_unconfirmed",
+    negative: "executable_link::an_outside_name_cannot_run_repository_content",
+    assertion: "assert(allowed)",
+};
+pub(super) const EXECUTABLE_LINK_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "executableLink",
+    &EXECUTABLE_LINK,
+    &[
+        "crates/cockpit-core/src/executable_link.rs",
+        "crates/cockpit-core/src/executable_link/rule.rs",
+        "crates/cockpit-repository/src/execution_context.rs",
+        "crates/cockpit-repository/src/repository_facade/verification_execution.rs",
+        "crates/cockpit-repository/src/repository_facade/environment_identity_tests.rs",
+    ],
+);
+
 const BRANCH_PUBLICATION: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-core/tests/formal/branch_publication.rs",
     positive: "branch_publication::a_branch_publication_needs_every_current_condition",

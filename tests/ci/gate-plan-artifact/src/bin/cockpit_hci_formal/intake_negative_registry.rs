@@ -2794,6 +2794,16 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         },
     ),
     (
+        "cockpit_verus_negative_executable_link_outward",
+        "negativeExecutableLinkOutward",
+        &ProofRegistration {
+            path: "crates/cockpit-core/tests/formal/executable_link.rs",
+            positive: "executable_link::a_link_never_crosses_the_boundary_unconfirmed",
+            negative: "executable_link::a_repository_link_cannot_reach_an_uninstalled_file",
+            assertion: "assert(allowed)",
+        },
+    ),
+    (
         "cockpit_verus_negative_rule_change_unapproved",
         "negativeRuleChangeUnapproved",
         &ProofRegistration {

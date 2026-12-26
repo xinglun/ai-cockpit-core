@@ -365,11 +365,101 @@ fn executable_linked_from_outside_its_install_prefix_keeps_a_pinned_identity() {
     std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).expect("mode");
     let alias = linked.path().join("tool");
     symlink(&target, &alias).expect("alias");
+    let repository = tempfile::tempdir().expect("repository");
 
     let identity = crate::execution_context::resolved_executable_identity(
-        linked.path(),
+        repository.path(),
         alias.to_str().expect("utf-8 alias"),
     );
 
     assert!(identity.is_some(), "external alias lost its identity");
+}
+
+#[cfg(unix)]
+fn write_tool(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::write(path, b"#!/bin/sh\nexit 0\n").expect("tool");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("mode");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_cannot_carry_a_program_across_the_repository_boundary() {
+    use crate::execution_context::{executable_link_unconfirmed, resolved_executable_identity};
+    use std::os::unix::fs::symlink;
+
+    let repository = tempfile::tempdir().expect("repository");
+    let outside = tempfile::tempdir().expect("outside");
+    write_tool(&repository.path().join("inside-tool"));
+    write_tool(&outside.path().join("unlisted-tool"));
+    let into_repository = outside.path().join("alias");
+    symlink(repository.path().join("inside-tool"), &into_repository).expect("inward link");
+    symlink(
+        outside.path().join("unlisted-tool"),
+        repository.path().join("outward"),
+    )
+    .expect("outward link");
+    std::fs::create_dir(repository.path().join("real")).expect("real directory");
+    symlink(outside.path(), repository.path().join("through")).expect("directory link");
+
+    for program in [
+        into_repository.to_str().expect("utf-8"),
+        "./outward",
+        "through/unlisted-tool",
+    ] {
+        assert!(
+            resolved_executable_identity(repository.path(), program).is_none(),
+            "{program} was given an identity"
+        );
+        assert!(
+            executable_link_unconfirmed(repository.path(), program),
+            "{program} could still run by name"
+        );
+    }
+    for program in ["./inside-tool", "sh"] {
+        assert!(
+            resolved_executable_identity(repository.path(), program).is_some(),
+            "{program} lost its identity"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_repository_link_to_an_installed_tool_keeps_its_identity() {
+    use std::os::unix::fs::symlink;
+
+    let repository = tempfile::tempdir().expect("repository");
+    let installed = std::fs::canonicalize("/bin/sh").expect("installed shell");
+    symlink(installed, repository.path().join("shell")).expect("installed link");
+
+    assert!(
+        crate::execution_context::resolved_executable_identity(repository.path(), "./shell")
+            .is_some()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn retargeting_a_link_changes_the_identity_even_with_identical_bytes() {
+    use std::os::unix::fs::symlink;
+
+    let repository = tempfile::tempdir().expect("repository");
+    let outside = tempfile::tempdir().expect("outside");
+    for name in ["first", "second"] {
+        write_tool(&outside.path().join(name));
+    }
+    let alias = outside.path().join("tool");
+    let digest = |target: &str| {
+        let _ = std::fs::remove_file(&alias);
+        symlink(outside.path().join(target), &alias).expect("alias");
+        crate::execution_context::observed_executable_digest(
+            repository.path(),
+            alias.to_str().expect("utf-8 alias"),
+        )
+        .expect("observed identity")
+    };
+
+    assert_ne!(digest("first"), digest("second"));
 }

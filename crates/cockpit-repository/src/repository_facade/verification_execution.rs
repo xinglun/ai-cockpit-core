@@ -101,6 +101,14 @@ pub(crate) fn prepare_repository_verification_command_with_frozen(
     let effective_execution_identity = frozen_execution_identity
         .as_deref()
         .or(execution_identity.as_ref());
+    if effective_execution_identity.is_none()
+        && execution_context::executable_link_unconfirmed(root, &request.program)
+    {
+        return Err(ObserverError::State {
+            path: root.into(),
+            message: "verification_executable_link_unconfirmed".into(),
+        });
+    }
     let mut executable_files_read = execution_identity
         .as_ref()
         .map_or(0, |identity| identity.components.len());
