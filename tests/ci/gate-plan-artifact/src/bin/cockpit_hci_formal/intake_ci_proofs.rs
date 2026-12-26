@@ -1384,3 +1384,18 @@ pub(super) const LOCAL_CACHE_LEASE_INPUTS: &[&str] = &[
     "tests/ci/local-cache-closeout/native_fixture.rs",
     "crates/cockpit-cli/tests/local_cache_closeout.rs",
 ];
+
+const GATE_ADMISSION: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-verification/tests/formal/gate_admission.rs",
+    positive: "gate_admission::only_an_accepted_unique_witness_of_a_real_fact_is_admitted",
+    negative: "gate_admission::a_constructed_input_cannot_justify_a_gate",
+    assertion: "assert(allowed)",
+};
+pub(super) const GATE_ADMISSION_ENTRY: (&str, &ProofRegistration, &[&str]) = (
+    "gateAdmission",
+    &GATE_ADMISSION,
+    &[
+        "crates/cockpit-verification/src/gate_admission.rs",
+        "crates/cockpit-verification/src/gate_admission/rule.rs",
+    ],
+);

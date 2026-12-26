@@ -2794,6 +2794,26 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
         },
     ),
     (
+        "cockpit_verus_negative_gate_admission_self_accepted",
+        "negativeGateAdmissionSelfAccepted",
+        &ProofRegistration {
+            path: "crates/cockpit-verification/tests/formal/gate_admission.rs",
+            positive: "gate_admission::only_an_accepted_unique_witness_of_a_real_fact_is_admitted",
+            negative: "gate_admission::a_gate_without_independent_acceptance_is_refused",
+            assertion: "assert(allowed)",
+        },
+    ),
+    (
+        "cockpit_verus_negative_gate_admission_unreplaced",
+        "negativeGateAdmissionUnreplaced",
+        &ProofRegistration {
+            path: "crates/cockpit-verification/tests/formal/gate_admission.rs",
+            positive: "gate_admission::only_an_accepted_unique_witness_of_a_real_fact_is_admitted",
+            negative: "gate_admission::a_gate_cannot_be_removed_without_a_replacement",
+            assertion: "assert(allowed)",
+        },
+    ),
+    (
         "cockpit_verus_negative_executable_link_outward",
         "negativeExecutableLinkOutward",
         &ProofRegistration {
