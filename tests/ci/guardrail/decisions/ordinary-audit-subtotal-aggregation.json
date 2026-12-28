@@ -12,10 +12,15 @@
       "reason": "This proposed change affects only ordinary report aggregation and its existing regression target. It leaves authorization, execution, evidence observation and existing verification duties unchanged."
     }
   ],
+  "planRevision": "be645789f356f9feac292117f44bd1961b84b434",
+  "contents": {
+    "crates/cockpit-repository/src/audit_query.rs": "100644 7db3b52ce193e5589a8af3288c93ff518b4420f9",
+    "crates/cockpit-repository/tests/audit_query.rs": "100644 5cdc49fd7527a2f4f37623d8c64ec27edcc94a82"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex independent engineering review session 01a2be1f-6065-724d-8f92-5d7b3ac5ee83",
+    "reviewer": "OpenAI Codex — independent AI engineering content review, 2026-12-29T04:39:23+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "6b24f3ec5b3a5ab85c6a29be82d98d278e7a7771b953fbac908df807c5649acb",
-    "report": "tests/ci/guardrail/reviews/ordinary-audit-subtotal-aggregation.md"
+    "report": "tests/ci/guardrail/reviews/ordinary-audit-subtotal-aggregation-content.md",
+    "contentDigest": "2d4d55ac894ffcef7a514f6a536db3fa7aa6db5bdbf1608f6dcdf0a347561770"
   }
 }
