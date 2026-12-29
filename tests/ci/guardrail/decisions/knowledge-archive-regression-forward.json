@@ -11,10 +11,14 @@
       "reason": "Only normal synthetic regression assertions are in scope; retain all existing independent source, full knowledge target, verification, and archive responsibilities."
     }
   ],
+  "planRevision": "c81a615c3138c10dcc74d7aa19f06ede00ee9d2d",
+  "contents": {
+    "crates/cockpit-cli/tests/knowledge.rs": "100644 f6c9b2812acb9fa2a7d15474d66c14468cebfc4a"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex — independent AI engineering plan review, 2026-12-29T11:34:29+09:00",
+    "reviewer": "OpenAI Codex — independent AI engineering content review, 2026-12-29T11:44:01+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "fb3703b70e38f4edd9044256d0d7c6714c253c314e07435f49b983a20cc35d7a",
-    "report": "tests/ci/guardrail/reviews/knowledge-archive-regression-forward-plan.md"
+    "contentDigest": "0518755e30ca9de5be456b1aba6b30cf7fdd38d2c0aae8272584d8be59cd3503",
+    "report": "tests/ci/guardrail/reviews/knowledge-archive-regression-forward-content.md"
   }
 }
