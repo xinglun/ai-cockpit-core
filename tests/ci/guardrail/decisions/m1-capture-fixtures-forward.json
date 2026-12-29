@@ -1,0 +1,14 @@
+{
+  "id": "m1-capture-fixtures-forward",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "New isolated scope from bda93f20d59e703e137ab49fc7ac4a9d989a6633. Linux test maintenance only. Carry only the original capture test fixture bytes including private directory creation for new test fixtures and the spawned assertion. Preserve every existing assertion. Independently rerun the original six Linux tests under both 002 and 022 in isolated test processes. Exclude the previous parent chain, all documents and production capture changes. crates/cockpit-verification/src/execution/tests.rs from e13d4fdfd513d9b98f4530cfe548a869b880acba to 94f2fa74fb53dc6eade0d0115582ef14a2c67c8f, original plan 41fb29bfdcec7f5d5d614f4171078278c8c83849, original content review c82d6089641001973f22f0e4702d5a65ef8f3e1b. Preserve production behavior, permissions, checks, source binding and all proof and Gate duties. Recheck whole-file intake, impact selection and original checker. No inherited acceptance or runtime evidence.",
+  "paths": [
+    "crates/cockpit-verification/src/execution/tests.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Only existing test fixtures or positive assertions change. Existing intake and physical verification duties remain in force."
+    }
+  ]
+}
