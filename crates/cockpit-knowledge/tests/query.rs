@@ -1,8 +1,30 @@
 use cockpit_core::Digest;
 use cockpit_knowledge::{
     KnowledgeIndex, KnowledgeRecord, Query, project_record, project_record_v2_with_context, query,
-    query_with_metrics,
+    query_refs_with_metrics, query_with_metrics,
 };
+
+fn assert_borrowed_query_matches_owned(
+    index: &KnowledgeIndex,
+    filter: &Query,
+) -> (Vec<KnowledgeRecord>, usize) {
+    let (owned, owned_count) = query_with_metrics(index, filter);
+    let (borrowed, borrowed_count) = query_refs_with_metrics(index, filter);
+    assert_eq!(borrowed_count, owned_count);
+    assert_eq!(
+        serde_json::to_vec(&borrowed).expect("borrowed results JSON"),
+        serde_json::to_vec(&owned).expect("owned results JSON")
+    );
+    for record in borrowed {
+        assert!(
+            index
+                .records
+                .iter()
+                .any(|stored| std::ptr::eq(stored, record))
+        );
+    }
+    (owned, owned_count)
+}
 
 fn record(id: &str, topic: &str, state: &str) -> KnowledgeRecord {
     KnowledgeRecord {
@@ -60,7 +82,7 @@ fn unrelated_query_avoids_historical_record_access() {
         .map(|index| record(&format!("WI-{index}"), "orders", "verified"))
         .collect();
     let index = KnowledgeIndex::from_records(records);
-    let (results, accessed) = query_with_metrics(
+    let (results, accessed) = assert_borrowed_query_matches_owned(
         &index,
         &Query {
             topic: Some("payments".into()),
@@ -80,7 +102,7 @@ fn indexed_candidates_are_materialized_by_position() {
         record("WI-2", "payments", "verified"),
         record("WI-3", "orders", "partial"),
     ]);
-    let (results, accessed) = query_with_metrics(
+    let (results, accessed) = assert_borrowed_query_matches_owned(
         &index,
         &Query {
             topic: Some("orders".into()),
@@ -99,7 +121,7 @@ fn any_missing_explicit_filter_short_circuits_before_other_candidates() {
         .map(|index| record(&format!("WI-{index}"), "orders", "verified"))
         .collect();
     let index = KnowledgeIndex::from_records(records);
-    let (results, accessed) = query_with_metrics(
+    let (results, accessed) = assert_borrowed_query_matches_owned(
         &index,
         &Query {
             topic: Some("orders".into()),
@@ -235,9 +257,9 @@ fn legacy_postings_keep_query_membership_order_and_candidate_metrics() {
             .map(str::to_owned)
             .collect(),
     );
-    let unfiltered = query_with_metrics(&index, &Query::default());
+    let unfiltered = assert_borrowed_query_matches_owned(&index, &Query::default());
     assert_eq!(unfiltered, (index.records.clone(), 3));
-    let (results, candidates) = query_with_metrics(
+    let (results, candidates) = assert_borrowed_query_matches_owned(
         &index,
         &Query {
             topic: Some("orders".into()),
@@ -281,7 +303,7 @@ fn unfiltered_legacy_duplicate_id_keeps_records_and_reports_unique_accesses() {
     index.records.push(record("WI-1", "payments", "verified"));
     index.records.swap(0, 1);
     assert_eq!(
-        query_with_metrics(&index, &Query::default()),
+        assert_borrowed_query_matches_owned(&index, &Query::default()),
         (index.records.clone(), 2)
     );
 }
@@ -294,7 +316,7 @@ fn skewed_postings_preserve_the_exact_query_result_and_access_count() {
             .map(|number| record(&format!("WI-{number:05}"), "orders", "verified"))
             .collect(),
     );
-    let (results, accessed) = query_with_metrics(
+    let (results, accessed) = assert_borrowed_query_matches_owned(
         &index,
         &Query {
             topic: Some("orders".into()),
