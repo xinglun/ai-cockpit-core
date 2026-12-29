@@ -1450,7 +1450,10 @@ fn supervisor_task_capture_survives_replacement_of_the_running_binary() {
         return;
     }
 
-    let directory = tempfile::tempdir().expect("create private probe directory");
+    let directory = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir()
+        .expect("create private probe directory");
     let executable = directory.path().join("replacement-probe");
     std::fs::copy(
         std::env::current_exe().expect("resolve test executable"),
@@ -1474,6 +1477,15 @@ fn supervisor_task_capture_survives_replacement_of_the_running_binary() {
 }
 
 #[cfg(target_os = "linux")]
+fn create_capture_directory(path: &std::path::Path) {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(path)
+        .expect("create capture directory");
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn supervisor_task_capture_retains_warning_after_inline_limit() {
     let directory = std::env::temp_dir().join(format!(
@@ -1481,7 +1493,7 @@ fn supervisor_task_capture_retains_warning_after_inline_limit() {
         std::process::id(),
         unix_epoch_millis()
     ));
-    std::fs::create_dir(&directory).expect("create capture directory");
+    create_capture_directory(&directory);
     let executable = std::env::current_exe().expect("resolve test executable");
     let supervisor = VerificationSupervisorLaunch::test_harness(
         executable,
@@ -1528,7 +1540,7 @@ fn supervisor_task_capture_preserves_clean_large_output_and_nonzero_status() {
         std::process::id(),
         unix_epoch_millis()
     ));
-    std::fs::create_dir(&directory).expect("create capture directory");
+    create_capture_directory(&directory);
     let executable = std::env::current_exe().expect("resolve test executable");
     let supervisor = VerificationSupervisorLaunch::test_harness(
         executable,
@@ -1579,7 +1591,7 @@ fn supervisor_task_capture_budget_overflow_fails_closed_after_draining() {
         std::process::id(),
         unix_epoch_millis()
     ));
-    std::fs::create_dir(&directory).expect("create capture directory");
+    create_capture_directory(&directory);
     let executable = std::env::current_exe().expect("resolve test executable");
     let supervisor = VerificationSupervisorLaunch::test_harness(
         executable,
@@ -1604,6 +1616,7 @@ fn supervisor_task_capture_budget_overflow_fails_closed_after_draining() {
     )
     .expect("execute bounded overflow fixture");
     let record = &receipt.execution_records[0];
+    assert!(record.spawned, "the command must be launched: {record:?}");
     assert!(!receipt.passed);
     assert!(!record.passed);
     let capture = record
@@ -1630,7 +1643,7 @@ fn supervisor_task_capture_timeout_closes_files_and_fails() {
         std::process::id(),
         unix_epoch_millis()
     ));
-    std::fs::create_dir(&directory).expect("create capture directory");
+    create_capture_directory(&directory);
     let executable = std::env::current_exe().expect("resolve test executable");
     let supervisor = VerificationSupervisorLaunch::test_harness(
         executable,
@@ -1805,7 +1818,7 @@ fn supervisor_parent_disconnect_cancels_and_reaps_detached_child() {
         std::process::id(),
         unix_epoch_millis()
     ));
-    std::fs::create_dir(&capture_directory).expect("create capture directory");
+    create_capture_directory(&capture_directory);
     let marker = std::env::temp_dir().join(format!(
         "ai-cockpit-supervisor-parent-disconnect-{}-{}.pid",
         std::process::id(),
