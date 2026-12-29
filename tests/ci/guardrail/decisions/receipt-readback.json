@@ -1,0 +1,14 @@
+{
+  "id": "receipt-readback",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "On 65413883 add only an isolated in-memory test target. Exercise ordinary receipt core and route metadata macros directly, compare typed VerificationReceipt JSON readback, vary each protected core field and route presence, and distinguish failed and unknown observations from success. Exercise the existing recording resume decision with attempt/receipt identities and both selection states, without calling recovery or recording. Preserve optional WI and base semantics. No external command, disk state, production, proof, binding, gate, authority or original test changes. Retain existing ordinary custody, recovery and physical checks.",
+  "paths": [
+    "crates/cockpit-repository/tests/ordinary_receipt_readback.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Test observation only beyond existing read-only Summary behavior. No changed domain rule. All prior formal, source binding, regression, physical and independent content duties still apply."
+    }
+  ]
+}
