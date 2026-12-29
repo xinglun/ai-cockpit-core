@@ -1,0 +1,30 @@
+{
+  "id": "performance-framework",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "Add one lightweight Cargo integration test target that provides the capture, report and operation list parts of a performance measurement framework, without any dataset or Work Item lifecycle. Each sample records wall time of the prebuilt runtime binary and, on Linux and macOS, child CPU time and block input and output operations through the existing verification sources; peak memory, lock wait and dropping the operating system cache are reported as unsupported with a reason and are never estimated. Reports keep every raw sample, mark outliers without removing them and name the binary digest and host. The default tests are exactly three: a smoke test that starts the runtime binary serially for its version and for the help of each listed operation, at most twelve child processes with a per process deadline, no Git process and no repository; and two tests without child processes for report statistics and the operation list. The modules contain no tests and no included source brings any. Dataset generation and size measurements are not part of this decision. Production code, gates, proofs, permits, authorization rules, acceptance decisions and existing tests stay unchanged and no gate is added.",
+  "paths": [
+    "crates/cockpit-cli/tests/wi_performance.rs",
+    "crates/cockpit-cli/tests/wi_performance/operations.rs",
+    "crates/cockpit-cli/tests/wi_performance/probe.rs",
+    "crates/cockpit-cli/tests/wi_performance/report.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Test code only: it measures existing behavior through public entries and decides nothing."
+    }
+  ],
+  "planRevision": "6bdf0375ec75d9976c580eca4dd01d8dbb6bca93",
+  "contents": {
+    "crates/cockpit-cli/tests/wi_performance.rs": "100644 e15cb04570309dff21c18d4f7b3b7b50b1423936",
+    "crates/cockpit-cli/tests/wi_performance/operations.rs": "100644 3e7662a48cccf761bae2d51251fc5c18b7419912",
+    "crates/cockpit-cli/tests/wi_performance/probe.rs": "100644 1d20bdca0ce3f0b6819f70db591ae80208fa0086",
+    "crates/cockpit-cli/tests/wi_performance/report.rs": "100644 9ad684599f80370baee09ef197e67a03b9a07d62"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex — independent AI engineering content review, 2026-12-29T12:39:52+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "19dc4434763c25f6020e1ec2c6c80624722423cbd1d40674ea3b5b1445c4d7c2",
+    "report": "tests/ci/guardrail/reviews/performance-framework-a-independent-content.md"
+  }
+}
