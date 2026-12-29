@@ -11,10 +11,14 @@
       "reason": "Only existing test fixtures or positive assertions change. Existing intake and physical verification duties remain in force."
     }
   ],
+  "planRevision": "907dd82c81a58b99271dd0d4343096d2d05d63e2",
+  "contents": {
+    "crates/cockpit-verification/src/execution/tests.rs": "100644 94f2fa74fb53dc6eade0d0115582ef14a2c67c8f"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex /root/p4_error_plan (independent AI plan and source review), 2026-12-30T05:06:00+09:00",
+    "reviewer": "OpenAI Codex — independent AI engineering content review (/root), 2026-12-30T05:18:23+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "9367110ebfb28615c75c864c5e75b544096a277211c848bd36cd4465044aa28a",
-    "report": "tests/ci/guardrail/reviews/m1-capture-fixtures-forward-plan.md"
+    "contentDigest": "a6e5097df67e40697847ddcdf92024dc144c8ce6f55921fcb2dfa02ad1ff65c0",
+    "report": "tests/ci/guardrail/reviews/m1-capture-fixtures-forward-independent-content.md"
   }
 }
