@@ -67,6 +67,7 @@ fn repository_bound_verify_binds_evidence_after_command_side_effects() {
         &cockpit_repository::WorkItemStartOptions {
             authority: "authorized".into(),
             required_evidence_classes: vec!["verification".into()],
+            verification_commands: vec!["cargo check".into()],
             ..Default::default()
         },
     )
