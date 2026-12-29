@@ -218,6 +218,9 @@ fn cli_and_mcp_share_a_read_only_plan_and_unauthorized_execution_only_records_re
     };
     let before_index = index_identity();
     let before = tree_bytes(&repo.join(".ai"));
+    let contract_bytes = fs::read(&contract_path).expect("current Contract bytes");
+    let contract_file_digest = cockpit_core::Digest::sha256_bytes(&contract_bytes);
+    let repository_id = cockpit_repository::repository_id(&repo);
 
     let cli_plan = cli(
         &repo,
@@ -243,6 +246,12 @@ fn cli_and_mcp_share_a_read_only_plan_and_unauthorized_execution_only_records_re
         json!(["check", "--target-dir", repo])
     );
     assert!(cli_plan["contractFileDigest"].as_str().is_some());
+    assert_eq!(
+        cli_plan["contractFileDigest"],
+        contract_file_digest.to_string()
+    );
+    assert_eq!(cli_plan["repositoryId"], repository_id.to_string());
+    assert_eq!(cli_plan["workItemId"], ITEM);
     assert!(cli_plan["head"].as_str().is_some());
 
     for rejected in [

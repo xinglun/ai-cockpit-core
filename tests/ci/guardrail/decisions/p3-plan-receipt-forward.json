@@ -1,0 +1,26 @@
+{
+  "id": "p3-plan-receipt-forward",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "New isolated scope from bda93f20d59e703e137ab49fc7ac4a9d989a6633. Carry only CLI read-only plan digest, work item and repository identity assertions and the MCP local fixture declaration of its existing cargo check request. Keep existing launch, refusal, read-only, evidence and finish assertions. Independently rerun both original exact selectors including the Linux MCP target. Neither target includes the separate CLI Knowledge test. Exclude Knowledge, archive changes and the previous parent chain. crates/cockpit-cli/tests/declared_node_plan.rs from aad3eb1c80f3a8d957c1e3bfd12bf5d2bcc5c117 to bf87e04c335c176e7092df34f7dfd8688c8fbb92, original plan a07b5d9005c9d2be5b9dbdd2321aeafb23207d88, original content review cb2bb67d6f28c7cf3c24fcce248c44a8500fc3cb. crates/cockpit-mcp/tests/rpc/verification_execution.rs from 7b3177293361382bc05cd13a2888405f916e35ac to 5fe4dee4db164fbfc820837df708edd57da78cce, original plan a74f3dc30e1541551d0ef5c176bccfb2e8cd8430, original content review c58fd196683a1dd6310874612728db76badab804. Preserve production behavior, permissions, checks, source binding and all proof and Gate duties. Recheck whole-file intake, impact selection and original checker. No inherited acceptance or runtime evidence.",
+  "paths": [
+    "crates/cockpit-cli/tests/declared_node_plan.rs",
+    "crates/cockpit-mcp/tests/rpc/verification_execution.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Only existing test fixtures or positive assertions change. Existing intake and physical verification duties remain in force."
+    }
+  ],
+  "planRevision": "53d06253f2831a0e376214e9d0d34837ec3c1db3",
+  "contents": {
+    "crates/cockpit-cli/tests/declared_node_plan.rs": "100644 bf87e04c335c176e7092df34f7dfd8688c8fbb92",
+    "crates/cockpit-mcp/tests/rpc/verification_execution.rs": "100644 5fe4dee4db164fbfc820837df708edd57da78cce"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex — independent AI engineering content review (/root), 2026-12-30T05:18:23+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "2bac6c57003ac3bd9e607e8a25a94d05a3ffab8c0da7964bdaeea54617c08fde",
+    "report": "tests/ci/guardrail/reviews/p3-plan-receipt-forward-independent-content.md"
+  }
+}
