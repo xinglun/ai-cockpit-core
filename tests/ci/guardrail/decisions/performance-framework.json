@@ -13,5 +13,11 @@
       "kind": "not_required",
       "reason": "Test code only: it measures existing behavior through public entries and decides nothing."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex — independent AI engineering plan review, 2026-12-29T11:19:54+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "7b384c27a7954850d17f494f05bcbf0490f3fd25c82672237167f233891a7b2d",
+    "report": "tests/ci/guardrail/reviews/performance-framework-a-plan.md"
+  }
 }
