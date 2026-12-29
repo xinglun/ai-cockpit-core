@@ -1,0 +1,14 @@
+{
+  "id": "ci-observation-outcomes",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "The observation of a completed CI or Release attempt also reports counts. jobTally covers the jobs of the observed attempt and stepTally the steps the provider listed for those jobs; jobs of other attempts are excluded from both. The provider request is scoped to the observed attempt, so a job whose run_attempt is absent or null counts as a job of the observed attempt and is not listed in otherAttemptsExcluded; only a run_attempt that is present and different excludes a job. Each tally has total, one count per existing state name summing to total, and redTimedOut, the subset of the red state whose provider conclusion is timed_out; a timed_out conclusion on a row outside the red state is not counted there. stepEvidence splits the same jobs into unavailable (the steps field is absent or null), empty (an empty list) and listed (at least one step); the three sum to the job total. Existing fields, state names, the observer workflow and every gate stay unchanged, and the report still claims no coverage.",
+  "paths": [
+    "tests/ci/gate-plan-artifact/src/workflow_observation.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Additive counting in an observation that admits nothing and judges no result; its behavior is covered by the ordinary tests of the same file."
+    }
+  ]
+}
