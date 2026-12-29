@@ -1,0 +1,22 @@
+{
+  "id": "ordinary-outcome-header-example",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "From enabled parent 65413883bc599a67ccadcee2f6a09854445c4850, update only the opening human Outcome header example in the English, Japanese and Simplified Chinese references. State that human summary and full text include the localized headline and Work Item ID on the first line, show the existing localized green verified headline followed by the example ID, and clarify that the text format does not apply to JSON. Match normal renderer presentation.rs header formats and localized strings. Preserve all other text, examples, links, titles, frontmatter, generated areas, source interfaces, render behavior and tests. Approved scope must bind patch SHA-256 a15249a221332673831be1aa53df514bad1d9b9dd67f80424d1398aeab5ccf65. Expected old Git blobs and resulting byte digests: docs/reference/outcome-report.md old blob 59a8a49233414df64c2459ad803abf2824c6536c, 23623 bytes, SHA-256 ccd1f6a982843fe59f8b8b3d6598679caa792b3cb92413f7fd313c646f1d8544; docs/reference/outcome-report.ja.md old blob a819b1fcc97978867f5d4d0a7e108a9d640113b3, 24955 bytes, SHA-256 0c77f7584b13c9a86fc0cb48f92a99f1ffff851b6633b69666ee44b5fe39e254; docs/reference/outcome-report.zh-CN.md old blob 8e82da73e522a43295cc0ab4e0f68a234e8b07ec, 19143 bytes, SHA-256 4b76c767709b7d83b92f277675898b308c13dbaf35669f46e89441f6bafc21fa. English is used by include_str! in cockpit-agent tests/install.rs; require independent prior plan and exact-content source review. Check the three rendered example fragments against source, preserve existing CLI/MCP Outcome parity and first_start_and_workflow_guidance_remain_in_canonical_documents, check exact Git diff, links, sizes and the existing docs_acceptance with its actual prerequisites.",
+  "paths": [
+    "docs/reference/outcome-report.md",
+    "docs/reference/outcome-report.ja.md",
+    "docs/reference/outcome-report.zh-CN.md"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Only explanatory prose and three example strings are corrected. Existing source and verification duties stay in force; no new proof or runtime witness applies."
+    }
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex — independent AI engineering plan review, 2026-12-29T09:13:15+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "c9695a2054268bb355f7bf6e0a0e0f2b8630cbea7413f3612c653d96732d76f0",
+    "report": "tests/ci/guardrail/reviews/ordinary-outcome-header-example.md"
+  }
+}
