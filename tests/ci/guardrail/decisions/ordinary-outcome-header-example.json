@@ -13,10 +13,16 @@
       "reason": "Only explanatory prose and three example strings are corrected. Existing source and verification duties stay in force; no new proof or runtime witness applies."
     }
   ],
+  "planRevision": "e5e3929bc82d558e6785f890f526e3e7d19e37db",
+  "contents": {
+    "docs/reference/outcome-report.md": "100644 83ad65042f6d359489aa728e7e0a301c4ae293d2",
+    "docs/reference/outcome-report.ja.md": "100644 a08b546cfe9561d47d25fe1ab3ba68acfe65dba8",
+    "docs/reference/outcome-report.zh-CN.md": "100644 c654ce6af7fde9f09afc68e3d726bf814d2d76e6"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex — independent AI engineering plan review, 2026-12-29T09:13:15+09:00",
+    "reviewer": "OpenAI Codex — independent AI engineering content review, 2026-12-29T09:18:40+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "c9695a2054268bb355f7bf6e0a0e0f2b8630cbea7413f3612c653d96732d76f0",
-    "report": "tests/ci/guardrail/reviews/ordinary-outcome-header-example.md"
+    "contentDigest": "b0e28d1e67c782bf5149240dbc1051cb885152fa6114e6c09239d82395a9de93",
+    "report": "tests/ci/guardrail/reviews/ordinary-outcome-header-example-content.md"
   }
 }
