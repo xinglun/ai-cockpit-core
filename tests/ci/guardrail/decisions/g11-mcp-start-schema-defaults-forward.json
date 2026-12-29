@@ -10,5 +10,11 @@
       "kind": "not_required",
       "reason": "Only ordinary schema metadata and a pure decoder parity test. Original intake and Gate obligations still apply."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex \u2014 independent AI engineering plan review (/root/p4_plan_review), 2026-12-29T20:57:56+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "41f31a6539391a0a79c06e2001caca18d7bcc3cbd65d4aa11557bc71c8ac4048",
+    "report": "tests/ci/guardrail/reviews/g11-mcp-start-schema-defaults-independent-plan.md"
+  }
 }
