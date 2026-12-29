@@ -10,5 +10,11 @@
       "kind": "not_required",
       "reason": "Rendering-only reuse of identical primary and alias formatting. Preserve distinct visibility policies and every existing check."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex — independent AI plan review (/root/p4_error_plan), 2026-12-29T22:02:18+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "f083b3c88bfdc31ba0808b292102ffa7d358365fbad1cd2501c3588e97d60e61",
+    "report": "tests/ci/guardrail/reviews/g11-public-flags-independent-plan.md"
+  }
 }
