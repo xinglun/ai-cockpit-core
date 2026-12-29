@@ -11,5 +11,11 @@
       "kind": "not_required",
       "reason": "Equivalent private reduction and ordinary regression tests only. No decision or receipt contract change. Preserve existing formal registrations, negative cases, exact source and Gate duties."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex — independent AI plan review (/root/p4_error_plan), 2026-12-29T22:42:04+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "58b812ea7728a4c0c227e90a1d96d4a9d995d81792eb227658b7d699eb93d54b",
+    "report": "tests/ci/guardrail/reviews/ordinary-cleanup-observations-plan.md"
+  }
 }
