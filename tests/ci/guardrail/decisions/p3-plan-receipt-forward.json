@@ -12,10 +12,15 @@
       "reason": "Only existing test fixtures or positive assertions change. Existing intake and physical verification duties remain in force."
     }
   ],
+  "planRevision": "53d06253f2831a0e376214e9d0d34837ec3c1db3",
+  "contents": {
+    "crates/cockpit-cli/tests/declared_node_plan.rs": "100644 bf87e04c335c176e7092df34f7dfd8688c8fbb92",
+    "crates/cockpit-mcp/tests/rpc/verification_execution.rs": "100644 5fe4dee4db164fbfc820837df708edd57da78cce"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex /root/p4_error_plan (independent AI plan and source review), 2026-12-30T05:06:00+09:00",
+    "reviewer": "OpenAI Codex — independent AI engineering content review (/root), 2026-12-30T05:18:23+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "125fea52c5c01266d3e46bdab375759ce2eaa8987db2d8c27f3672baf5f98584",
-    "report": "tests/ci/guardrail/reviews/p3-plan-receipt-forward-plan.md"
+    "contentDigest": "2bac6c57003ac3bd9e607e8a25a94d05a3ffab8c0da7964bdaeea54617c08fde",
+    "report": "tests/ci/guardrail/reviews/p3-plan-receipt-forward-independent-content.md"
   }
 }
