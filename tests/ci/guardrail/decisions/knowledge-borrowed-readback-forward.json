@@ -11,5 +11,11 @@
       "kind": "not_required",
       "reason": "Pure ordinary read projection and equivalence assertions; existing source, complete ordinary regression and all gate and proof responsibilities remain."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex — independent AI engineering plan review, 2026-12-29T11:47:46+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "1b60a7c584fa2289346e3ee9c136fab081541dcfc3ac2a5a751cebfd5c291951",
+    "report": "tests/ci/guardrail/reviews/knowledge-borrowed-readback-forward-plan.md"
+  }
 }
