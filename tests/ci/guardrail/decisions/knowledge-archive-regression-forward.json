@@ -1,0 +1,14 @@
+{
+  "id": "knowledge-archive-regression-forward",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "From enabled parent 65413883bc599a67ccadcee2f6a09854445c4850 with unchanged 100644 test blob 063d6553a37fe58249e843fa518694fed2537ec3, independently develop one prospective test-only regression in knowledge_query_projects_archived_work_item_records_deterministically. Preserve every original assertion, public command, and sequence. Use the existing start declaration option for the same ordinary local true already used by the synthetic fixture, check that sole declaration in the saved Contract, retain the existing plan, preflight, checkpoint, verify, finish and archive checks, and read the actual persisted evidence. Assert WI identity and non-null receipt, calculate the ordinary artifact digests using their existing public helper, check receiptDigest and archived Outcome evidenceDigest, and compare evidence and manifest bytes before and after the applicable archive and read-only experience queries. Keep raw experience results, no index creation, the existing combined --experience and --v2 refusal and all existing v2 coverage. On the existing repeated v1 query keep materialization reused and assert the same schemaVersion, matchCount and entire ordered results as the first v1 query, WI-K identity, and candidateRecordAccessCount one for the existing single-record fixture. The current parent already emits the v1 count using the original owned query implementation. This Decision covers no production dependency changes and must stop for further review if that behavior differs on the independently tested new candidate. The two existing branches are reference evidence only: 2d701eb86ba18eaed1c12721bb1142b1a714013d has knowledge test blob 3fe2438751ec6ef86206f177dec51926dbd8af8c; cb2bb67d6f28c7cf3c24fcce248c44a8500fc3cb has blob 877b4a326be498a94fd63459832a874cc20059d9. Preserve both histories and their exact acceptances and logs. Do not merge or replay those branches under this Decision. No production code, permission, verification, archive contract, test selector, Gate, proof, fixed source registration, or prior evidence changes. After independent plan acceptance, independently review the new exact content and run the full existing knowledge integration target, retaining its pre-push responsibility and exact source review, checking the new candidate and actual test results separately from both historical candidates.",
+  "paths": [
+    "crates/cockpit-cli/tests/knowledge.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Only normal synthetic regression assertions are in scope; retain all existing independent source, full knowledge target, verification, and archive responsibilities."
+    }
+  ]
+}
