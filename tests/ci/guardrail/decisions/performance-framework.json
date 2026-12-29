@@ -1,0 +1,18 @@
+{
+  "id": "performance-framework",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "Add one Cargo integration test target that measures the real cost of public Core entries on synthetic Git repositories with small, medium and large Work Item histories built only through public lifecycle entries: status and aggregate status, knowledge query, audit query pages and export, outcome rendering, archive, and reading archived history. Each sample records wall time of the prebuilt runtime binary and, where the host provides them, child CPU time, peak resident memory and block input and output operations; runtime phase timings come from the existing diagnose entry. A metric the host or the product does not provide is reported as unsupported with a reason and is never estimated; this includes lock wait and dropping the operating system cache. Reports keep every raw sample, separate dataset preparation from measured operations and first invocation from repeated invocations, and name the candidate revision, binary digest, dataset size and host. Statistics, process capture and resource counters reuse the existing verification sources. A small smoke test checks the framework itself; the size runs are ignored by default and have no time threshold. Production code, gates, proofs, permits, authorization rules, acceptance decisions and existing tests stay unchanged and no gate is added.",
+  "paths": [
+    "crates/cockpit-cli/tests/wi_performance.rs",
+    "crates/cockpit-cli/tests/wi_performance/dataset.rs",
+    "crates/cockpit-cli/tests/wi_performance/operations.rs",
+    "crates/cockpit-cli/tests/wi_performance/probe.rs",
+    "crates/cockpit-cli/tests/wi_performance/report.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Test code only: it measures existing behavior through public entries and decides nothing."
+    }
+  ]
+}
