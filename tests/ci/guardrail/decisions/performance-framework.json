@@ -14,10 +14,17 @@
       "reason": "Test code only: it measures existing behavior through public entries and decides nothing."
     }
   ],
+  "planRevision": "6bdf0375ec75d9976c580eca4dd01d8dbb6bca93",
+  "contents": {
+    "crates/cockpit-cli/tests/wi_performance.rs": "100644 e15cb04570309dff21c18d4f7b3b7b50b1423936",
+    "crates/cockpit-cli/tests/wi_performance/operations.rs": "100644 3e7662a48cccf761bae2d51251fc5c18b7419912",
+    "crates/cockpit-cli/tests/wi_performance/probe.rs": "100644 1d20bdca0ce3f0b6819f70db591ae80208fa0086",
+    "crates/cockpit-cli/tests/wi_performance/report.rs": "100644 9ad684599f80370baee09ef197e67a03b9a07d62"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex — independent AI engineering plan review, 2026-12-29T11:19:54+09:00",
+    "reviewer": "OpenAI Codex — independent AI engineering content review, 2026-12-29T12:39:52+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "7b384c27a7954850d17f494f05bcbf0490f3fd25c82672237167f233891a7b2d",
-    "report": "tests/ci/guardrail/reviews/performance-framework-a-plan.md"
+    "contentDigest": "19dc4434763c25f6020e1ec2c6c80624722423cbd1d40674ea3b5b1445c4d7c2",
+    "report": "tests/ci/guardrail/reviews/performance-framework-a-independent-content.md"
   }
 }
