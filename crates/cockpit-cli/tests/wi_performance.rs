@@ -10,6 +10,7 @@ mod report;
 
 use operations::{Argument, Effect, OPERATIONS};
 use probe::Sample;
+use report::{Fixture, Observation};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 
@@ -33,8 +34,9 @@ fn smoke() {
         );
         sample
     };
-    let versions: Vec<Sample> = (0..VERSION_SAMPLES)
-        .map(|_| invoke(&["--version".to_owned()]))
+    let mut installed = Fixture::default();
+    let versions: Vec<Observation> = (0..VERSION_SAMPLES)
+        .map(|_| installed.observe(invoke(&["--version".to_owned()])))
         .collect();
     for operation in &OPERATIONS {
         let mut arguments: Vec<String> =
@@ -54,11 +56,10 @@ fn smoke() {
         }
     }
     let digest = benchmark_io::file_digest(binary).expect("binary digest");
-    let report = report::report("version", &versions, &digest, Value::Null).expect("report");
-    assert_eq!(
-        report["samples"].as_array().map(Vec::len),
-        Some(VERSION_SAMPLES)
-    );
+    let context = json!({"environment": "inherited_from_the_test_process"});
+    let report = report::report("version", &versions, &digest, context).expect("report");
+    assert_eq!(report["statistics"]["first"]["validSampleCount"], 1);
+    assert_eq!(report["statistics"]["repeated"]["validSampleCount"], 2);
     println!("{report}");
 }
 
@@ -71,7 +72,8 @@ fn report_keeps_every_raw_sample_and_marks_outliers() {
         wall_ms,
         resources: json!({"available": false}),
     };
-    let samples: Vec<Sample> = [
+    let mut reused = Fixture::default();
+    let mut observations: Vec<Observation> = [
         (50.0, 0),
         (10.0, 0),
         (10.0, 0),
@@ -82,20 +84,42 @@ fn report_keeps_every_raw_sample_and_marks_outliers() {
         (900_000.0, 1),
     ]
     .into_iter()
-    .map(|(wall_ms, exit)| sample(wall_ms, exit))
+    .map(|(wall_ms, exit)| reused.observe(sample(wall_ms, exit)))
     .collect();
+    for wall_ms in [52.0, 51.0, 53.0, 52.0, 400.0] {
+        observations.push(Fixture::default().observe(sample(wall_ms, 0)));
+    }
     let report =
-        report::report("synthetic", &samples, "digest", json!({"size": 0})).expect("report");
+        report::report("synthetic", &observations, "digest", json!({"size": 0})).expect("report");
     let records = report["samples"].as_array().expect("records");
-    assert_eq!(records.len(), samples.len());
-    assert_eq!(records[0]["invocation"], "first");
+    assert_eq!(records.len(), observations.len());
+    let invocations: Vec<_> = records
+        .iter()
+        .map(|record| record["invocation"].as_str().expect("invocation"))
+        .collect();
+    assert_eq!(invocations[0], "first");
+    assert!(invocations[1..8].iter().all(|name| *name == "repeated"));
+    assert!(invocations[8..].iter().all(|name| *name == "first"));
     assert_eq!(records[6]["outlier"], true);
     assert_eq!(records[1]["outlier"], false);
+    assert_eq!(records[12]["outlier"], true);
+    assert_eq!(records[0]["outlier"], false);
     assert_eq!(records[7]["valid"], false);
     assert!(records[7]["outlier"].is_null());
-    assert_eq!(report["statistics"]["validWarmSampleCount"], 6);
-    assert_eq!(report["statistics"]["warm"]["p50Ms"], 10.0);
-    assert!(report["statistics"]["warm"]["p95Ms"].is_null());
+    let statistics = &report["statistics"];
+    assert_eq!(statistics["repeated"]["validSampleCount"], 6);
+    assert_eq!(statistics["repeated"]["p50Ms"], 10.0);
+    assert_eq!(statistics["first"]["validSampleCount"], 6);
+    assert_eq!(statistics["first"]["p50Ms"], 52.0);
+    assert!(statistics["first"]["p95Ms"].is_null());
+    let fresh_only: Vec<Observation> = (0..5)
+        .map(|_| Fixture::default().observe(sample(20.0, 0)))
+        .collect();
+    let fresh = report::report("changing", &fresh_only, "digest", Value::Null).expect("report");
+    assert_eq!(fresh["statistics"]["first"]["validSampleCount"], 5);
+    assert_eq!(fresh["statistics"]["repeated"]["validSampleCount"], 0);
+    assert!(fresh["statistics"]["repeated"]["p50Ms"].is_null());
+    assert!(report::report("empty", &[], "digest", Value::Null).is_err());
     assert_eq!(report["context"]["size"], 0);
     for metric in ["peakResidentMemory", "lockWait", "coldOperatingSystemCache"] {
         assert_eq!(report["unsupported"][metric]["available"], false);

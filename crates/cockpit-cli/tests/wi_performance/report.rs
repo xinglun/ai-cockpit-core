@@ -1,9 +1,48 @@
 use crate::probe::Sample;
-use cockpit_verification::benchmark_stats::{nearest_rank, summarize};
+use cockpit_verification::benchmark_stats::{
+    WARM_PERCENTILES, WARM_QUANTILE_METHOD, insufficient_samples_reason, nearest_rank,
+};
 use serde_json::{Value, json};
 use std::{env, thread};
 
 const MINIMUM_OUTLIER_SAMPLES: usize = 5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Invocation {
+    First,
+    Repeated,
+}
+
+impl Invocation {
+    fn name(self) -> &'static str {
+        match self {
+            Self::First => "first",
+            Self::Repeated => "repeated",
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Fixture {
+    invoked: bool,
+}
+
+impl Fixture {
+    pub(crate) fn observe(&mut self, sample: Sample) -> Observation {
+        let invocation = if self.invoked {
+            Invocation::Repeated
+        } else {
+            Invocation::First
+        };
+        self.invoked = true;
+        Observation { invocation, sample }
+    }
+}
+
+pub(crate) struct Observation {
+    invocation: Invocation,
+    sample: Sample,
+}
 
 const UNSUPPORTED: [(&str, &str); 4] = [
     (
@@ -18,42 +57,68 @@ const UNSUPPORTED: [(&str, &str); 4] = [
     ("logicalIoBytes", "block_operations_are_not_bytes"),
 ];
 
-fn outlier_bounds(mut ordered: Vec<f64>) -> Option<(f64, f64)> {
+fn outlier_bounds(ordered: &[f64]) -> Option<(f64, f64)> {
     if ordered.len() < MINIMUM_OUTLIER_SAMPLES {
         return None;
     }
-    ordered.sort_by(f64::total_cmp);
-    let (low, high) = (nearest_rank(&ordered, 25), nearest_rank(&ordered, 75));
+    let (low, high) = (nearest_rank(ordered, 25), nearest_rank(ordered, 75));
     let reach = (high - low) * 1.5;
     Some((low - reach, high + reach))
 }
 
+fn valid_times(observations: &[Observation], invocation: Invocation) -> Vec<f64> {
+    let mut times: Vec<f64> = observations
+        .iter()
+        .filter(|one| one.invocation == invocation && one.sample.exit == Some(0))
+        .map(|one| one.sample.wall_ms)
+        .collect();
+    times.sort_by(f64::total_cmp);
+    times
+}
+
+fn percentiles(ordered: &[f64]) -> Value {
+    let mut summary = json!({"validSampleCount": ordered.len(), "unavailableReason": {}});
+    for percentile in WARM_PERCENTILES {
+        let enough = ordered.len() >= percentile.descriptive_minimum;
+        summary[percentile.millis_field] =
+            json!(enough.then(|| nearest_rank(ordered, percentile.rank)));
+        if !enough {
+            summary["unavailableReason"][percentile.label] = json!(insufficient_samples_reason(
+                ordered.len(),
+                percentile.descriptive_minimum
+            ));
+        }
+    }
+    summary
+}
+
 pub(crate) fn report(
     operation: &str,
-    samples: &[Sample],
+    observations: &[Observation],
     binary_digest: &str,
     context: Value,
 ) -> Result<Value, &'static str> {
-    let raw: Vec<f64> = samples.iter().map(|sample| sample.wall_ms).collect();
-    let repeated: Vec<f64> = samples
-        .iter()
-        .skip(1)
-        .filter(|sample| sample.exit == Some(0))
-        .map(|sample| sample.wall_ms)
-        .collect();
-    let statistics = summarize(operation, &raw, Some(&repeated), false)?;
-    let bounds = outlier_bounds(repeated);
-    let records: Vec<Value> = samples
+    if operation.is_empty() || observations.is_empty() {
+        return Err("a report needs an operation name and at least one sample");
+    }
+    let first = valid_times(observations, Invocation::First);
+    let repeated = valid_times(observations, Invocation::Repeated);
+    let records: Vec<Value> = observations
         .iter()
         .enumerate()
-        .map(|(ordinal, sample)| {
+        .map(|(ordinal, one)| {
+            let sample = &one.sample;
             let valid = sample.exit == Some(0);
-            let outlier = bounds
-                .filter(|_| valid && ordinal > 0)
+            let population = match one.invocation {
+                Invocation::First => &first,
+                Invocation::Repeated => &repeated,
+            };
+            let outlier = outlier_bounds(population)
+                .filter(|_| valid)
                 .map(|(low, high)| sample.wall_ms < low || sample.wall_ms > high);
             json!({
                 "ordinal": ordinal,
-                "invocation": if ordinal == 0 { "first" } else { "repeated" },
+                "invocation": one.invocation.name(),
                 "exit": sample.exit,
                 "valid": valid,
                 "wallMs": sample.wall_ms,
@@ -83,7 +148,11 @@ pub(crate) fn report(
         },
         "context": context,
         "samples": records,
-        "statistics": statistics,
+        "statistics": {
+            "quantileMethod": WARM_QUANTILE_METHOD,
+            "first": percentiles(&first),
+            "repeated": percentiles(&repeated),
+        },
         "unsupported": unsupported,
     }))
 }
