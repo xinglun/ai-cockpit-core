@@ -1,0 +1,15 @@
+{
+  "id": "ordinary-cleanup-observations",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "On enabled parent 65413883bc599a67ccadcee2f6a09854445c4850 eliminate the intermediate Vec of observed results from summarize_cleanup_unknown_command_results using constant auxiliary state. Retain the original cleanup presence check, original per-record function, evaluation order and short circuit on any invalid including after failure. Preserve exact None, failed > unknown > succeeded precedence and all existing callers, validation, outputs, rejection, reads and locks. Add a small exhaustive in-memory reference comparison within verification_attempt.rs and actual human Outcome Summary regression for succeeded, failed and unknown command results with unresolved cleanup via existing reason generation and localized English, Chinese and Japanese renderers in render_tests.rs. No change to persisted or machine records, projection filter, authorization, execution, recovery or bindings.",
+  "paths": [
+    "crates/cockpit-repository/src/lifecycle/verification_attempt.rs",
+    "crates/cockpit-repository/src/outcome_render/render_tests.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Equivalent private reduction and ordinary regression tests only. No decision or receipt contract change. Preserve existing formal registrations, negative cases, exact source and Gate duties."
+    }
+  ]
+}
