@@ -11,10 +11,14 @@
       "reason": "Additive counting in an observation that admits nothing and judges no result; its behavior is covered by the ordinary tests of the same file."
     }
   ],
+  "planRevision": "11158d2f278a58e0fea7b6407030068ddd9b988b",
+  "contents": {
+    "tests/ci/gate-plan-artifact/src/workflow_observation.rs": "100644 99b13e7d043e6eb3b3eeaec5e9dfca895e3d75c0"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex — independent AI engineering plan review, 2026-12-29T12:01:05+09:00",
+    "reviewer": "OpenAI Codex — independent AI engineering content review, 2026-12-29T12:33:23+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "01ea7cd977035cc768b1a74dcac3d4c9e428adaf461bdfb57cd0d8d463ce216c",
-    "report": "tests/ci/guardrail/reviews/ci-observation-outcomes-independent-plan.md"
+    "contentDigest": "c1f4a2a0db6822da61469afe611e0af928a463c5b2e7f703351b44362623519f",
+    "report": "tests/ci/guardrail/reviews/ci-observation-outcomes-independent-content.md"
   }
 }
