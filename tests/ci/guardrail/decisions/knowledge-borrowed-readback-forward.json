@@ -1,0 +1,15 @@
+{
+  "id": "knowledge-borrowed-readback-forward",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "Continue the ordinary Knowledge line directly from f7308724b7ca9306d6b06f828c2f36f50b18ffca, tree a66e0cbdb1ad03d882416aa15f2edb40fe3ebbc4. Keep the accepted archive test and historical records untouched. In cockpit-knowledge only, offer borrowed record selection alongside the existing owned query/query_with_metrics API, sharing the existing candidate selection without changing input, matching, filtering, order, duplicates, legacy index behavior, candidate counts or JSON. Compare borrowed versus owned ordered results, serialized bytes and candidate counts with existing ordinary synthetic tests and check borrowed references are from the index. Preserve all original independent expectations and tests including empty matches, exact predicates, missing explicit filters, stable order and duplicate legacy records. Old implementation 5f5c471c98957a332df8f04e9cb64553d92f2211 and its acceptance are reference evidence only. This plan deliberately leaves both CLI paths untouched: command_execution.rs switches the v1 caller and requires its original intake/projection and existing source owners to assess the exact v1 hunk; main.rs only removes the obsolete import after that switch and requires its original intake and exact function source owners to confirm the anchors. Such CLI adoption needs a separate accepted plan and actual source review. Do not add a temporary CLI caller or change any public output, authorization, Permit, verification, registry, scope policy, Gate, proof, fixed source, old acceptance or evidence. Re-run the complete normal Knowledge query target and existing full CLI Knowledge regression on an independently accepted fixed candidate; do not claim CLI latency improvement or transfer the old result.",
+  "paths": [
+    "crates/cockpit-knowledge/src/lib.rs",
+    "crates/cockpit-knowledge/tests/query.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Pure ordinary read projection and equivalence assertions; existing source, complete ordinary regression and all gate and proof responsibilities remain."
+    }
+  ]
+}
