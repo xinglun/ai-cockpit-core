@@ -121,6 +121,40 @@ fn category(status: &str, conclusion: Option<&str>) -> &'static str {
     }
 }
 
+const STATES: [&str; 7] = [
+    "passed",
+    "red",
+    "cancelled",
+    "not_run",
+    "inconclusive",
+    "nonterminal",
+    "evidence_unavailable",
+];
+
+fn tally<'a>(rows: impl Iterator<Item = &'a Value> + Clone) -> Value {
+    let states: serde_json::Map<_, _> = STATES
+        .into_iter()
+        .map(|state| {
+            let count = rows.clone().filter(|row| row["state"] == state).count();
+            (state.to_owned(), count.into())
+        })
+        .collect();
+    let red_timed_out = rows
+        .clone()
+        .filter(|row| row["state"] == "red" && row["providerConclusion"] == "timed_out")
+        .count();
+    json!({"total": rows.count(), "states": states, "redTimedOut": red_timed_out})
+}
+
+fn step_evidence(jobs: &[Value]) -> Value {
+    let lists = jobs.iter().map(|job| job["steps"].as_array());
+    json!({
+        "unavailable": lists.clone().filter(Option::is_none).count(),
+        "empty": lists.clone().flatten().filter(|steps| steps.is_empty()).count(),
+        "listed": lists.flatten().filter(|steps| !steps.is_empty()).count(),
+    })
+}
+
 fn safe_name(name: &str) -> Result<&str> {
     ensure!(
         !name.is_empty() && name.len() <= 256 && !name.chars().any(char::is_control),
@@ -213,12 +247,22 @@ fn report(attempt: &Attempt, pages: Vec<Page>) -> Result<Value> {
         .zip(last_end)
         .and_then(|(start, end)| end.checked_sub(start))
         .and_then(|seconds| seconds.checked_mul(1000));
+    let job_tally = tally(observations.iter());
+    let step_tally = tally(
+        observations
+            .iter()
+            .filter_map(|job| job["steps"].as_array())
+            .flatten(),
+    );
+    let step_evidence = step_evidence(&observations);
     Ok(json!({
         "schemaVersion": 1, "kind": "workflow_attempt_observation", "coverageClaimed": false,
         "runId": attempt.id, "attempt": attempt.run_attempt, "sourceHeadRevision": attempt.head_sha,
         "providerConclusion": attempt.conclusion, "observedWallMs": wall,
         "initialQueueMs": (attempt.run_attempt == 1).then(|| elapsed(attempt.created_at.as_deref(), attempt.run_started_at.as_deref())).flatten(),
-        "redJobCount": red_jobs, "otherAttemptsExcluded": shadows, "jobs": observations
+        "redJobCount": red_jobs, "otherAttemptsExcluded": shadows,
+        "jobTally": job_tally, "stepTally": step_tally, "stepEvidence": step_evidence,
+        "jobs": observations
     }))
 }
 
@@ -348,5 +392,107 @@ mod tests {
             Some(1000)
         );
         assert_eq!(utc_seconds("2026-02-29T00:00:00Z"), None);
+    }
+
+    #[test]
+    fn counts_state_their_scope_and_keep_missing_step_evidence_apart_from_empty_lists() {
+        let identity = serde_json::from_value(json!({
+            "id":7, "run_attempt":2, "head_sha":"b".repeat(40), "status":"completed", "conclusion":"failure"
+        }))
+        .unwrap();
+        let job = |id: u64, attempt: u64, status: &str, conclusion: &str| {
+            json!({"id":id,"run_id":7,"run_attempt":attempt,"name":format!("job {id}"),
+                "status":status,"conclusion":conclusion})
+        };
+        let mut timed_out = job(1, 2, "completed", "timed_out");
+        timed_out["steps"] = json!([
+            {"name":"limit","status":"completed","conclusion":"timed_out"},
+            {"name":"open","status":"in_progress","conclusion":"timed_out"}
+        ]);
+        let mut empty = job(2, 2, "completed", "cancelled");
+        empty["steps"] = json!([]);
+        let mut null_list = job(3, 2, "completed", "failure");
+        null_list["steps"] = Value::Null;
+        let absent = job(4, 2, "queued", "timed_out");
+        let mut earlier = job(5, 1, "completed", "timed_out");
+        earlier["steps"] = json!([{"name":"old","status":"completed","conclusion":"timed_out"}]);
+        let report = report(
+            &identity,
+            serde_json::from_value(
+                json!([{"jobs":[timed_out, empty, null_list, absent, earlier]}]),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            report["jobTally"],
+            json!({"total":4,"redTimedOut":1,"states":{"passed":0,"red":2,"cancelled":1,"not_run":0,
+                "inconclusive":0,"nonterminal":1,"evidence_unavailable":0}})
+        );
+        assert_eq!(
+            report["stepTally"],
+            json!({"total":2,"redTimedOut":1,"states":{"passed":0,"red":1,"cancelled":0,"not_run":0,
+                "inconclusive":0,"nonterminal":1,"evidence_unavailable":0}})
+        );
+        assert_eq!(
+            report["stepEvidence"],
+            json!({"unavailable":2,"empty":1,"listed":1})
+        );
+        assert_eq!(report["redJobCount"], 2);
+        assert_eq!(report["schemaVersion"], 1);
+        assert_eq!(report["coverageClaimed"], false);
+        assert_eq!(report["jobs"][1]["steps"], json!([]));
+        assert!(report["jobs"][2]["steps"].is_null());
+        assert_eq!(report["otherAttemptsExcluded"], json!([1]));
+    }
+
+    #[test]
+    fn a_job_without_a_run_attempt_counts_in_the_observed_attempt_and_old_fields_remain() {
+        let identity = serde_json::from_value(json!({
+            "id":9, "run_attempt":3, "head_sha":"c".repeat(40), "status":"completed", "conclusion":"failure"
+        }))
+        .unwrap();
+        let step = json!([{"name":"step","status":"completed","conclusion":"success"}]);
+        let absent = json!({"id":1,"run_id":9,"name":"absent","status":"completed","conclusion":"failure","steps":step});
+        let mut unset = absent.clone();
+        unset["id"] = 2.into();
+        unset["name"] = "null".into();
+        unset["run_attempt"] = Value::Null;
+        let mut earlier = absent.clone();
+        earlier["id"] = 3.into();
+        earlier["run_attempt"] = 2.into();
+        let report = report(
+            &identity,
+            serde_json::from_value(json!([{"jobs":[absent, unset, earlier]}])).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(report["jobTally"]["total"], 2);
+        assert_eq!(report["stepTally"]["total"], 2);
+        assert_eq!(report["stepEvidence"]["listed"], 2);
+        assert_eq!(report["redJobCount"], 2);
+        assert_eq!(report["otherAttemptsExcluded"], json!([2]));
+        let fields: Vec<_> = report
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let earlier_fields = [
+            "attempt",
+            "coverageClaimed",
+            "initialQueueMs",
+            "jobs",
+            "kind",
+            "observedWallMs",
+            "otherAttemptsExcluded",
+            "providerConclusion",
+            "redJobCount",
+            "runId",
+            "schemaVersion",
+            "sourceHeadRevision",
+        ];
+        let added = ["jobTally", "stepEvidence", "stepTally"];
+        let expected: BTreeSet<_> = earlier_fields.into_iter().chain(added).collect();
+        assert_eq!(fields.into_iter().collect::<BTreeSet<_>>(), expected);
     }
 }
