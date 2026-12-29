@@ -10,5 +10,11 @@
       "kind": "not_required",
       "reason": "Only existing test fixtures or positive assertions change. Existing intake and physical verification duties remain in force."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex /root/p4_error_plan (independent AI plan and source review), 2026-12-30T05:06:00+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "9367110ebfb28615c75c864c5e75b544096a277211c848bd36cd4465044aa28a",
+    "report": "tests/ci/guardrail/reviews/m1-capture-fixtures-forward-plan.md"
+  }
 }
