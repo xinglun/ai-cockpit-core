@@ -12,10 +12,15 @@
       "reason": "Pure ordinary read projection and equivalence assertions; existing source, complete ordinary regression and all gate and proof responsibilities remain."
     }
   ],
+  "planRevision": "91b93d5a501ac45e4cd52f88d63e2a9054acd49e",
+  "contents": {
+    "crates/cockpit-knowledge/src/lib.rs": "100644 78c272561bafe7f99cfa20978bf2f12b3d410b55",
+    "crates/cockpit-knowledge/tests/query.rs": "100644 77a990bd9fa9ed3d37a08b6ea132c54f54612ea5"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex — independent AI engineering plan review, 2026-12-29T11:47:46+09:00",
+    "reviewer": "OpenAI Codex — independent AI engineering content review, 2026-12-29T12:16:31+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "1b60a7c584fa2289346e3ee9c136fab081541dcfc3ac2a5a751cebfd5c291951",
-    "report": "tests/ci/guardrail/reviews/knowledge-borrowed-readback-forward-plan.md"
+    "contentDigest": "3410eeea53c2e178af5627e38f0f5d0da209f7951d9b6a2b8b17772e808bdb77",
+    "report": "tests/ci/guardrail/reviews/knowledge-borrowed-readback-forward-content.md"
   }
 }
