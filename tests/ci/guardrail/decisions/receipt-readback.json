@@ -10,5 +10,11 @@
       "kind": "not_required",
       "reason": "Test observation only beyond existing read-only Summary behavior. No changed domain rule. All prior formal, source binding, regression, physical and independent content duties still apply."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex /root/p4_error_plan (independent AI plan review), 2026-12-30T00:42:12+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "ce8633b3729a6160b73ad23f3782b7e313545dfccb6d7869ab619df3c14f3dbe",
+    "report": "tests/ci/guardrail/reviews/receipt-readback-plan.md"
+  }
 }
