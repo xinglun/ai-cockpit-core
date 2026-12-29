@@ -10,5 +10,11 @@
       "kind": "not_required",
       "reason": "Only new in-memory observations of unchanged existing rules and public types. No changed specification or production behavior. Existing source binding, formal, ordinary and native evidence remain required and are not discharged by these tests."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T08:44:32+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "7a8cdfeca46058f61b03c54c5f36439f3f58e24ef0841a4e5adb78cc5b8d0083",
+    "report": "tests/ci/guardrail/reviews/p2-retained-observation-independent-plan.md"
+  }
 }
