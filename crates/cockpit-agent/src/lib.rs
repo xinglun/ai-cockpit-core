@@ -22,14 +22,13 @@ pub use outcome_host_io::{
     BoundedProbeError, BoundedProbeFailureKind, DirectProbeChild, run_bounded_prepared_input,
     run_bounded_prepared_input_until, run_bounded_probe, run_bounded_probe_until,
 };
+mod first_start_text;
 mod outcome_host_io_rule;
 mod outcome_receipt_route_rule;
 
 const MAX_AGENT_METADATA_BYTES: u64 = 1024 * 1024;
 const ADAPTER_BEGIN_MARKER: &str = "<!-- AI_COCKPIT_ADAPTER_BEGIN";
 const ADAPTER_END_MARKER: &str = "<!-- AI_COCKPIT_ADAPTER_END -->";
-const AGENT_FIRST_START_DOCUMENT: &str =
-    include_str!("../../../docs/reference/agent-first-start.md");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentRepositoryContext {
@@ -1031,7 +1030,7 @@ pub fn canonical_manifest_path(root: &Path) -> PathBuf {
 }
 
 pub fn first_start_procedure() -> &'static str {
-    agent_first_start_body()
+    first_start_text::FIRST_START_PROCEDURE
 }
 
 pub fn load_agent_context(root: &Path) -> Result<AgentRepositoryContext, AgentError> {
@@ -2100,13 +2099,6 @@ fn managed_block(provider: &AgentProvider, repository_id: &str) -> String {
         repository_id,
         ADAPTER_END_MARKER
     )
-}
-
-fn agent_first_start_body() -> &'static str {
-    AGENT_FIRST_START_DOCUMENT
-        .split_once("\n---\n")
-        .map(|(_, body)| body.trim())
-        .unwrap_or(AGENT_FIRST_START_DOCUMENT.trim())
 }
 
 fn provider_name(provider: &AgentProvider) -> &'static str {

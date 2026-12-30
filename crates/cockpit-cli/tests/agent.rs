@@ -234,10 +234,11 @@ fn first_start_output_matches_the_installed_adapter_projection() {
         first_start.stderr
     );
     let procedure = String::from_utf8_lossy(&first_start.stdout);
-    let canonical_procedure = include_str!("../../../docs/reference/agent-first-start.md")
+    let page = include_str!("../../../docs/reference/agent-first-start.md").replace("\r\n", "\n");
+    let canonical_procedure = page
         .split_once("\n---\n")
         .map(|(_, body)| body.trim())
-        .unwrap_or_else(|| include_str!("../../../docs/reference/agent-first-start.md").trim());
+        .unwrap_or_else(|| page.trim());
     assert_eq!(
         procedure.trim(),
         canonical_procedure,
