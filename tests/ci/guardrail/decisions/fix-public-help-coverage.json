@@ -14,7 +14,7 @@
   "acceptance": {
     "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T21:38:13+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "803553ec05dcdcf123f37c34ccd5673007e8d26e8fdae1b1e032422f1538d33f",
+    "contentDigest": "caae7ba7011aff2569577a0199a39baf40389159aff446d3f7c2f80b84613827",
     "report": "tests/ci/guardrail/reviews/fix-public-help-coverage-independent-plan-e623d6b.md"
   }
 }

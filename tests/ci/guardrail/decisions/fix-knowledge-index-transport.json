@@ -14,7 +14,7 @@
   "acceptance": {
     "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T21:38:13+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "593772b7a4d756152e14c8490e380c1814dc38f5de2fd5a4128538c004b5cfd6",
+    "contentDigest": "442cdd2b82f7dc9933940276ca43f10f4b81c259a1954f3ad2c2d72dcfc04c8d",
     "report": "tests/ci/guardrail/reviews/fix-knowledge-index-transport-independent-plan-e623d6b.md"
   }
 }
