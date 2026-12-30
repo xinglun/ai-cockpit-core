@@ -12,9 +12,13 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T08:44:33+09:00",
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-30T09:49:08+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "6a568c780830b4ca5cacc644f12d6910f1086ef431c31bf6f9813802d5c09df9",
-    "report": "tests/ci/guardrail/reviews/p3-capture-observation-independent-plan.md"
+    "contentDigest": "bcff3e60cd5949ecd06e0260457e8e84061b5189ba9795b652070d317244f32e",
+    "report": "tests/ci/guardrail/reviews/p3-capture-observation-independent-content.md"
+  },
+  "planRevision": "36ff05a1e77d4dbfe716f66502a087a221fd3355",
+  "contents": {
+    "crates/cockpit-repository/tests/ordinary_capture_readback.rs": "100644 6744751456b6bf6b4da0b9ab6f31bb0e3c69a36b"
   }
 }
