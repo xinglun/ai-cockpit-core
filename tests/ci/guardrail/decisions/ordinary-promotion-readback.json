@@ -11,5 +11,11 @@
       "reason": "Test-only observations of existing public projections over ordinary synthetic text. No new production judgment, effect, authority, platform rule or change to the checker. Require same-tree ordinary evidence.",
       "evidence": []
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T23:10:11+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "be739ef6b22e61a9606f86259b96cfd926284c02065e9f990859a5ff8b0be2be",
+    "report": "tests/ci/guardrail/reviews/ordinary-promotion-readback-independent-plan-1aafe04.md"
+  }
 }
