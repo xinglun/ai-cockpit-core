@@ -33,5 +33,11 @@
         "crates/cockpit-protocol/tests/interface_description.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T22:17:10+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "6cb37cb222a25a5405516ba95678689f03f2fbc99670a49a04915f1e988f8bc9",
+    "report": "tests/ci/guardrail/reviews/fix-outcome-full-language-independent-plan-project-identity-2b8f8ae.md"
+  }
 }

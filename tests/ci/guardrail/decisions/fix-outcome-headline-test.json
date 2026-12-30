@@ -10,5 +10,11 @@
       "kind": "not_required",
       "reason": "Test-only assertions over a pure in-memory rendering of synthetic display data. No rule, authorization, execution or evidence observation changes; existing gates and proofs remain."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T22:17:10+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "b42ec422b3a28f7b5682e700ef5eab9be64baf8dc77f404e0a04f6a6b142d5fd",
+    "report": "tests/ci/guardrail/reviews/fix-outcome-headline-test-independent-plan-project-identity-2b8f8ae.md"
+  }
 }
