@@ -1220,10 +1220,7 @@ pub(super) fn render_full_outcome(
     finish_usage_reference: bool,
 ) -> String {
     let outcome = &input.outcome;
-    let language = match language {
-        "zh" | "ja" => language,
-        _ => "en",
-    };
+    let language = normalized_language(language);
     let historical_kind = outcome.historical_status.as_deref();
     let historical = historical_kind.is_some();
     let superseded = historical_kind == Some("superseded");
