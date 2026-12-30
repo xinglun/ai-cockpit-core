@@ -10,5 +10,11 @@
       "kind": "not_required",
       "reason": "Test-only observation through an unchanged public reader. No rule or production change. Existing mathematical, source, negative, physical, ordinary and platform checks remain required independently."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T09:55:09+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "23bbc9c6edeeb7d608edf29a3d640d57280b2842024b2302bdd3d902b7319bb0",
+    "report": "tests/ci/guardrail/reviews/p3-evidence-file-reopen-independent-plan.md"
+  }
 }
