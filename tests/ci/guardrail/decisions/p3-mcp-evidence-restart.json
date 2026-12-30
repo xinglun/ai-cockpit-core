@@ -1,0 +1,14 @@
+{
+  "id": "p3-mcp-evidence-restart",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "paths": [
+    "crates/cockpit-cli/tests/mcp_evidence_restart.rs"
+  ],
+  "requirement": "On 79b56be6f428f7a11f2a00d1a21caeeccd81cd1d only add an isolated CLI integration test of the existing local MCP stdio evidence_get reader. Independent of the pending repository file reopen branch. Use existing pinned test CLI conventions and a disposable synthetic evidence-only tempfile root outside any checkout. No real authority, WI records, approvals or trusted receipts. A fictional JSON observation with an unknown result and a unique test marker is sufficient. Close fixture writes before observation. Two sequential fresh local test CLI instances, first completely exited before second, same binary digest and repo. Only standard initialization and one evidence_get read per session, ordinary path first and supported id second. Assert clean exit, exact response IDs, no RPC/tool error, expected normalized path, SHA256 of original file bytes distinct in meaning from any receipt digest, and exact unpromoted JSON content against independent fixture expectations. Compare relative inventory and bytes before and after each process. Bound waits and capture using existing test policies, no detached processes. No Git initialization, attach, business execution, remote access, permission or configuration changes, cleanup command, alternate entry or compatibility override. Preserve all original decisions and checks. If the normal public route or bounded fixture cannot be used, report blocked. This proves only fresh-process retrieval, never restart admission, committed recording, settlement or recovery. Require independent plan review before implementation and separate approval of the local process fixture before running. Independent same-tree exact tests require nonzero hits, platform, binary identity, clean tree and logs.",
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Test only. No changes to production, rules, registration, sources of authority or existing test assertions. All original Gate, native, source and verification responsibilities remain."
+    }
+  ]
+}
