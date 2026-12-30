@@ -174,13 +174,7 @@ pub(crate) fn render_public_cli_inventory(mut root: clap::Command, language: &st
             .get_arguments()
             .filter(|argument| !argument.is_hide_set())
             .map(|argument| {
-                let mut names = Vec::new();
-                if let Some(short) = argument.get_short() {
-                    names.push(format!("-{short}"));
-                }
-                if let Some(long) = argument.get_long() {
-                    names.push(format!("--{long}"));
-                }
+                let mut names = flags(argument.get_short(), argument.get_long());
                 if names.is_empty() {
                     names.extend(
                         argument
@@ -193,20 +187,7 @@ pub(crate) fn render_public_cli_inventory(mut root: clap::Command, language: &st
                         names.push(argument.get_id().to_string());
                     }
                 }
-                names.extend(
-                    argument
-                        .get_visible_short_aliases()
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|alias| format!("-{alias}")),
-                );
-                names.extend(
-                    argument
-                        .get_visible_aliases()
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|alias| format!("--{alias}")),
-                );
+                names.extend(visible_argument_aliases(argument, |_| true));
                 format!("`{}`", names.join(" / "))
             })
             .collect::<Vec<_>>();
@@ -375,6 +356,25 @@ fn flags(short: Option<char>, long: Option<&str>) -> Vec<String> {
         .collect()
 }
 
+fn visible_argument_aliases(
+    argument: &clap::Arg,
+    include_long: impl Fn(&str) -> bool,
+) -> impl Iterator<Item = String> {
+    argument
+        .get_visible_short_aliases()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|short| format!("-{short}"))
+        .chain(
+            argument
+                .get_visible_aliases()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(move |alias| include_long(alias))
+                .map(|long| format!("--{long}")),
+        )
+}
+
 fn describe_argument(argument: &clap::Arg) -> PublicArgument {
     let takes_value = argument.get_action().takes_values();
     let value_names = if takes_value {
@@ -402,20 +402,7 @@ fn describe_argument(argument: &clap::Arg) -> PublicArgument {
             .map(ToString::to_string)
             .unwrap_or_default(),
         flags: flags(argument.get_short(), argument.get_long()),
-        aliases: argument
-            .get_visible_short_aliases()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|short| format!("-{short}"))
-            .chain(
-                argument
-                    .get_visible_aliases()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|alias| exposed(alias))
-                    .map(|long| format!("--{long}")),
-            )
-            .collect(),
+        aliases: visible_argument_aliases(argument, exposed).collect(),
         position: argument.get_index(),
         required: argument.is_required_set(),
         takes_value,
@@ -674,6 +661,45 @@ mod tests {
             count += 1 + validate_index(child, rendered, &format!("{path} "))?;
         }
         Ok(count)
+    }
+
+    #[test]
+    fn inventory_and_json_help_keep_distinct_visible_aliases() {
+        let option = clap::Arg::new("output")
+            .short('o')
+            .long("output")
+            .visible_short_alias('d')
+            .visible_alias("destination")
+            .visible_alias("__internal")
+            .alias("hidden");
+        let mut root = Command::new("fixture")
+            .arg(option)
+            .arg(clap::Arg::new("input").value_name("FILE"));
+        for language in ["en", "zh-CN", "ja"] {
+            let inventory = render_public_cli_inventory(root.clone(), language);
+            let rows = inventory
+                .lines()
+                .filter(|row| row.starts_with("| `fixture`"))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                rows,
+                [
+                    "| `fixture` | `-h / --help`, `-o / --output / -d / --destination / --__internal`, `FILE` |  |"
+                ],
+                "{language}"
+            );
+        }
+        root.build();
+        let option = root
+            .get_arguments()
+            .find(|arg| arg.get_id() == "output")
+            .unwrap();
+        let descriptor = serde_json::to_value(describe_argument(option)).unwrap();
+        assert_eq!(descriptor["flags"], serde_json::json!(["-o", "--output"]));
+        assert_eq!(
+            descriptor["aliases"],
+            serde_json::json!(["-d", "--destination"])
+        );
     }
 
     #[test]

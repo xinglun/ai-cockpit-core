@@ -1,0 +1,24 @@
+{
+  "id": "g11-mcp-start-schema-defaults-forward",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "From fixed enabled parent 65413883bc599a67ccadcee2f6a09854445c4850, make the existing MCP work_item_start discovery schema report the same omitted-field defaults already used by its decoder: risk normal, authority missing, prepare true. In Field::schema only, project the existing Kind::Text(Some(default)) and Kind::Prepare(default) values as JSON Schema default annotations, preserving all existing descriptions, required fields, shapes and restrictions. Do not add defaults for other kinds or alter decoding, request construction, verification, execution, or authority. Missing authority remains missing. In the same existing source file, add an ordinary pure unit test comparing the advertised three defaults with decoding an omitted-field input and checking representative required and non-default fields retain no default. Review the existing whole-file intake and Gate obligations independently; keep their definitions and assertions unchanged. Use independent exact unit and normal discovery checks on the fixed candidate. Reference 8386dfb is prior technical material only, with no transfer of its docs, history or acceptance.",
+  "paths": [
+    "crates/cockpit-interface/src/mcp_input/work_item_start.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Only ordinary schema metadata and a pure decoder parity test. Original intake and Gate obligations still apply."
+    }
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex — independent AI content review (/root), 2026-12-29T21:16:43+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "8e56ea4f46cde7228fe6e4e9cf022de3077745198ef72b316debd4c517b0d480",
+    "report": "tests/ci/guardrail/reviews/g11-mcp-start-schema-defaults-forward-independent-content.md"
+  },
+  "planRevision": "54819a7e3c25fc4f7bcef6e6e3f599fc5d5e88a8",
+  "contents": {
+    "crates/cockpit-interface/src/mcp_input/work_item_start.rs": "100644 e0eb7232733853d9390a75930dc22a957739da15"
+  }
+}

@@ -75,12 +75,20 @@ impl Field {
                 "pattern":cockpit_protocol::WORK_ITEM_DELIVERABLE_PATTERN,
                 "maxLength":cockpit_protocol::WORK_ITEM_DELIVERABLE_MAX_LENGTH}),
 
-            Kind::Text(_) => text(),
+            Kind::Text(default) => {
+                let mut schema = text();
+                if let Some(default) = default {
+                    schema["default"] = json!(default);
+                }
+                schema
+            }
             Kind::TextArray(0) => json!({"type": "array", "items": array_text()}),
             Kind::TextArray(minimum) => {
                 json!({"type": "array", "minItems": minimum, "items": array_text()})
             }
-            Kind::Prepare(_) => json!({"type": "boolean", "description": self.description}),
+            Kind::Prepare(default) => {
+                json!({"type": "boolean", "description": self.description, "default": default})
+            }
             Kind::Object => json!({"type": "object", "description": self.description}),
             Kind::ObjectArray => {
                 json!({"type": "array", "items": {"type": "object"}, "description": self.description})
@@ -228,4 +236,27 @@ fn decode_optional<T: serde::de::DeserializeOwned>(
         .map(serde_json::from_value)
         .transpose()
         .map_err(|error| format!("{diagnostic}: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn advertised_start_defaults_match_decoding_omitted_fields() {
+        let request = json!({
+            "workItemId": "WI-SCHEMA-DEFAULTS",
+            "intent": "Read advertised defaults",
+            "goal": "Compare schema and decoder",
+            "scope": ["src/**"],
+        });
+        let decoded = WorkItemStartInput::decode(request.as_object().unwrap()).unwrap();
+        let schema = schema();
+        let properties = &schema["properties"];
+        assert_eq!(properties["risk"]["default"], json!(decoded.risk));
+        assert_eq!(properties["authority"]["default"], json!(decoded.authority));
+        assert_eq!(properties["prepare"]["default"], json!(decoded.prepare));
+        assert!(properties["workItemId"].get("default").is_none());
+        assert!(properties["verification"].get("default").is_none());
+    }
 }
