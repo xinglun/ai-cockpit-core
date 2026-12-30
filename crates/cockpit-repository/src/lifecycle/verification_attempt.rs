@@ -618,60 +618,6 @@ pub(super) fn summarize_cleanup_unknown_command_results(
     Some(summary)
 }
 
-#[cfg(test)]
-mod cleanup_observation_tests {
-    use super::{observed_attempt_command_result, summarize_cleanup_unknown_command_results};
-    use serde_json::{Value, json};
-
-    fn reference(records: &[Value]) -> Option<&'static str> {
-        if !records
-            .iter()
-            .any(|record| record["cleanupUncertainty"].is_object())
-        {
-            return None;
-        }
-        let observed = records
-            .iter()
-            .map(observed_attempt_command_result)
-            .collect::<Option<Vec<_>>>()?;
-        if observed.contains(&"failed") {
-            Some("failed")
-        } else if observed.contains(&"unknown") {
-            Some("unknown")
-        } else {
-            Some("succeeded")
-        }
-    }
-
-    #[test]
-    fn pending_cleanup_preserves_precedence_and_rejects_late_contradictions() {
-        let cases = [
-            json!({"timedOut":false,"exitCode":0}),
-            json!({"timedOut":false,"exitCode":2}),
-            json!({"timedOut":false,"terminationSignal":15}),
-            json!({"timedOut":true}),
-            json!({"timedOut":false,"exitCode":0,"cleanupUncertainty":{},"commandResult":"succeeded"}),
-            json!({"timedOut":false,"exitCode":1,"cleanupUncertainty":{},"commandResult":"failed"}),
-            json!({"timedOut":true,"cleanupUncertainty":{},"commandResult":"unknown"}),
-            json!({"timedOut":false,"exitCode":0,"cleanupUncertainty":{},"commandResult":"failed"}),
-            json!({"timedOut":false,"exitCode":0,"cleanupUncertainty":{}}),
-        ];
-        assert_eq!(summarize_cleanup_unknown_command_results(&[]), None);
-        for a in &cases {
-            for b in &cases {
-                for c in &cases {
-                    let records = [a.clone(), b.clone(), c.clone()];
-                    assert_eq!(
-                        summarize_cleanup_unknown_command_results(&records),
-                        reference(&records),
-                        "{records:?}"
-                    );
-                }
-            }
-        }
-    }
-}
-
 pub(super) type VerificationAttemptCandidate =
     (String, Option<String>, CurrentVerificationAttemptProjection);
 
@@ -760,4 +706,58 @@ pub(super) fn select_current_verification_attempt_observations(
         select_current_verification_attempt_projection(candidates),
         latest_failure,
     )
+}
+
+#[cfg(test)]
+mod cleanup_observation_tests {
+    use super::{observed_attempt_command_result, summarize_cleanup_unknown_command_results};
+    use serde_json::{Value, json};
+
+    fn reference(records: &[Value]) -> Option<&'static str> {
+        if !records
+            .iter()
+            .any(|record| record["cleanupUncertainty"].is_object())
+        {
+            return None;
+        }
+        let observed = records
+            .iter()
+            .map(observed_attempt_command_result)
+            .collect::<Option<Vec<_>>>()?;
+        if observed.contains(&"failed") {
+            Some("failed")
+        } else if observed.contains(&"unknown") {
+            Some("unknown")
+        } else {
+            Some("succeeded")
+        }
+    }
+
+    #[test]
+    fn pending_cleanup_preserves_precedence_and_rejects_late_contradictions() {
+        let cases = [
+            json!({"timedOut":false,"exitCode":0}),
+            json!({"timedOut":false,"exitCode":2}),
+            json!({"timedOut":false,"terminationSignal":15}),
+            json!({"timedOut":true}),
+            json!({"timedOut":false,"exitCode":0,"cleanupUncertainty":{},"commandResult":"succeeded"}),
+            json!({"timedOut":false,"exitCode":1,"cleanupUncertainty":{},"commandResult":"failed"}),
+            json!({"timedOut":true,"cleanupUncertainty":{},"commandResult":"unknown"}),
+            json!({"timedOut":false,"exitCode":0,"cleanupUncertainty":{},"commandResult":"failed"}),
+            json!({"timedOut":false,"exitCode":0,"cleanupUncertainty":{}}),
+        ];
+        assert_eq!(summarize_cleanup_unknown_command_results(&[]), None);
+        for a in &cases {
+            for b in &cases {
+                for c in &cases {
+                    let records = [a.clone(), b.clone(), c.clone()];
+                    assert_eq!(
+                        summarize_cleanup_unknown_command_results(&records),
+                        reference(&records),
+                        "{records:?}"
+                    );
+                }
+            }
+        }
+    }
 }
