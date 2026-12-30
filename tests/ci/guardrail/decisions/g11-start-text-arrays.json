@@ -1,0 +1,24 @@
+{
+  "id": "g11-start-text-arrays",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "From c3e0f3eb4c03fffe808d9f2d674fb7be18f8c582 add only the ordinary cockpit-interface integration target start_text_arrays. Use the public work_item_start::schema and WorkItemStartInput::decode already consumed by cockpit-mcp tool_schema.rs and wire.rs. Keep their current input file blob 81f0b4f640d5662cd3fdf27e8157bf9f93f9acde unchanged. Add two independently selectable tests. start_text_array_schema_matches_minimal_decoding checks the existing required set and identifies string arrays directly from schema properties. Check scope is required with minimum one and the other five are optional with effective minimum zero. Verify string item shape and existing nonblank metadata. Decode a minimal synthetic request and confirm scope and empty optional vectors. Compare with explicit empty optional arrays. start_text_arrays_preserve_field_identity_and_order uses distinct harmless ordered text per field in a synthetic request and compares scope, outOfScope, acceptanceCriteria, requiredEvidenceClasses, verification and sources with their own decoded vectors, preserving embedded punctuation and duplicate entries. Require exact correspondence between the exercised fields and discovered string arrays, excluding object arrays. Use direct fixture assertions, no new product registry or copied schema. Use inert strings only, no commands, files, actual requests, authorization objects, Runtime, state changes or external effects. Do not invoke CLI, MCP or repository actions. No changes to existing sources, parser, annotations, defaults, permissions, refusals, dependencies, Gate selections or other tests. This plan does not import 8db17e1 or c1c071b, assume schema default annotations, change CLI/MCP preparation differences, or discharge any previous diagnostics or evidence. Require independent plan review first and independent same-tree confirmation of both exact names in cockpit-interface --test start_text_arrays, neither ignored, both passing with recorded revision, platform and logs. Existing checks and source duties stay in force.",
+  "paths": [
+    "crates/cockpit-interface/tests/start_text_arrays.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Only ordinary in-memory comparisons between existing public schema and typed decoding of normal text arrays. No new rule or production change. Original formal, source, native and Gate responsibilities remain unchanged."
+    }
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-30T12:54:45+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "7959f7da479669f4910608ed459418177788f943c6c0e3fe3e1846462e919d5f",
+    "report": "tests/ci/guardrail/reviews/g11-start-text-arrays-independent-content.md"
+  },
+  "planRevision": "0f17a76b326c03bbaf120bfe66186bc9a8fce606",
+  "contents": {
+    "crates/cockpit-interface/tests/start_text_arrays.rs": "100644 1be90f0309d126cec7f2254d8e2337db57743a51"
+  }
+}
