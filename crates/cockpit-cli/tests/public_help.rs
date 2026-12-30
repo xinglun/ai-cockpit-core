@@ -599,3 +599,203 @@ fn public_help_route_value_metadata_uses_the_gate_planners_authoritative_choices
     assert_eq!(argument["allowedValues"], serde_json::json!(values));
     assert_eq!(argument["required"], false);
 }
+
+#[test]
+fn public_help_selected_contracts() {
+    const DIRECT: &[&str] = &[
+        "public_help_pages_are_reachable_in_the_packaged_cli",
+        "public_help_gate_plan_describes_the_native_manifest_route",
+        "public_help_rejects_missing_description_or_usage",
+        "public_help_json_matches_all_text_pages_and_public_aliases",
+        "public_help_json_reports_argument_shapes_and_rejects_invalid_queries",
+        "public_help_catalog_can_be_bound_to_the_observed_runtime_version",
+        "public_help_catalog_identifies_exactly_one_required_argument_for_each_choice",
+        "public_help_route_value_metadata_uses_the_gate_planners_authoritative_choices",
+        "public_help_selected_contracts",
+        "public_help_inventory::public_help_catalog_matches_each_reference_inventory",
+        "public_help_inventory::public_help_inventory_detects_missing_extra_and_ambiguous_rows",
+    ];
+    const INDIRECT: &[&str] = &[
+        "root_and_direct_managed_help_match_the_invocable_command",
+        "outcome_view_values_in_help_match_the_actual_parser",
+        "coordination_help_acceptance_executes_the_passed_binary_and_preserves_report",
+        "recovery_help_exposes_real_arguments_and_the_outcome_recheck",
+    ];
+
+    fn check_listing(listing: &str, expected: &[&str]) -> Result<(), String> {
+        let mut names = listing
+            .lines()
+            .map(|line| {
+                line.strip_suffix(": test")
+                    .filter(|name| !name.is_empty())
+                    .ok_or_else(|| format!("unexpected libtest entry {line:?}"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        names.sort_unstable();
+        let mut required = expected.to_vec();
+        required.sort_unstable();
+        if names != required || names.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(format!("expected {required:?}, listed {names:?}"));
+        }
+        Ok(())
+    }
+
+    fn verify_inventory(args: &[&str], expected: &[&str]) {
+        let output = Command::new(std::env::current_exe().expect("public_help test executable"))
+            .args(["--list", "--format", "terse"])
+            .args(args)
+            .output()
+            .expect("list public_help tests");
+        assert!(
+            output.status.success(),
+            "listing {args:?} failed: {output:?}"
+        );
+        let listing = std::str::from_utf8(&output.stdout).expect("UTF-8 libtest inventory");
+        check_listing(listing, expected)
+            .unwrap_or_else(|error| panic!("listing {args:?}: {error}"));
+    }
+
+    assert!(check_listing("first: test\n", &["first", "second"]).is_err());
+    assert!(check_listing("first: test\nfirst: test\n", &["first", "second"]).is_err());
+    verify_inventory(&[], &[DIRECT, INDIRECT].concat());
+    verify_inventory(&["public_help"], DIRECT);
+    verify_inventory(&["--ignored"], &[]);
+
+    root_and_direct_managed_help_match_the_invocable_command();
+    outcome_view_values_in_help_match_the_actual_parser();
+    coordination_help_acceptance_executes_the_passed_binary_and_preserves_report();
+    recovery_help_exposes_real_arguments_and_the_outcome_recheck();
+}
+
+mod public_help_inventory {
+    use cockpit_cli::{PUBLIC_CLI_INVENTORY_BEGIN as BEGIN, PUBLIC_CLI_INVENTORY_END as END};
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+
+    type Inventory = BTreeMap<String, (String, String)>;
+
+    fn values(value: &Value) -> Vec<&str> {
+        value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap())
+            .collect()
+    }
+
+    fn catalog_rows(catalog: &Value) -> Inventory {
+        let mut result = Inventory::new();
+        let mut synthetic_help = 0;
+        for page in catalog["commands"].as_array().unwrap() {
+            let path = values(&page["path"]);
+            if path == ["help"] {
+                synthetic_help += 1;
+                continue;
+            }
+            let mut flags = vec!["`-h / --help`".to_owned()];
+            if path.is_empty() {
+                flags.push("`-V / --version`".to_owned());
+            }
+            for arg in page["arguments"].as_array().unwrap() {
+                let mut names = values(&arg["flags"]);
+                if names.is_empty() {
+                    names = values(&arg["valueNames"]);
+                }
+                assert!(!names.is_empty(), "{path:?}");
+                names.extend(values(&arg["aliases"]));
+                flags.push(format!("`{}`", names.join(" / ")));
+            }
+            flags.sort();
+            let aliases = values(&page["aliases"])
+                .into_iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>();
+            let name = std::iter::once("ai-cockpit")
+                .chain(path)
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                result
+                    .insert(name.clone(), (flags.join(", "), aliases.join(", ")))
+                    .is_none(),
+                "duplicate JSON page {name}"
+            );
+        }
+        assert_eq!(synthetic_help, 1);
+        assert!(result.contains_key("ai-cockpit"));
+        result
+    }
+
+    fn inventory_rows(document: &str) -> Option<Inventory> {
+        if document.matches(BEGIN).count() != 1 || document.matches(END).count() != 1 {
+            return None;
+        }
+        let region = document.split_once(BEGIN)?.1.split_once(END)?.0;
+        let mut table = region
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with('|'));
+        table.next()?;
+        let divider = table.next()?;
+        if divider.replace(' ', "") != "|---|---|---|" {
+            return None;
+        }
+        let mut rows = Inventory::new();
+        for line in table {
+            let mut cells = line
+                .strip_prefix('|')?
+                .strip_suffix('|')?
+                .split('|')
+                .map(str::trim);
+            let path = cells.next()?.strip_prefix('`')?.strip_suffix('`')?;
+            let facts = (cells.next()?.to_owned(), cells.next()?.to_owned());
+            if cells.next().is_some() || rows.insert(path.to_owned(), facts).is_some() {
+                return None;
+            }
+        }
+        Some(rows)
+    }
+
+    #[test]
+    fn public_help_catalog_matches_each_reference_inventory() {
+        let empty = tempfile::tempdir().unwrap();
+        let catalog = super::json_catalog(&["help", "--format", "json"], empty.path());
+        let expected = catalog_rows(&catalog);
+        for (locale, text) in [
+            ("en", include_str!("../../../docs/reference/commands.md")),
+            ("ja", include_str!("../../../docs/reference/commands.ja.md")),
+            (
+                "zh-CN",
+                include_str!("../../../docs/reference/commands.zh-CN.md"),
+            ),
+        ] {
+            let actual =
+                inventory_rows(text).unwrap_or_else(|| panic!("invalid inventory in {locale}"));
+            assert_eq!(actual, expected, "{locale}");
+        }
+    }
+
+    #[test]
+    fn public_help_inventory_detects_missing_extra_and_ambiguous_rows() {
+        let root = "|`ai-cockpit`|`-h / --help`||";
+        let child = "|`ai-cockpit show`|`--id`, `-h / --help`|`view`|";
+        let render =
+            |rows: &str| format!("{BEGIN}\n|Command|Flags|Aliases|\n|---|---|---|\n{rows}\n{END}");
+        let full = render(&format!("{root}\n{child}"));
+        let expected = inventory_rows(&full).unwrap();
+        assert_eq!(expected.len(), 2);
+        assert_eq!(expected["ai-cockpit show"].1, "`view`");
+        for changed in [
+            render(root),
+            full.replace("show", "inspect"),
+            full.replace("--id", "--name"),
+            full.replace("`view`", ""),
+            render(&format!("{root}\n{child}\n|`ai-cockpit extra`|||")),
+        ] {
+            assert_ne!(inventory_rows(&changed).unwrap(), expected);
+        }
+        assert!(inventory_rows(&render(&format!("{root}\n{root}"))).is_none());
+        assert!(inventory_rows(&format!("{full}\n{full}")).is_none());
+        assert!(inventory_rows(&full.replace(END, "")).is_none());
+    }
+}

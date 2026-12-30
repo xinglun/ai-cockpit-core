@@ -469,3 +469,167 @@ fn mac_cli_hosted_mcp_preserves_failed_command_and_non_reuse() {
         );
     }
 }
+
+fn files_outside_git(root: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(directory).expect("list fixture") {
+            let entry = entry.expect("fixture entry");
+            let path = entry.path();
+            if entry.file_type().expect("entry type").is_dir() {
+                if entry.file_name() != ".git" {
+                    pending.push(path);
+                }
+                continue;
+            }
+            let name = path
+                .strip_prefix(root)
+                .expect("fixture relative path")
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            files.insert(name, std::fs::read(&path).expect("read fixture file"));
+        }
+    }
+    files
+}
+
+#[test]
+fn mcp_index_knowledge_query_filters_match_cli() {
+    const FIRST: &str = "WI-990001-first";
+    const SECOND: &str = "WI-990002-second";
+    let repository = tempfile::tempdir().expect("repository fixture");
+    let root = repository.path();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(root)
+            .status()
+            .expect("git init")
+            .success()
+    );
+    let pinned_executable = crate::stable_fixture_cli::path();
+    let binary = pinned_executable.as_str();
+    let attached = Command::new(binary)
+        .args(["attach", "--repo"])
+        .arg(root)
+        .output()
+        .expect("attach fixture");
+    assert!(
+        attached.status.success(),
+        "{}",
+        String::from_utf8_lossy(&attached.stderr)
+    );
+    let archive = root.join(".ai/work-items/archive");
+    std::fs::create_dir_all(&archive).expect("archive directory");
+    for id in [FIRST, SECOND] {
+        std::fs::write(archive.join(format!("{id}.archive.json")), "{}")
+            .expect("synthetic archive marker");
+        std::fs::write(
+            archive.join(format!("{id}.contract.json")),
+            serde_json::json!({
+                "intent": format!("synthetic transport record {id}"),
+                "scope": ["docs/**"]
+            })
+            .to_string(),
+        )
+        .expect("synthetic contract");
+    }
+    let before = files_outside_git(root);
+
+    let cases: [(&[&str], serde_json::Value, usize); 4] = [
+        (&[], serde_json::json!({}), 2),
+        (
+            &["--state", "archived"],
+            serde_json::json!({"state": "archived"}),
+            2,
+        ),
+        (
+            &["--work-item-id", SECOND],
+            serde_json::json!({"workItemId": SECOND}),
+            1,
+        ),
+        (
+            &["--topic", "absent-topic"],
+            serde_json::json!({"topic": "absent-topic"}),
+            0,
+        ),
+    ];
+    let mut derived = None;
+    for (index, (flags, arguments, expected)) in cases.into_iter().enumerate() {
+        let output = Command::new(binary)
+            .args(["knowledge", "query", "--repo"])
+            .arg(root)
+            .args(flags)
+            .output()
+            .expect("CLI knowledge query");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let cli: serde_json::Value = serde_json::from_slice(&output.stdout).expect("CLI JSON");
+
+        let mut child = Command::new(binary)
+            .args(["mcp", "--repo"])
+            .arg(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("MCP");
+        let request = serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "knowledge_query", "arguments": arguments}
+        });
+        writeln!(child.stdin.take().expect("MCP stdin"), "{request}").expect("MCP request");
+        let output = child.wait_with_output().expect("MCP response");
+        assert!(output.status.success());
+        let response: serde_json::Value = serde_json::from_slice(&output.stdout).expect("MCP JSON");
+        let mcp = &response["result"]["structuredContent"];
+
+        for field in ["schemaVersion", "matchCount", "results"] {
+            assert_eq!(cli[field], mcp[field], "case {index} field {field}");
+        }
+        assert_eq!(
+            cli["projection"]["sourceDigest"], mcp["projection"]["sourceDigest"],
+            "case {index}"
+        );
+        assert!(cli["projection"]["sourceDigest"].is_string());
+        assert_eq!(cli["matchCount"], expected, "case {index}");
+        assert_eq!(
+            cli["projection"]["materialization"],
+            if index == 0 { "created" } else { "reused" },
+            "case {index}"
+        );
+        assert_eq!(mcp["projection"]["materialization"], "reused");
+        let ids = cli["results"]
+            .as_array()
+            .expect("results")
+            .iter()
+            .map(|record| record["workItemId"].as_str().expect("identity").to_owned())
+            .collect::<Vec<_>>();
+        match expected {
+            2 => assert_eq!(ids, [FIRST, SECOND]),
+            1 => assert_eq!(ids, [SECOND]),
+            _ => assert!(ids.is_empty()),
+        }
+
+        let mut after = files_outside_git(root);
+        let added = [
+            ".ai/knowledge/index.json".to_owned(),
+            format!(".ai/knowledge/{FIRST}.json"),
+            format!(".ai/knowledge/{SECOND}.json"),
+        ]
+        .map(|name| {
+            let bytes = after.remove(&name).expect("derived knowledge file");
+            (name, bytes)
+        });
+        assert_eq!(after, before, "case {index} changed other files");
+        match &derived {
+            None => derived = Some(added),
+            Some(first) => assert_eq!(&added, first, "case {index} rewrote derived files"),
+        }
+    }
+}
