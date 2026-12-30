@@ -12,5 +12,11 @@
       "kind": "not_required",
       "reason": "Test-only assertions over public pure functions with synthetic in-memory values. No rule, authorization, execution or evidence observation changes; existing gates and proofs remain."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI review), 2026-12-30T23:17:34+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "5600177766740a0bc1bcd53843a13955435513ac3672c2dcdfd1559ab166a777",
+    "report": "tests/ci/guardrail/reviews/ordinary-projection-observations-independent-plan-9b41bb4.md"
+  }
 }
