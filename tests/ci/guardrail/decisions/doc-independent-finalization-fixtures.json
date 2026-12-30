@@ -1,0 +1,16 @@
+{
+  "id": "doc-independent-finalization-fixtures",
+  "baseline": "0e4b76e7c7cfe4c04e754e7cbdb240a04d78344b",
+  "requirement": "Same plan batch rooted at 5775391db9f80a4bceef6cccdf1571e258050522. Original test blobs ee3e31c3a3d9a4a0838c506dfe55c105f9870aa0 and d28369a3f7c2febc93427c49a9095e313f958af6. Independent plan receipt before implementation. Separate publication checks from unit seeds in the two test files only. Preserve real-document positives in source_document_fixture_satisfies_public_stages, current_repository_documents_pass and current_and_full_policy_accept_clean_source_documents. For isolated diagnostics, ordering, claim and parity cases replace mutable checkout copies as seeds with small synthetic temporary pages in the same layout and three locales. Preserve the original structured parity policy input and independent expected values. No verbatim manuals, no generation of expectations from implementation or observed output. Keep each existing check call, case, transformation, language, assertion, exact rejection, first-error precedence and positive control. Check replacements actually match. Preserve existing native-only coverage and Git structure test unchanged, with no new host operations. No changes to production, published pages, rules, Reader, checks, inventory, selectors or permissions. If synthetic data would lose a genuine publication duty or require new mechanisms, stop for review. Same-tree evidence required through cargo test --locked --offline -p cockpit-verification --lib with exact original ordinary resource_finalization_documents::tests names and both policy paths. Record individual selection and results. Keep the full workflow_resource_finalization selector and all native or effectful witnesses separate and pending unless independently authorized and run. Retain 328 Gates and 161 prePush checks. Verify diff, fmt, strict library test Clippy, SSOT, dependencies, budgets, original guardrail and separate independent content review. All new results not_run.",
+  "paths": [
+    "crates/cockpit-verification/src/resource_finalization_documents/tests.rs",
+    "crates/cockpit-verification/src/resource_finalization_documents/tests/document_cases.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Fixture construction only. No change to executable rules, production sources, mathematical model or physical responsibilities. Existing source publication and platform evidence remain independently required.",
+      "evidence": []
+    }
+  ]
+}
