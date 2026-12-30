@@ -1,4 +1,4 @@
-use super::{check_current_documents, current_fixture, repository};
+use super::{check_current_documents, current_fixture, repository, synthetic_fixture};
 use std::fs;
 
 const FINALIZE_REJECTED: &[(&str, &str)] = &[
@@ -188,7 +188,7 @@ fn static_route_order_and_layout_are_required() {
             "postMergeSync.lifecycleLayout",
         ),
     ] {
-        let fixture = current_fixture();
+        let fixture = synthetic_fixture();
         fixture.replace(path, from, to);
         let error = check_current_documents(&fixture.0).expect_err(path);
         assert!(
@@ -201,18 +201,21 @@ fn static_route_order_and_layout_are_required() {
 #[test]
 fn parity_declarations_are_required_in_static_scope() {
     let english = "docs/reference/reference-parity.md";
-    let original = fs::read_to_string(repository().join(english)).expect("parity document");
+    let policy: serde_json::Value =
+        serde_json::from_str(include_str!("../../historical_parity_policy.json")).unwrap();
+    let original = policy["locales"]["en"]["omission"].as_str().unwrap();
+    assert!(original.contains("# Historical Material Omitted"));
     for invalid in [
         original.replace("# Historical Material Omitted", "# Reference parity"),
         "# Historical Material Omitted\n".into(),
         format!("{original}\nAll historical evidence verified.\n"),
     ] {
-        let fixture = current_fixture();
+        let fixture = synthetic_fixture();
         fixture.write(english, invalid.as_bytes());
         let error = check_current_documents(&fixture.0).expect_err("invalid declaration");
         assert!(error.contains(english), "{error}");
     }
-    let fixture = current_fixture();
+    let fixture = synthetic_fixture();
     assert_eq!(check_current_documents(&fixture.0), Ok(()));
     let ja = "docs/reference/reference-parity.ja.md";
     fixture.write(ja, b"# Unbound example\nfinalize-plan finalize-verify\n");
@@ -224,7 +227,7 @@ fn parity_declarations_are_required_in_static_scope() {
 }
 
 fn check_claim(path: &str, claim: &str, rejection: Option<&str>) {
-    let fixture = current_fixture();
+    let fixture = synthetic_fixture();
     let contents = fs::read_to_string(fixture.0.join(path)).expect("fixture document");
     fixture.write(path, format!("{contents}\n{claim}\n").as_bytes());
     let result = check_current_documents(&fixture.0);
@@ -265,7 +268,7 @@ mod git_structure;
 
 #[test]
 fn canonical_closure_rejects_a_false_cleanup_owner() {
-    let fixture = current_fixture();
+    let fixture = synthetic_fixture();
     let authority = "docs/reference/work-item-lifecycle-closure.md";
     fixture.replace(
         authority,

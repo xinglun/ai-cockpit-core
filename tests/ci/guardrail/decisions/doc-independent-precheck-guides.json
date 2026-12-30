@@ -1,0 +1,27 @@
+{
+  "id": "doc-independent-precheck-guides",
+  "baseline": "0e4b76e7c7cfe4c04e754e7cbdb240a04d78344b",
+  "requirement": "One fixture-only change on 5775391db9f80a4bceef6cccdf1571e258050522. Original dispatch 797725e62f46dd34c0118869961f0dc50bb6f0d3 and native aa93621fa76830e1918cb1f0714b6c2af335da03. Only inside each fixture() replace the six manual copies with independent small UTF-8 samples in the same temporary paths before existing consumers. Author each target locally to retain its existing impact inputs. Populate agents/skills/README.md with four discoverable guide ids and short descriptions, ordinary-work-item.md with the original before-verification heading and seven required clauses, brief verification-failure-recovery, provider-resource-finalization and release-upgrade-acceptance guides, and docs/reference/agent-workflow.md with the reuse heading and twelve required clauses. No extraction from manuals, policy, code or diagnostics. Preserve real runtime and cold policy sources, canonical manifest and three protected commands, local manifest, all other inputs, generated-index treatment, all initial assertions, selectors, applicability, ordering and exit behavior. Keep five-path measurement, baseline 22081 and maximum 13248 unchanged. Confirm ordinary totals under the limit and actual existing 13000 plus provider case over it using meaningful index text, retaining the original 14000 simultaneous-failure case. No edits outside fixture bodies, no shared helper or new test. After independent intake verify same-tree actual published guides via original read-only __repository-precheck-doc-budget --repo <fixed-root> and retain ci_repository_prechecks. On Unix run locked offline cockpit-cli exact tests in repository_precheck_dispatch named local_repository_precheck_dispatch_runs_without_bash_or_python and local_precheck_stops_at_documentation_failure_before_later_policy, and in repository_precheck_native named documentation_policy_emits_the_legacy_report_shape, documentation_policy_uses_runtime_source_not_target_repository_policy, documentation_policy_rejects_budget_growth_and_missing_rules, documentation_policy_preserves_generated_file_index_semantics and documentation_policy_rejects_missing_reuse_contract_and_manifest_entry. Require all seven, zero ignored, original cold/runtime first error, report bytes and omission checks. Keep operator_precheck_failure_order and release_retired_native_precheck_pre_push, Unix-only and other original checks separately owed, no broader execution credit. Require fmt, strict target Clippy, diff, SSOT, budgets, dependencies, original checker, unchanged 328 Gates and 161 prePush, independent content review. Stop on any input or scope drift. All results not_run.",
+  "paths": [
+    "crates/cockpit-cli/tests/repository_precheck_dispatch.rs",
+    "crates/cockpit-cli/tests/repository_precheck_native.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Only local synthetic test seeds change. No rule, production, policy, permission, proof, trusted input or platform changes. Real published guide validation remains separate and required.",
+      "evidence": []
+    }
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-31T06:26:11+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "2691a46f045e9b10ef9f5c4e936f36e3b2d819b09f2598fb095e7e39b9689fa7",
+    "report": "tests/ci/guardrail/reviews/doc-independent-precheck-guides-independent-content-abcc907.md"
+  },
+  "planRevision": "6bb5bf20baa3a18875c86807b32b9cbcdaaef86b",
+  "contents": {
+    "crates/cockpit-cli/tests/repository_precheck_dispatch.rs": "100644 f9e75668830945f554d567d1a28ba6da54977de8",
+    "crates/cockpit-cli/tests/repository_precheck_native.rs": "100644 0df2bb64af7cc417e164e616e0e8129254784b96"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "id": "doc-independent-onboarding-fixtures",
+  "baseline": "0e4b76e7c7cfe4c04e754e7cbdb240a04d78344b",
+  "requirement": "Plan on 5775391db9f80a4bceef6cccdf1571e258050522, original blob d26fbd35274830d48f9d615e1c5e5b9644002e83. Only the existing cfg(test) module. Split unit inputs from publication checks. In first_item_requires_declaring_and_running_the_exact_project_check and first_item_and_closure_reject_copying_an_old_approval, replace the two mutable manual seeds with short independent in-memory examples. Exercise the same validators, original positive assertions, exact transformations and diagnostics. Ensure each transformation actually changes its input. No shell execution, production edits or new rules. Preserve the real English positive assertions on the original two compiled pages within repository_onboarding_checks_all_three_authoritative_routes, alongside its unchanged strict repository check for all three languages. Only that publication check may consume the two pages. This preserves both existing compiled-source classifications under guardrail::is_source and tests the actual shipped pages. No change to the Reader, documents, other tests, manifest, ledger, 328 Gates or 161 prePush responsibilities. Require independent plan intake first and independent content review afterwards. On the same fixed tree run cargo test --locked --offline -p cockpit-verification --lib onboarding::tests:: with all five names passing, including the exact ci_source_onboarding_behavior selector. Verify unchanged pre-test production bytes, both document input bindings and existing selectors, fmt, strict library test Clippy, diff, SSOT, dependencies, file budgets and original guardrail. Keep any failures. All results not_run.",
+  "paths": [
+    "crates/cockpit-verification/src/onboarding.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Only unit fixture isolation and placement of existing publication assertions. No rule, product, authority, proof input or platform behavior changes. Require independent checks of unchanged production bytes, protected document inputs and all original assertions.",
+      "evidence": []
+    }
+  ],
+  "planRevision": "36ff7e776334877f650489ae0912551bfa3354b0",
+  "contents": {
+    "crates/cockpit-verification/src/onboarding.rs": "100644 bf48541434f7dd0d8b4b0b9a3ed2136422c492b1"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-31T05:47:27+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "9a2d249f60d64062c69176e68799a1891270429bc04253a59b9a5009ad0bfc1d",
+    "report": "tests/ci/guardrail/reviews/doc-independent-onboarding-fixtures-independent-content-18f4ebd.md"
+  }
+}

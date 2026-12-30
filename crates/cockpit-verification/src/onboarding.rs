@@ -382,8 +382,29 @@ fn check_onboarding_command_order(
 mod tests {
     use super::*;
 
-    const FIRST_ITEM: &str = include_str!("../../../docs/getting-started/first-work-item.md");
-    const CLOSURE: &str = include_str!("../../../docs/reference/work-item-lifecycle-closure.md");
+    const FIRST_ITEM: &str = r#"<a id="continue-the-same-work-item"></a>
+ai-cockpit work-item new --repo "$repo" --id "$id"
+Outcome: 🟢
+work-item amend --request
+[local](../reference/work-item-lifecycle-closure.md#ordinary-local-route)
+[resource](../reference/work-item-lifecycle-closure.md#resource-bound-route)
+[record](../reference/work-item-lifecycle-closure.md#record-authorized-close)
+```bash
+ai-cockpit start --prepare --repo "$repo" --id "$id" --deliverable repository_work --verification "$project_check" --authority "$authority"
+ai-cockpit work-item status --repo "$repo" --id "$id"
+ai-cockpit preflight --repo "$repo" --work-item "$id"
+ai-cockpit verify --repo "$repo" --work-item "$id"
+ai-cockpit finish --repo "$repo" --work-item "$id"
+ai-cockpit work-item outcome --repo "$repo" --id "$id" --language en
+```
+"#;
+    const CLOSURE: &str = r#"<a id="record-authorized-close"></a>
+```bash
+ai-cockpit work-item finalize --repo "$repo"
+ai-cockpit work-item finalize-verify --repo "$repo"
+ai-cockpit close --repo "$repo" --human-decision "$actual_decision" --actor "$actual_human_actor" --authority-source "$source" --reason "$reason" --evidence-ref "$evidence" --policy-ref "$policy" --decided-at "$time" --resume-condition "$condition"
+```
+"#;
 
     fn first_item_findings(text: &str) -> Vec<String> {
         let mut failures = Vec::new();
@@ -401,6 +422,19 @@ mod tests {
 
     #[test]
     fn repository_onboarding_checks_all_three_authoritative_routes() {
+        const PUBLISHED_ITEM: &str =
+            include_str!("../../../docs/getting-started/first-work-item.md");
+        const PUBLISHED_CLOSURE: &str =
+            include_str!("../../../docs/reference/work-item-lifecycle-closure.md");
+
+        assert!(first_item_findings(PUBLISHED_ITEM).is_empty());
+        let mut failures = Vec::new();
+        check_closure_commands(
+            &mut failures,
+            Path::new("docs/reference/work-item-lifecycle-closure.md"),
+            PUBLISHED_CLOSURE,
+        );
+        assert!(failures.is_empty(), "{failures:?}");
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         check(&root, Mode::Strict).unwrap();
     }
@@ -409,6 +443,7 @@ mod tests {
     fn first_item_requires_declaring_and_running_the_exact_project_check() {
         assert!(first_item_findings(FIRST_ITEM).is_empty());
         let omitted = FIRST_ITEM.replace(r#"--verification "$project_check""#, "");
+        assert_ne!(omitted, FIRST_ITEM);
         assert!(
             first_item_findings(&omitted)
                 .iter()
@@ -418,6 +453,7 @@ mod tests {
             r#"ai-cockpit verify --repo "$repo" --work-item "$id""#,
             r#"ai-cockpit verify --repo "$repo" --work-item "$id" --command cargo --args test"#,
         );
+        assert_ne!(overridden, FIRST_ITEM);
         assert!(
             first_item_findings(&overridden)
                 .iter()
@@ -430,6 +466,7 @@ mod tests {
         let copied = format!(
             "{FIRST_ITEM}\n```bash\nai-cockpit close --repo ./ --human-decision approved\n```\n"
         );
+        assert_ne!(copied, FIRST_ITEM);
         assert!(
             first_item_findings(&copied)
                 .iter()
@@ -443,6 +480,7 @@ mod tests {
             r#"--actor "$actual_human_actor""#,
             "--actor human:previous-owner",
         );
+        assert_ne!(old, CLOSURE);
         check_closure_commands(&mut failures, path, &old);
         assert!(
             failures

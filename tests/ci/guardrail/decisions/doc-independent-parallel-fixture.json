@@ -1,0 +1,25 @@
+{
+  "id": "doc-independent-parallel-fixture",
+  "baseline": "0e4b76e7c7cfe4c04e754e7cbdb240a04d78344b",
+  "requirement": "Parent 5775391db9f80a4bceef6cccdf1571e258050522. In blob e8963a62eda8046162111ddf2bfd7e2be81e6882 change only the seed setup in workflow_parallel_guidance_checks_every_document_without_writing. Replace source_root and the five copies in that test with five small independently authored UTF-8 texts written under the same temporary paths in the same order. Cover the existing 12/4/3/3/3 phrase obligations of check_parallel_guidance (repository_precheck.rs blob 8da93672935d839c4ff1fea1c476e254c448c31f). No runtime extraction from manuals, policy code or diagnostic expectations. Keep the exact mutation tuples, binary invocation, initial success, five individual replacements and restores, change checks, exit 1, empty stdout, label and phrase diagnostics, unchanged file checks and final normalization success. Preserve all other bytes outside this test, Unix applicability and original selectors. Keep the real five published documents and parallel-guidance phase in the original precheck sequence, concurrency behavior, six existing configuration reference groups, 328 Gates and 161 prePush duties unchanged. After independent plan intake, on the fixed implementation tree require cargo test --locked --offline -p cockpit-cli --test workflow_dynamic_convergence -- workflow_parallel_guidance_checks_every_document_without_writing --exact on Unix with exactly one pass and zero ignored, plus the existing read-only __workflow-source-facts --repo <fixed-root> parallel-guidance check on the actual five files. Verify unchanged publication and route blobs, fmt, strict target Clippy, diff, budgets, SSOT, dependencies and original guardrail. Stop on extra scope or inventory drift. Keep full native and hosted duties separate. Independent content review required. All execution not_run.",
+  "paths": [
+    "crates/cockpit-cli/tests/workflow_dynamic_convergence.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Only temporary test input construction changes. No production rule, proof source, trusted boundary, parallel execution, authority or platform behavior changes. Actual publication checks and existing native responsibilities remain mandatory.",
+      "evidence": []
+    }
+  ],
+  "planRevision": "f40c5773fb058ad257f159b175d3a3db20040f3b",
+  "contents": {
+    "crates/cockpit-cli/tests/workflow_dynamic_convergence.rs": "100644 33cb2640afdfd41095761d078d9ab960a8764394"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-31T06:15:50+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "2d0975b57d3468b3090519df80c8e2bffc3e870449c0aacc87163dabac93574e",
+    "report": "tests/ci/guardrail/reviews/doc-independent-parallel-fixture-independent-content-8fcded1.md"
+  }
+}

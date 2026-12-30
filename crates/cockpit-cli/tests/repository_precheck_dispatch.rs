@@ -49,12 +49,6 @@ fn fixture() -> TempDir {
         "tests/ci/workflow-tools.rs",
         "tests/ci/workflow-tools/mac_parallel.rs",
         ".github/workflows/release.yml",
-        "agents/skills/README.md",
-        "agents/skills/ordinary-work-item.md",
-        "agents/skills/verification-failure-recovery.md",
-        "agents/skills/provider-resource-finalization.md",
-        "agents/skills/release-upgrade-acceptance.md",
-        "docs/reference/agent-workflow.md",
         "tests/conformance/fixtures/repository-prompt-injection/repository/material.txt",
         "tests/ci/repository_gate_manifest.json",
         "crates/cockpit-cli/src/work_item_selection.rs",
@@ -75,6 +69,68 @@ fn fixture() -> TempDir {
         "crates/cockpit-cli/src/documentation_budget_policy.json",
     ] {
         copy_file(&source, root, relative);
+    }
+    let guides = [
+        (
+            "agents/skills/README.md",
+            concat!(
+                "# Task guides\n",
+                "- ordinary-work-item: plan one change and check its evidence before verification.\n",
+                "- verification-failure-recovery: review the first failure and retain its report.\n",
+                "- provider-resource-finalization: check the recorded state of each resource.\n",
+                "- release-upgrade-acceptance: compare the candidate version with the expected version.\n",
+            ),
+        ),
+        (
+            "agents/skills/ordinary-work-item.md",
+            concat!(
+                "Keep lifecycle, snapshot-changing, and receipt producer-consumer actions serial.\n",
+                "Verification defaults to --workers 1.\n",
+                "Parallelism requires runtime-verified dependency readiness and output isolation.\n",
+                "Independent CI jobs may fan out only with ready dependencies, isolated outputs, and bounded resources.\n",
+                "Cross-Work-Item work requires supported CLI/MCP.\n",
+                "Declarations, fields, and older Runtime do not prove support.\n",
+                "Otherwise use admitted serial work or stop.\n",
+                "Before dependent actions, check environment drift read-only; record changes before refreshing admission.\n",
+                "## Before verification\n",
+                "Before launching a declared check, read `work-item status` and `work-item validate`.\n",
+                "Inventory its formal receipt. Reuse only fresh, complete evidence.\n",
+                "Follow Runtime's admitted next action.\n",
+                "See [reuse](../../docs/reference/agent-workflow.md#verification-evidence-reuse).\n",
+            ),
+        ),
+        (
+            "agents/skills/verification-failure-recovery.md",
+            "Keep the original failure report when checking the correction.\n",
+        ),
+        (
+            "agents/skills/provider-resource-finalization.md",
+            "Report unknown resource state separately from confirmed closure.\n",
+        ),
+        (
+            "agents/skills/release-upgrade-acceptance.md",
+            "Check the installed version against the release manifest.\n",
+        ),
+        (
+            "docs/reference/agent-workflow.md",
+            concat!(
+                "Work Item verification defaults to one worker.\n",
+                "Requests above one worker are rejected until Runtime can prove per-node dependency readiness and isolated outputs.\n",
+                "Independent CI jobs can run as siblings.\n",
+                "The package-coverage consumer waits for and validates the exact hosted Runtime receipt.\n",
+                "### Verification evidence reuse\n",
+                "Check `evidenceFreshness.state=fresh`, contract digest, source snapshot, Runtime executable digest, ",
+                "verification plan and target, and the complete required check/scenario set.\n",
+                "Use the same formal receipt bytes without spawning those checks again.\n",
+                "Preserve the old receipt. A local receipt never substitutes for hosted evidence for the exact current PR head.\n",
+                "The consumer must not launch those package tests a second time.\n",
+            ),
+        ),
+    ];
+    for (relative, text) in guides {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
     }
     fs::write(root.join(".gitignore"), "/target/\n").expect("gitignore");
     fs::write(root.join("AGENTS.md"), "synthetic instructions\n").expect("instructions");
