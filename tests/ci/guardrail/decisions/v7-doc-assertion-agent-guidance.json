@@ -14,9 +14,14 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review of Claude source), 2026-12-31T06:13:16+09:00",
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-31T06:28:19+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "fc38043b83bd834054386bc7bee5645565cf8508914ef1de7125a653097d5c0a",
-    "report": "tests/ci/guardrail/reviews/v7-doc-assertion-agent-guidance-independent-plan-45c2d4d.md"
+    "contentDigest": "38453ccbe39d0408c56dc75ef1134fe07033fa84077f45e1ee5f8eeef928f731",
+    "report": "tests/ci/guardrail/reviews/v7-doc-assertion-agent-guidance-independent-content-c3f20df.md"
+  },
+  "planRevision": "9ec3a146dccad487cbf88c403d81209e5215cd9c",
+  "contents": {
+    "crates/cockpit-agent/tests/guidance_documents.rs": "100644 3b8e6df3a5026a01768c490fed2b6c89bd8d5816",
+    "crates/cockpit-agent/tests/install.rs": "100644 43b8947b41063a71d63a423d42d488eb283457e5"
   }
 }
