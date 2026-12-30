@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "revision": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
-  "tree": "ec36626ba5bbbc20e4e5caae7a69ac969f6c49b6",
-  "previous": "e27109b9762ac564fd598d7f1db5b7fe27bd26e2",
+  "revision": "102f1f494f7fee773c7002349f5b15950ac0c681",
+  "tree": "ff3ba759396467a59d74ab3db58cc5b94c618fd7",
+  "previous": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
   "acceptance": {
-    "reviewer": "independent AI agent that did not implement the change",
+    "reviewer": "OpenAI Codex (independent AI baseline review), 2026-12-30T17:44:22+0900",
     "independentOfImplementer": true,
-    "contentDigest": "ec36626ba5bbbc20e4e5caae7a69ac969f6c49b6",
-    "report": "tests/ci/guardrail/reviews/linux-test-fixes.md"
+    "contentDigest": "ff3ba759396467a59d74ab3db58cc5b94c618fd7",
+    "report": "tests/ci/guardrail/reviews/audit-baseline-102f1f4.md"
   }
 }
