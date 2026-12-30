@@ -11,5 +11,11 @@
       "reason": "Only ordinary in-memory observations of existing typed data and serialization semantics. No change to a rule, admission, authorization or platform responsibility. Keep independent same-tree test evidence.",
       "evidence": []
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T22:56:09+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "262f3cc1d6bff1b3cdaec52f6838727ef09c7a161fa6828e48cbb88a9b7fe7eb",
+    "report": "tests/ci/guardrail/reviews/fix-gate-ledger-readback-independent-plan-a462363.md"
+  }
 }
