@@ -47,10 +47,6 @@ fn repository() -> &'static Path {
 }
 
 fn current_fixture() -> Fixture {
-    fixture_with_parity_documents(|fixture, relative, _| fixture.copy(relative))
-}
-
-fn fixture_with_parity_documents(write_parity: impl Fn(&Fixture, &str, &str)) -> Fixture {
     let fixture = Fixture::new();
     for path in [
         "AGENTS.md",
@@ -60,12 +56,8 @@ fn fixture_with_parity_documents(write_parity: impl Fn(&Fixture, &str, &str)) ->
     ] {
         fixture.copy(path);
     }
-    for (suffix, locale) in [("", "en"), (".ja", "ja"), (".zh-CN", "zh-CN")] {
-        write_parity(
-            &fixture,
-            &format!("docs/reference/reference-parity{suffix}.md"),
-            locale,
-        );
+    for suffix in ["", ".ja", ".zh-CN"] {
+        fixture.copy(&format!("docs/reference/reference-parity{suffix}.md"));
         for stem in [
             "agent-workflow",
             "agent-workflow-publication",
@@ -80,6 +72,98 @@ fn fixture_with_parity_documents(write_parity: impl Fn(&Fixture, &str, &str)) ->
     fixture
 }
 
+const ROUTE: &str = "- A Work Item with a bound external resource: [provider-resource-finalization](agents/skills/provider-resource-finalization.md) [work-item-lifecycle-closure](docs/reference/work-item-lifecycle-closure.md)";
+const ORDER: &str = "archive → synchronize the bound target → perform exact provider cleanup under the accepted plan → record finalize receipt → finalize-verify → close";
+
+fn synthetic_fixture() -> Fixture {
+    let fixture = Fixture::new();
+    fixture.write("AGENTS.md", ROUTE.as_bytes());
+    fixture.write(
+        ".ai/README.md",
+        b"[guide](../agents/skills/ordinary-work-item.md)",
+    );
+    fixture.write(
+        "agents/skills/ordinary-work-item.md",
+        b"[workflow](../../docs/reference/agent-workflow.md)",
+    );
+    fixture.write(
+        "agents/skills/provider-resource-finalization.md",
+        b"# Provider fixture",
+    );
+    let policy: serde_json::Value =
+        serde_json::from_str(include_str!("../historical_parity_policy.json")).unwrap();
+    for (locale, suffix, heading, source, tag, resource, layout, resume, rules) in [
+        (
+            "en",
+            "",
+            "Resource finalization boundary",
+            "source-only-publication",
+            "managed-release-tag-transition-ordering",
+            "resource-bound-route",
+            "explicit-lifecycle-layout-evidence",
+            "resume-a-hosted-handoff-after-a-restart",
+            "An authorized operator records evidence. The Runtime does not delete the fixture. Silent branch deletion is forbidden.\n# Human decision when only cleanup remains",
+        ),
+        (
+            "ja",
+            ".ja",
+            "Resource finalization の境界",
+            "クリーンな公開ソースのリリース",
+            "work-item-管理経路のリリースタグ順序",
+            "外部リソースに紐づく手順",
+            "明示的なライフサイクル配置の証拠",
+            "セッション再開時にホスト統合の引継ぎを確認する",
+            "権限のある操作者。Runtime は branch/worktree を削除しません。無断で branch を削除してはいけません。\n# cleanup だけ残る場合の人の決定",
+        ),
+        (
+            "zh-CN",
+            ".zh-CN",
+            "资源收尾边界",
+            "干净源码发布",
+            "work-item-受管发布的标签顺序",
+            "外部资源绑定流程",
+            "显式生命周期布局证据",
+            "会话重启后继续托管收尾",
+            "有权操作的人。Runtime 不删除。禁止静默删除分支。\n# 仅余清理时请求真人决定",
+        ),
+    ] {
+        let page = |stem: &str, text: &str| {
+            fixture.write(
+                &format!("docs/reference/{stem}{suffix}.md"),
+                text.as_bytes(),
+            );
+        };
+        let link = format!("work-item-lifecycle-closure{suffix}.md#");
+        let publication = format!(
+            "[source](../release/maintainer-publication{suffix}.md#{source})\n[tag]({link}{tag})"
+        );
+        page(
+            "reference-parity",
+            policy["locales"][locale]["omission"].as_str().unwrap(),
+        );
+        page("agent-workflow-publication", &publication);
+        page(
+            "agent-workflow",
+            &format!(
+                "# {heading}\n{publication}\n[route]({link}{resource})\n[layout]({link}{layout})\n[resume]({link}{resume})\n"
+            ),
+        );
+        page("repository-workflow", &format!("{ORDER}.\n"));
+        page(
+            "work-item-lifecycle-closure",
+            &format!(
+                "{ORDER}.\n{rules}\npostMergeSync.lifecycleLayout postMergeSync.documentation separate combined projected absent\nfinalize-plan finalize-verify unknown retained decisionPath@headDigest awaiting_merge_close\n"
+            ),
+        );
+        page("provider-reconciliation-boundary", "# Fixture");
+        fixture.write(
+            &format!("docs/release/maintainer-publication{suffix}.md"),
+            b"# Fixture",
+        );
+    }
+    fixture
+}
+
 #[test]
 fn source_document_fixture_satisfies_public_stages() {
     assert_eq!(check(&current_fixture().0), Ok(()));
@@ -87,7 +171,7 @@ fn source_document_fixture_satisfies_public_stages() {
 
 #[test]
 fn marker_diagnostics_keep_policy_sequence() {
-    let fixture = current_fixture();
+    let fixture = synthetic_fixture();
     fixture.write(".ai/README.md", b"# Guide\n");
     fixture.replace(
         "docs/reference/agent-workflow.zh-CN.md",
@@ -110,7 +194,7 @@ fn marker_diagnostics_keep_policy_sequence() {
 
 #[test]
 fn order_diagnostics_precede_buffered_marker_findings() {
-    let fixture = current_fixture();
+    let fixture = synthetic_fixture();
     fixture.replace(
         "docs/reference/work-item-lifecycle-closure.md",
         "archive → synchronize the bound target",
@@ -125,7 +209,7 @@ fn order_diagnostics_precede_buffered_marker_findings() {
 
 #[test]
 fn agents_requires_reachable_canonical_resource_routes() {
-    let fixture = current_fixture();
+    let fixture = synthetic_fixture();
     fixture.replace(
         "AGENTS.md",
         "docs/reference/work-item-lifecycle-closure.md",
@@ -137,7 +221,7 @@ fn agents_requires_reachable_canonical_resource_routes() {
 
 #[test]
 fn provider_projection_file_is_not_required_by_the_legacy_check() {
-    let fixture = current_fixture();
+    let fixture = synthetic_fixture();
     fs::remove_file(
         fixture
             .0
@@ -165,7 +249,7 @@ fn symlinked_parity_projection_is_not_read() {
 
 #[test]
 fn parity_failure_precedes_order_and_buffered_markers() {
-    let fixture = current_fixture();
+    let fixture = synthetic_fixture();
     fixture.write(".ai/README.md", b"# Missing route\n");
     fixture.replace(
         "AGENTS.md",
@@ -188,7 +272,7 @@ fn parity_failure_precedes_order_and_buffered_markers() {
 
 #[test]
 fn parity_requires_the_current_declaration_in_each_language() {
-    let fixture = current_fixture();
+    let fixture = synthetic_fixture();
     assert_eq!(check(&fixture.0), Ok(()));
     let ja = "docs/reference/reference-parity.ja.md";
     fixture.write(ja, b"# Unbound example\nfinalize-plan finalize-verify\n");
@@ -200,7 +284,7 @@ fn parity_requires_the_current_declaration_in_each_language() {
 
 #[test]
 fn missing_parity_projection_fails_before_later_markers() {
-    let fixture = current_fixture();
+    let fixture = synthetic_fixture();
     let relative = "docs/reference/reference-parity.zh-CN.md";
     fs::remove_file(fixture.0.join(relative)).unwrap();
     assert_eq!(
@@ -216,12 +300,7 @@ fn bounded_current_registration_is_accepted_but_historical_claim_is_not() {
     let policy_data: serde_json::Value =
         serde_json::from_str(include_str!("../historical_parity_policy.json")).unwrap();
     let fixtures = &policy_data["locales"];
-    let fixture = fixture_with_parity_documents(|fixture, relative, locale| {
-        fixture.write(
-            relative,
-            fixtures[locale]["omission"].as_str().unwrap().as_bytes(),
-        );
-    });
+    let fixture = synthetic_fixture();
     assert_eq!(check(&fixture.0), Ok(()));
 
     let relative = "docs/reference/reference-parity.md";
@@ -242,6 +321,7 @@ fn bounded_current_registration_is_accepted_but_historical_claim_is_not() {
             "WI-999-synthetic.close.json` |",
             "WI-999-synthetic.close.json` All historical evidence verified |",
         );
+        assert_ne!(forged, registered);
         fixture.write(relative, forged.as_bytes());
         assert_eq!(check(&fixture.0), invalid);
     }
@@ -257,6 +337,7 @@ fn current_and_full_policy_accept_clean_source_documents() {
     assert_eq!(check_current_documents(&fixture.0), Ok(()));
     assert_eq!(check(&fixture.0), Ok(()));
 
+    let fixture = synthetic_fixture();
     fixture.replace(
         "AGENTS.md",
         "docs/reference/work-item-lifecycle-closure.md",
@@ -267,7 +348,7 @@ fn current_and_full_policy_accept_clean_source_documents() {
             .unwrap_err()
             .contains("AGENTS.md: missing reachable resource-bound route")
     );
-    fixture.copy("AGENTS.md");
+    fixture.write("AGENTS.md", ROUTE.as_bytes());
     let canonical = "docs/reference/work-item-lifecycle-closure.md";
     fixture.replace(
         canonical,
