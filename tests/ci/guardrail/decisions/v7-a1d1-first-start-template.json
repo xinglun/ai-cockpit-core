@@ -13,5 +13,11 @@
       "reason": "The printed guidance keeps its line feed bytes and moves from an included page to a source constant; converted checkouts stop printing page metadata. The retained page comparison normalises line endings only. No new judgment, effect, authority or checker change. Require same tree ordinary evidence and the existing gates that bind lib.rs.",
       "evidence": []
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T08:10:38+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "71e8a1fca54574ca6844d3618ec73500467c7cf61e35efe732fdc605324af13d",
+    "report": "tests/ci/guardrail/reviews/v7-a1d1-first-start-template-independent-plan-371d738.md"
+  }
 }
