@@ -13,9 +13,13 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T22:56:09+09:00",
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-30T23:02:48+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "262f3cc1d6bff1b3cdaec52f6838727ef09c7a161fa6828e48cbb88a9b7fe7eb",
-    "report": "tests/ci/guardrail/reviews/fix-gate-ledger-readback-independent-plan-a462363.md"
+    "contentDigest": "9262a2a60daebefbda0484bc25c9368bf33808ccf50f38d18745da793dbd777b",
+    "report": "tests/ci/guardrail/reviews/fix-gate-ledger-readback-independent-content-2c678b1.md"
+  },
+  "planRevision": "e4e31cd6526c6a95f9d5d642fe0a891a189ab7dd",
+  "contents": {
+    "crates/cockpit-verification/tests/gate_ledger_readback.rs": "100644 f5591eb24d2185e10dfcc5e2211dbdcca885b30b"
   }
 }
