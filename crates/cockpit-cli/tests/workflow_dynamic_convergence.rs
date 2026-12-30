@@ -1844,7 +1844,6 @@ fn workflow_windows_aggregate_requires_both_successful_suites() {
 fn workflow_parallel_guidance_checks_every_document_without_writing() {
     let fixture = tempfile::tempdir().expect("parallel guidance fixture");
     let root = fixture.path();
-    let source = source_root();
     let mutations = [
         (
             "agents/skills/ordinary-work-item.md",
@@ -1872,8 +1871,37 @@ fn workflow_parallel_guidance_checks_every_document_without_writing() {
             "commands.ja.md omits Work Item verification concurrency boundary",
         ),
     ];
-    for (path, _, _) in mutations {
-        copy_fixture_path(&source, root, path);
+    let guides = [
+        concat!(
+            "Keep lifecycle, snapshot-changing, and receipt producer-consumer actions serial.\n",
+            "Verification defaults to --workers 1.\n",
+            "Parallelism requires runtime-verified dependency readiness and output isolation.\n",
+            "Independent CI jobs may fan out only with ready dependencies, isolated outputs, and bounded resources.\n",
+            "Cross-Work-Item work requires supported CLI/MCP.\n",
+            "Declarations, fields, and older Runtime do not prove support.\n",
+            "Otherwise use admitted serial work or stop.\n",
+            "Reuse only fresh, complete evidence.\n",
+            "Before dependent actions, check environment drift read-only; record changes before refreshing admission.\n",
+        ),
+        concat!(
+            "Work Item verification defaults to one worker.\n",
+            "Requests above one worker are rejected until Runtime can prove per-node dependency readiness and isolated outputs.\n",
+            "Independent CI jobs can run as siblings.\n",
+            "The package-coverage consumer waits for and validates the exact hosted Runtime receipt.\n",
+        ),
+        concat!(
+            "Work Item-bound verification is serial by default.\n",
+            "Explicit --workers >1 fails closed.\n",
+            "Prerequisites include per-node dependency readiness and isolated outputs.\n",
+        ),
+        "绑定 Work Item 的 verify 默认串行。显式 --workers >1 会 fail closed。需要逐节点依赖就绪和隔离输出。\n",
+        "Work Item に bind された verify は既定で serial です。明示的な --workers >1 は fail closed。node ごとの dependency readiness と isolated output が必要です。\n",
+    ];
+    assert_eq!(guides.len(), mutations.len());
+    for ((relative, _, _), guide) in mutations.into_iter().zip(guides) {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, guide).unwrap();
     }
     let run = || {
         Command::new(env!("CARGO_BIN_EXE_ai-cockpit"))
