@@ -1,0 +1,24 @@
+{
+  "id": "p2-current-record-reopen",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "On dfa69605fde372220c01b4447f29f4ded21a35df add only a new isolated read-only integration test. Observe governance::rule_approval::rule_change_record on independent never-requested, awaiting and explicitly synthetic rejected-only fixture roots. Use the public RuleChangeRecord, RuleChangeRequest and RuleChangeState types. Never create Approved data or call decision, permit, claim, journal, publication or transport APIs. Match the actual repository and WI, serialized request identity, displayed change, state, assurance and optional decision provenance across fresh reads. The imaginary rejection is fixture data only and never a human or independent attestation. Check absent returns None, waiting has no decision, and a rejected observation stays rejected with its original reason and request reference. Neither the writer nor any restart settlement is under test. The reader exposes the current record, not a verified human identity, operation link, confirmed delivery or activation. No real records. Only disposable test-owned tempfile roots outside any checkout. Fixture setup only before observation. Drop writer handles and original typed objects before fresh reads. Compare relative file inventory and original bytes before and after each observation. No command, process, network, Git, Runtime, real authority, security setting, production, existing test, Gate, source binding or proof changes. Reopening within one test process cannot prove process restart or durability after power loss. Require independent plan acceptance first and independent same-tree exact tests under ordinary_rule_record_reopen with nonzero counts, platform, logs and unchanged sources before any content acceptance.",
+  "paths": [
+    "crates/cockpit-repository/tests/ordinary_rule_record_reopen.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Test-only observation through an unchanged public reader. No rule or production change. Existing mathematical, source, negative, physical, ordinary and platform checks remain required independently."
+    }
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-30T10:30:58+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "66a464c596f9dbdbce584b09559088d89e862896ef2e2d32844848e0be4bc621",
+    "report": "tests/ci/guardrail/reviews/p2-current-record-reopen-independent-content.md"
+  },
+  "planRevision": "41feb4bcc1623f3634590ebfe980a8f755a7dea2",
+  "contents": {
+    "crates/cockpit-repository/tests/ordinary_rule_record_reopen.rs": "100644 8dcc8ee87d068fa8d45d12af02d5dbb721fd75d8"
+  }
+}

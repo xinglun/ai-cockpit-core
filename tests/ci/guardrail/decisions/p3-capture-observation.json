@@ -1,0 +1,24 @@
+{
+  "id": "p3-capture-observation",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "On 65413883bc599a67ccadcee2f6a09854445c4850. In a new isolated in-memory integration test only, round-trip actual cockpit_repository::VerificationEvidenceV2 and VerificationCaptureMode with synthetic verification receipt observations. Decode fresh from immutable bytes. Compare WI, repository, runtime, snapshot, optional contract, receipt identity, state, capture mode and optional payload across reads. Keep absent observations absent and unsuccessful or unknown observations distinct from success. Exercise the production lifecycle/verification_retained_generation_rule.rs durable_full_capture macro with all four actual capture modes and both current-runtime and ordinary-evidence booleans (16 combinations). Only current ordinary FullCapture satisfies this one predicate. It does not establish committed generation, execution permission, recovery success or retry. No replica of private generation or receipt types. Retain existing exact attempt/receipt identity tests, publication rollback and physical restart obligations independently. No filesystem fixtures, Git transport, commands, Runtime calls, actual effects, production edits, existing test changes, proof or binding changes. Preserve all original rules, refusals, checks, permissions and Gate selections. Independent review before implementation and independent same-tree test selection for ordinary_capture_readback with exact test names, nonzero count, fixed commit and log before content acceptance.",
+  "paths": [
+    "crates/cockpit-repository/tests/ordinary_capture_readback.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Only new in-memory observations of unchanged existing rules and public types. No changed specification or production behavior. Existing source binding, formal, ordinary and native evidence remain required and are not discharged by these tests."
+    }
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-30T09:49:08+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "bcff3e60cd5949ecd06e0260457e8e84061b5189ba9795b652070d317244f32e",
+    "report": "tests/ci/guardrail/reviews/p3-capture-observation-independent-content.md"
+  },
+  "planRevision": "36ff05a1e77d4dbfe716f66502a087a221fd3355",
+  "contents": {
+    "crates/cockpit-repository/tests/ordinary_capture_readback.rs": "100644 6744751456b6bf6b4da0b9ab6f31bb0e3c69a36b"
+  }
+}
