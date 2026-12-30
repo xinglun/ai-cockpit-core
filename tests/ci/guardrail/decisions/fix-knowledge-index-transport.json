@@ -10,5 +10,11 @@
       "kind": "not_required",
       "reason": "Test-only equivalence assertions over an existing Knowledge projection with synthetic temporary inputs. No rule, authorization, execution or evidence observation changes; existing gates and proofs remain."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T21:38:13+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "593772b7a4d756152e14c8490e380c1814dc38f5de2fd5a4128538c004b5cfd6",
+    "report": "tests/ci/guardrail/reviews/fix-knowledge-index-transport-independent-plan-e623d6b.md"
+  }
 }
