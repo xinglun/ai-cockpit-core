@@ -12,5 +12,11 @@
       "reason": "Fixture construction only. No change to executable rules, production sources, mathematical model or physical responsibilities. Existing source publication and platform evidence remain independently required.",
       "evidence": []
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T05:37:27+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "f2d7757751df28aa93b0969590a4b09f41da350d1743d6e74cc467cec64c71f5",
+    "report": "tests/ci/guardrail/reviews/doc-independent-finalization-fixtures-independent-plan-f0890d6.md"
+  }
 }
