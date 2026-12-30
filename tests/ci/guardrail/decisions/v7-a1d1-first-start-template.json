@@ -15,9 +15,15 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T08:10:38+09:00",
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-31T08:38:06+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "71e8a1fca54574ca6844d3618ec73500467c7cf61e35efe732fdc605324af13d",
-    "report": "tests/ci/guardrail/reviews/v7-a1d1-first-start-template-independent-plan-371d738.md"
+    "contentDigest": "d376fc673da849e761538472211bdffc5504bc4729c82a5dcb5d22bc34a04b1b",
+    "report": "tests/ci/guardrail/reviews/v7-a1d1-first-start-template-independent-content-eed03f7.md"
+  },
+  "planRevision": "5041603c8b49f330b1f5363317945f8689c9654c",
+  "contents": {
+    "crates/cockpit-agent/src/first_start_text.rs": "100644 0b25362e87655663d00f5d115a5f0845dda0984f",
+    "crates/cockpit-agent/src/lib.rs": "100644 4086a13a8364af937e21857337a92ef3f60f476c",
+    "crates/cockpit-cli/tests/agent.rs": "100644 2826d5bcbcc8fba0e5640cae36fddda6f4d4e7c6"
   }
 }
