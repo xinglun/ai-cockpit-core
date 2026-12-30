@@ -1396,3 +1396,236 @@ pub(super) const GATE_ADMISSION_ENTRY: (&str, &ProofRegistration, &[&str]) = (
         "crates/cockpit-verification/src/gate_admission/rule.rs",
     ],
 );
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_REPOSITORY_ID_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::repository_id_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_repository_id()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_WORK_ITEM_ID_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::work_item_id_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_work_item_id()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_CONTRACT_DIGEST_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::contract_digest_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_contract_digest()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_BASE_REVISION_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::base_revision_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_base_revision()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_CANDIDATE_HEAD_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::candidate_head_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_candidate_head()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_SOURCE_DIGEST_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::source_digest_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_source_digest()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_DIFF_DIGEST_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::diff_digest_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_diff_digest()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_SCANNER_DIGEST_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::scanner_digest_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_scanner_digest()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_FINDINGS_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::findings_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_findings()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_INELIGIBLE_PATHS_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::ineligible_paths_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_ineligible_paths()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_FINDING_LENGTH_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::finding_length_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_finding_length()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_FINDING_PATH_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::finding_path_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_finding_path()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_FINDING_CODE_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::finding_code_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_finding_code()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_FINDING_DIGEST_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::finding_digest_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_finding_digest()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_INELIGIBLE_LENGTH_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::ineligible_length_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_ineligible_length()))",
+    };
+
+pub(super) const TEST_FINDING_PLAN_IDENTITY_INELIGIBLE_CONTENT_NEGATIVE: ProofRegistration =
+    ProofRegistration {
+        path: super::test_finding_plan_identity_proof::TEST_FINDING_PLAN_IDENTITY.path,
+        positive: "test_finding_plan_identity::plan_field_equality_iff_structural_identity",
+        negative: "test_finding_plan_identity::ineligible_content_substitution_cannot_equal",
+        assertion: "assert(exact_plan(base(),changed_ineligible_content()))",
+    };
+
+pub(super) const FROZEN_NODE_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::another_node_cannot_borrow_permit",
+    assertion: "assert(admitted(b))",
+};
+
+pub(super) const FROZEN_PROGRAM_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::substituted_program_cannot_borrow_permit",
+    assertion: "assert(admitted(b))",
+};
+
+pub(super) const FROZEN_ARGV_ORDER_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::reordered_argv_cannot_borrow_permit",
+    assertion: "assert(admitted(b))",
+};
+
+pub(super) const FROZEN_REQUEST_METADATA_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::different_timeout_cannot_borrow_permit",
+    assertion: "assert(admitted(b))",
+};
+
+pub(super) const FROZEN_RUNTIME_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::another_runtime_cannot_borrow_permit",
+    assertion: "assert(admitted(b))",
+};
+
+pub(super) const FROZEN_CALLER_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::another_caller_cannot_borrow_permit",
+    assertion: "assert(admitted(b))",
+};
+
+pub(super) const FROZEN_MISSING_CALLER_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::missing_caller_cannot_borrow_present_permit",
+    assertion: "assert(admitted(b))",
+};
+
+pub(super) const FROZEN_PLAN_ONLY_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::plan_only_cannot_mint_execution_permit",
+    assertion: "assert(admitted(b))",
+};
+
+pub(super) const FROZEN_MISSING_NODE_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::missing_node_cannot_borrow_permit",
+    assertion: "assert(admitted(b))",
+};
+
+pub(super) const FROZEN_CONTRACT_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::changed_canonical_contract_cannot_borrow_permit",
+    assertion: "assert(admitted(b))",
+};
+
+pub(super) const FROZEN_RAW_CONTRACT_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::changed_raw_contract_cannot_borrow_permit",
+    assertion: "assert(admitted(b))",
+};
+
+pub(super) const INVENTORY_EMPTY_REQUEST_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::empty_request_set_is_admitted",
+    assertion: "assert(inventory_admitted(0, 0, 0, true))",
+};
+
+pub(super) const INVENTORY_PARTIAL_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::partial_declared_inventory_is_admitted",
+    assertion: "assert(inventory_admitted(2, 1, 2, true))",
+};
+
+pub(super) const INVENTORY_DUPLICATE_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::duplicate_declared_nodes_are_admitted",
+    assertion: "assert(inventory_admitted(2, 2, 1, true))",
+};
+
+pub(super) const INVENTORY_MISMATCH_NEGATIVE: ProofRegistration = ProofRegistration {
+    path: super::declared_verification_binding_proof::DECLARED_VERIFICATION_BINDING.path,
+    positive: "declared_verification_binding::exact_declared_execution_binding",
+    negative: "declared_verification_binding::substituted_declared_command_is_admitted",
+    assertion: "assert(inventory_admitted(1, 1, 1, false))",
+};
