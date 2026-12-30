@@ -30,14 +30,19 @@
       "reason": "At content review require the actual new crates/cockpit-repository/tests/outcome_header_languages.rs in physical_witness alongside both retained references. It is absent on the planning parent. Require both exact same-tree pure observations. No native or end-to-end claim. not_run.",
       "evidence": [
         "crates/cockpit-repository/src/outcome_render/render_tests.rs",
-        "crates/cockpit-protocol/tests/interface_description.rs"
+        "crates/cockpit-protocol/tests/interface_description.rs",
+        "crates/cockpit-repository/tests/outcome_header_languages.rs"
       ]
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T22:17:10+09:00",
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-30T22:27:54+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "6cb37cb222a25a5405516ba95678689f03f2fbc99670a49a04915f1e988f8bc9",
-    "report": "tests/ci/guardrail/reviews/fix-outcome-full-language-independent-plan-project-identity-2b8f8ae.md"
+    "contentDigest": "d45006caee94b69f20e7958767cd32844c5c230c67b0bf3429de00a5b410f679",
+    "report": "tests/ci/guardrail/reviews/fix-outcome-full-language-independent-content-83c68ef.md"
+  },
+  "planRevision": "5b9d8b67eb267eec04cfad0c8ca4f03609b2bd5d",
+  "contents": {
+    "crates/cockpit-repository/src/outcome_render/presentation.rs": "100644 768097037f23f96ac5f411dec9566f1e3d944423"
   }
 }
