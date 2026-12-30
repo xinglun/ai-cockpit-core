@@ -12,5 +12,11 @@
       "reason": "Test only regrouping of existing assertions between ordinary test targets and test data. No new production judgment, effect, authority, platform rule or change to the checker. Require same tree ordinary evidence.",
       "evidence": []
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review of Claude source), 2026-12-31T06:13:16+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "fc38043b83bd834054386bc7bee5645565cf8508914ef1de7125a653097d5c0a",
+    "report": "tests/ci/guardrail/reviews/v7-doc-assertion-agent-guidance-independent-plan-45c2d4d.md"
+  }
 }
