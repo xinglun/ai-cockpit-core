@@ -10,5 +10,11 @@
       "kind": "not_required",
       "reason": "Test only. No changes to production, rules, registration, sources of authority or existing test assertions. All original Gate, native, source and verification responsibilities remain."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T10:18:34+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "1752ef44bf7b34f54bfbf14b30a2029fc805965e5b596893f46791b479fe98c0",
+    "report": "tests/ci/guardrail/reviews/p3-mcp-evidence-restart-independent-plan.md"
+  }
 }
