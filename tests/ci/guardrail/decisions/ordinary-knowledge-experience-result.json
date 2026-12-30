@@ -11,5 +11,11 @@
       "reason": "Test-only observations of existing public result types over invented in-memory values. No new production judgment, effect, authority, platform rule or change to the checker. Require same-tree ordinary evidence.",
       "evidence": []
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T05:11:32+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "19780837215c13515a651a47c272f64a23be18c4a631bd55e1ce3c667aba07e3",
+    "report": "tests/ci/guardrail/reviews/ordinary-knowledge-experience-result-independent-plan-652ad8a.md"
+  }
 }
