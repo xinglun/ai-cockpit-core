@@ -10,5 +10,11 @@
       "kind": "not_required",
       "reason": "Only ordinary in-memory comparisons between existing public schema and typed decoding of normal text arrays. No new rule or production change. Original formal, source, native and Gate responsibilities remain unchanged."
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-30T12:48:45+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "3201e9a556cff7f7d3a852eb360a8bc8e83d37ee388c80f7b977c70e2e359222",
+    "report": "tests/ci/guardrail/reviews/g11-start-text-arrays-independent-plan.md"
+  }
 }
