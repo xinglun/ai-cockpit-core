@@ -1,0 +1,26 @@
+{
+  "id": "ordinary-audit-subtotal-aggregation",
+  "baseline": "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd",
+  "requirement": "Reduce redundant allocation and sorting in page_usage_subtotals for an already materialized ordinary audit page. Use borrowed model, role and phase keys during grouping and allocate owned output fields once per subtotal. Finalize configured-model and source-kind ordering once per subtotal, preserving exact sorted unique lists. Preserve group order, exclusions, counts, assurance, overflow and missing-field errors, audit event order, cursor and snapshot identity, and all record reads, write behavior and output schemas. Extend the existing audit query regression with repeated and distinct groups, repeated and out-of-order configured models and unchanged wire subtotals; retain the existing cursor, totals and unknown coverage assertions. Performance improvement is an allocation/sort hypothesis pending measurement.",
+  "paths": [
+    "crates/cockpit-repository/src/audit_query.rs",
+    "crates/cockpit-repository/tests/audit_query.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "This proposed change affects only ordinary report aggregation and its existing regression target. It leaves authorization, execution, evidence observation and existing verification duties unchanged."
+    }
+  ],
+  "planRevision": "be645789f356f9feac292117f44bd1961b84b434",
+  "contents": {
+    "crates/cockpit-repository/src/audit_query.rs": "100644 7db3b52ce193e5589a8af3288c93ff518b4420f9",
+    "crates/cockpit-repository/tests/audit_query.rs": "100644 5cdc49fd7527a2f4f37623d8c64ec27edcc94a82"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex — independent AI engineering content review, 2026-12-29T04:39:23+09:00",
+    "independentOfImplementer": true,
+    "report": "tests/ci/guardrail/reviews/ordinary-audit-subtotal-aggregation-content.md",
+    "contentDigest": "2d4d55ac894ffcef7a514f6a536db3fa7aa6db5bdbf1608f6dcdf0a347561770"
+  }
+}

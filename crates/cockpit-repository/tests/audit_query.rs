@@ -89,6 +89,16 @@ fn runtime() -> RuntimeContext {
 }
 
 fn record(root: &std::path::Path, event: &str, model: &str, count: Option<u64>) {
+    record_with_configured_model(root, event, model, "configured-model", count);
+}
+
+fn record_with_configured_model(
+    root: &std::path::Path,
+    event: &str,
+    model: &str,
+    configured_model: &str,
+    count: Option<u64>,
+) {
     record_work_item_usage(
         root,
         &UsageRecordRequest {
@@ -98,7 +108,7 @@ fn record(root: &std::path::Path, event: &str, model: &str, count: Option<u64>) 
             source_event_id: event.into(),
             source_kind: UsageSourceKind::AgentDeclared,
             actor: Some("agent:test".into()),
-            configured_model: Some("configured-model".into()),
+            configured_model: Some(configured_model.into()),
             reported_model: Some(model.into()),
             role: "implementer".into(),
             phase: "implementation".into(),
@@ -306,6 +316,56 @@ fn audit_cursor_binds_source_snapshot_and_page_totals() {
     )
     .expect_err("source mutation invalidates cursor");
     assert!(error.to_string().contains("stale_cursor"), "{error}");
+}
+
+#[test]
+fn audit_subtotals_order_groups_and_deduplicate_configured_models() {
+    let root = repository();
+    for (event, model, configured, count) in [
+        ("turn-1", "reported-b", "configured-z", 4),
+        ("turn-2", "reported-a", "configured-x", 2),
+        ("turn-3", "reported-b", "configured-a", 5),
+        ("turn-4", "reported-b", "configured-z", 6),
+    ] {
+        record_with_configured_model(root.path(), event, model, configured, Some(count));
+    }
+
+    let before = repository_file_bytes(root.path());
+    let page = query_audit_events(
+        root.path(),
+        &runtime(),
+        &AuditQueryFilters {
+            event_type: Some("usage_recorded".into()),
+            limit: Some(10),
+            ..Default::default()
+        },
+    )
+    .expect("audit page");
+    assert_eq!(page.returned_count, 4);
+    assert!(!page.truncated);
+    assert!(page.next_cursor.is_none());
+    assert_eq!(page.page_usage_totals.input_tokens, Some(17));
+    let subtotals = serde_json::to_value(&page.page_usage_subtotals).expect("wire subtotals");
+    assert_eq!(subtotals.as_array().expect("subtotal array").len(), 2);
+    assert_eq!(subtotals[0]["reportedModel"], "reported-a");
+    assert_eq!(
+        subtotals[0]["configuredModels"],
+        serde_json::json!(["configured-x"])
+    );
+    assert_eq!(subtotals[0]["recordCount"], 1);
+    assert_eq!(subtotals[0]["counts"]["inputTokens"], 2);
+    assert_eq!(subtotals[1]["reportedModel"], "reported-b");
+    assert_eq!(
+        subtotals[1]["configuredModels"],
+        serde_json::json!(["configured-a", "configured-z"])
+    );
+    assert_eq!(
+        subtotals[1]["sourceKinds"],
+        serde_json::json!(["agent-declared"])
+    );
+    assert_eq!(subtotals[1]["recordCount"], 3);
+    assert_eq!(subtotals[1]["counts"]["inputTokens"], 15);
+    assert_eq!(repository_file_bytes(root.path()), before);
 }
 
 #[test]

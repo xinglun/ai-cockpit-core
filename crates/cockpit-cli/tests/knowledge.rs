@@ -133,6 +133,8 @@ fn knowledge_query_projects_archived_work_item_records_deterministically() {
             "target/**",
             "--acceptance",
             "query passes",
+            "--verification",
+            "true",
             "--authority",
             "authorized",
         ])
@@ -142,6 +144,22 @@ fn knowledge_query_projects_archived_work_item_records_deterministically() {
         start.status.success(),
         "stderr: {}",
         String::from_utf8_lossy(&start.stderr)
+    );
+    let contract: serde_json::Value = serde_json::from_slice(
+        &fs::read(directory.join(".ai/work-items/active/WI-K.contract.json"))
+            .expect("active Contract"),
+    )
+    .expect("Contract JSON");
+    let declarations = contract["verification"]
+        .as_array()
+        .expect("Contract verification declarations");
+    assert_eq!(declarations.len(), 1);
+    let declaration = &declarations[0];
+    assert_eq!(
+        declaration
+            .as_str()
+            .or_else(|| declaration["check"].as_str()),
+        Some("true")
     );
     plan(binary, &directory, "WI-K");
     let preflight = Command::new(binary)
@@ -173,6 +191,18 @@ fn knowledge_query_projects_archived_work_item_records_deterministically() {
         "stderr: {}",
         String::from_utf8_lossy(&verify.stderr)
     );
+    let evidence_path = directory.join(".ai/evidence/WI-K.verification.json");
+    let evidence_bytes = fs::read(&evidence_path).expect("persisted verification evidence");
+    let evidence: serde_json::Value =
+        serde_json::from_slice(&evidence_bytes).expect("verification evidence JSON");
+    assert_eq!(evidence["workItemId"], "WI-K");
+    let receipt = evidence
+        .get("receipt")
+        .filter(|receipt| !receipt.is_null())
+        .expect("persisted verification receipt");
+    let receipt_digest = cockpit_protocol::digest_json(receipt).expect("receipt digest");
+    assert_eq!(evidence["receiptDigest"], receipt_digest.to_string());
+    let evidence_digest = cockpit_protocol::digest_json(&evidence).expect("evidence digest");
     for args in [
         vec!["finish", "--id", "WI-K"],
         vec!["archive", "--id", "WI-K"],
@@ -189,6 +219,20 @@ fn knowledge_query_projects_archived_work_item_records_deterministically() {
     assert!(!knowledge_dir.join("index.json").exists());
     let manifest_path = directory.join(".ai/work-items/archive/WI-K.archive.json");
     let archive_before = fs::read(&manifest_path).unwrap();
+    let archived_evidence_bytes = fs::read(&evidence_path).expect("archived verification evidence");
+    assert_eq!(archived_evidence_bytes, evidence_bytes);
+    let archived_evidence: serde_json::Value =
+        serde_json::from_slice(&archived_evidence_bytes).expect("archived evidence JSON");
+    assert_eq!(&archived_evidence["receipt"], receipt);
+    let archived_outcome: serde_json::Value = serde_json::from_slice(
+        &fs::read(directory.join(".ai/work-items/archive/WI-K.outcome.json"))
+            .expect("archived Outcome"),
+    )
+    .expect("archived Outcome JSON");
+    assert_eq!(
+        archived_outcome["evidenceDigest"],
+        evidence_digest.to_string()
+    );
     let experience = |args: &[&str]| {
         Command::new(binary)
             .args(["knowledge", "query", "--repo"])
@@ -213,6 +257,7 @@ fn knowledge_query_projects_archived_work_item_records_deterministically() {
     );
     assert!(!experience(&["--experience", "--v2"]).status.success());
     assert_eq!(fs::read(&manifest_path).unwrap(), archive_before);
+    assert_eq!(fs::read(&evidence_path).unwrap(), evidence_bytes);
     assert_eq!(fs::read_dir(&knowledge_dir).unwrap().count(), 0);
     let output = Command::new(binary)
         .args(["knowledge", "query", "--repo"])
@@ -246,6 +291,14 @@ fn knowledge_query_projects_archived_work_item_records_deterministically() {
     let repeated_json: serde_json::Value =
         serde_json::from_slice(&repeated.stdout).expect("repeated JSON");
     assert_eq!(repeated_json["projection"]["materialization"], "reused");
+    assert_eq!(repeated_json["schemaVersion"], json["schemaVersion"]);
+    assert_eq!(repeated_json["matchCount"], json["matchCount"]);
+    assert_eq!(repeated_json["results"], json["results"]);
+    assert_eq!(repeated_json["results"][0]["workItemId"], "WI-K");
+    assert_eq!(
+        repeated_json["metrics"]["knowledgeQuery"]["candidateRecordAccessCount"],
+        1
+    );
 
     let v2 = Command::new(binary)
         .args(["knowledge", "query", "--repo"])

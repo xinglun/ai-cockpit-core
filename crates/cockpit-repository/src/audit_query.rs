@@ -419,22 +419,22 @@ fn page_usage_subtotals(
             && item.source_kind != Some(cockpit_protocol::UsageSourceKind::AgentEstimate)
     }) {
         let key = (
-            item.reported_model.clone(),
+            item.reported_model.as_deref(),
             item.role
-                .clone()
+                .as_deref()
                 .ok_or_else(|| error(root, "usage role missing"))?,
             item.phase
-                .clone()
+                .as_deref()
                 .ok_or_else(|| error(root, "usage phase missing"))?,
         );
-        let subtotal = groups.entry(key.clone()).or_insert_with(|| UsageSubtotal {
-            reported_model: key.0,
+        let subtotal = groups.entry(key).or_insert_with(|| UsageSubtotal {
+            reported_model: key.0.map(str::to_owned),
             configured_models: Vec::new(),
             source_kinds: Vec::new(),
             model_assurance: item.model_assurance.unwrap_or(UsageAssurance::Unknown),
             token_assurance: item.token_assurance.unwrap_or(UsageAssurance::Unknown),
-            role: key.1,
-            phase: key.2,
+            role: key.1.to_owned(),
+            phase: key.2.to_owned(),
             record_count: 0,
             counts: UsageTokenCounts::default(),
         });
@@ -442,13 +442,11 @@ fn page_usage_subtotals(
             && !subtotal.configured_models.contains(model)
         {
             subtotal.configured_models.push(model.clone());
-            subtotal.configured_models.sort();
         }
         if let Some(kind) = item.source_kind
             && !subtotal.source_kinds.contains(&kind)
         {
             subtotal.source_kinds.push(kind);
-            subtotal.source_kinds.sort();
         }
         if subtotal.model_assurance != item.model_assurance.unwrap_or(UsageAssurance::Unknown) {
             subtotal.model_assurance = UsageAssurance::Unknown;
@@ -482,6 +480,10 @@ fn page_usage_subtotals(
             .record_count
             .checked_add(1)
             .ok_or_else(|| error(root, "audit subtotal record count overflow"))?;
+    }
+    for subtotal in groups.values_mut() {
+        subtotal.configured_models.sort();
+        subtotal.source_kinds.sort();
     }
     Ok(groups.into_values().collect())
 }

@@ -209,6 +209,21 @@ pub fn query(index: &KnowledgeIndex, filter: &Query) -> Vec<KnowledgeRecord> {
 }
 
 pub fn query_with_metrics(index: &KnowledgeIndex, filter: &Query) -> (Vec<KnowledgeRecord>, usize) {
+    select_records(index, filter, KnowledgeRecord::clone)
+}
+
+pub fn query_refs_with_metrics<'a>(
+    index: &'a KnowledgeIndex,
+    filter: &Query,
+) -> (Vec<&'a KnowledgeRecord>, usize) {
+    select_records(index, filter, std::convert::identity)
+}
+
+fn select_records<'a, T>(
+    index: &'a KnowledgeIndex,
+    filter: &Query,
+    project: impl Fn(&'a KnowledgeRecord) -> T,
+) -> (Vec<T>, usize) {
     let mut postings: [&[String]; 4] = [&[]; 4];
     let mut count = 0;
     for (key, map) in [
@@ -247,7 +262,7 @@ pub fn query_with_metrics(index: &KnowledgeIndex, filter: &Query) -> (Vec<Knowle
                 .collect::<BTreeSet<_>>()
                 .len()
         };
-        return (index.records.clone(), accessed);
+        return (index.records.iter().map(project).collect(), accessed);
     }
 
     let candidates = intersect_postings(&mut postings[..count]);
@@ -282,7 +297,7 @@ pub fn query_with_metrics(index: &KnowledgeIndex, filter: &Query) -> (Vec<Knowle
                     .work_item_id
                     .as_ref()
                     .is_none_or(|value| &record.work_item_id == value))
-            .then(|| record.clone())
+            .then(|| project(record))
         })
         .collect();
     (results, accessed)
