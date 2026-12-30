@@ -12,10 +12,14 @@
       "evidence": []
     }
   ],
+  "planRevision": "36ff7e776334877f650489ae0912551bfa3354b0",
+  "contents": {
+    "crates/cockpit-verification/src/onboarding.rs": "100644 bf48541434f7dd0d8b4b0b9a3ed2136422c492b1"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T05:37:27+09:00",
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-31T05:47:27+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "955d6e7abae5942f55247007fb9c86f5e97f34629e29a29940dad91d9e5fc42d",
-    "report": "tests/ci/guardrail/reviews/doc-independent-onboarding-fixtures-independent-plan-f0890d6.md"
+    "contentDigest": "9a2d249f60d64062c69176e68799a1891270429bc04253a59b9a5009ad0bfc1d",
+    "report": "tests/ci/guardrail/reviews/doc-independent-onboarding-fixtures-independent-content-18f4ebd.md"
   }
 }
