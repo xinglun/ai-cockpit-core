@@ -1,0 +1,37 @@
+{
+  "id": "fix-outcome-full-language",
+  "baseline": "102f1f494f7fee773c7002349f5b15950ac0c681",
+  "requirement": "Forward proposal from public fix/v2.0.1-baseline-tests 3349bff332d4e16eb694bcb0b34122957150a125, tree beb78d252a221d25780812f4bcd00a05ce3583a5. Formal baseline 102f1f494f7fee773c7002349f5b15950ac0c681. Reference only: 6b309ac6fc3938a11ee11735dce240c6aa8fa380 decision outcome-full-language-normalization. Only crates/cockpit-repository/src/outcome_render/presentation.rs, mode 100644, 2d9fae3618e42e064778adaeb2fad40320bccb4d to 768097037f23f96ac5f411dec9566f1e3d944423. No old plan, receipt, result or branch transfer. Recheck actual accepted parent and owners before implementation. Stop on source divergence. Require new independent plan intake before any implementation and independent content review after fixed-tree validation. Preserve every existing check, 328 Gates and 161 prePush selections. No new authority, operational changes or external actions. Validate the final batch on one fixed tree. Preserve independent owner assignments. A change to the base or shared inputs requires reconciliation before reuse.\n\nOriginal inputs before any paired changes:\ncrates/cockpit-repository/src/outcome_render.rs c485a160529e916d530295f4288c39450aed001c\ncrates/cockpit-protocol/src/lib.rs 23531901810a1b3cd0612d390068d7f8d6f068e5\ntests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs f8ca8fdf5103244c19b850bf39dd13c1adf91f59\n\nKeep fix-outcome-headline-test blob 37b8b3ae63a639c7d4642c5029717a907ab39cf1 unchanged. Preserve the 03f7ad4 failure (test exit 101, zh-CN Full returned English). Add the test file first, then the renderer after both plans and renewed owner concurrence. Only crates/cockpit-repository/src/outcome_render/presentation.rs (2d9fae3618e42e064778adaeb2fad40320bccb4d). At render_full_outcome:1223 replace only the four-line local language match with let language = normalized_language(language); matching render_summary_outcome:122. This helper at 778 delegates to cockpit_protocol::normalize_work_item_outcome_language (crates/cockpit-protocol/src/lib.rs blob 23531901810a1b3cd0612d390068d7f8d6f068e5). Keep the existing primary-tag interpretation, case, locale suffix and whitespace handling and en fallback. This corrects all localized Full strings using that language for existing zh and ja aliases, including zh-CN and ja-JP, not only the headline. Keep templates, raw strings, view choice, timing, marker, lifecycle and historical states, Unknown, user data, evidence, risk and decision logic, JSON, public parameters, protocol, docs and translations unchanged. No authorization, command, environment, filesystem, recovery, policy or execution change. No other ref versions, Gate, binding, test, manifest, registry or inventory edits.\n\nCodex is sole renderer writer after independent plan intake and shared-scope confirmation. Reconfirm that C06 historicalMaterialFinalization and historicalArchiveAuthority include this full source at intake_proofs.rs lines 1342 and 1398 (blob f8ca8fdf5103244c19b850bf39dd13c1adf91f59). The language expression selects text only. Preserve both input lists and require independent revalidation on the changed tree. Require Claude L04 retainedResourceHumanClose input concurrence (line 1428) before implementation and separate independent content review. No C07 direct input found in fixed registry. Keep all original obligations and 328 Gates. Check full-file projection SSOT coverage and original checker. No alteration of existing proof assertions or accepted digests. Stop and coordinate separately if source bindings require any further change.\n\nOn the actual fixed child run ordinary memory tests only: cockpit-repository --test outcome_header_languages -- --exact human_outcome_first_line_has_status_headline_and_work_item_id_in_three_languages and cockpit-protocol --test interface_description -- --exact outcome_description_has_stable_shared_facts. Require 1/1 per selection with zero missing or ignored, all three original languages across Summary and Full and original JSON observations, plus protocol tags/fallback. These do not establish other headlines, end-to-end transport, effects or native platform equivalence. Preserve original normal regressions and independent structural, content, mathematical and native obligations. Every new-tree result not_run. Expected renderer blob 768097037f23f96ac5f411dec9566f1e3d944423.\nExisting witness references are planning inputs only. Add the new outcome_header_languages.rs test to witness evidence at content intake and require both real selections. Verify all three mathematical roots independently on the new tree, retaining original positive and designated negative obligations. No registry changes.\n\nRecord the exact new revision, tree, platform, selections, ordinary passing names and actual exits. No zero-hit or ignored substitute. Run original checker and applicable format, source and lint checks. All new results not_run. Report each untested platform and retain all original obligations.\n\nOne forward module with two ordered decisions. Require fresh independent intake of both decisions, owner confirmation and the original test blob first, then only the Full display expression. Prior 03f7ad4 exit 101 remains historical. The 5b0a2319eab64d907d511c0145d03f0543c2e4bb title-only receipt and cd1f7a4 evidence apply solely to their original lineage. No transferred receipt or test credit. All three registered production input lists (10, 15, 6) match ae5fcfe on this parent. Confirm C06 and L04 correspondence again before edits. Independent content review on the same final tree is required. At content intake append crates/cockpit-repository/tests/outcome_header_languages.rs to physical_witness while preserving render_tests.rs and interface_description.rs. Require independent same-tree positives and designated negatives for all three roots, without changing any registry.",
+  "paths": [
+    "crates/cockpit-repository/src/outcome_render/presentation.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Single display expression, unchanged projection responsibilities and protocol normalization, independent shared review required.",
+      "evidence": [
+        "crates/cockpit-repository/src/outcome_render/presentation.rs",
+        "crates/cockpit-repository/src/outcome_render.rs",
+        "crates/cockpit-protocol/src/lib.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/ssot.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Preserve all three bound roots, production inputs and positive and negative duties. They do not prove translation correctness. not_run.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/historical_material_finalization.rs",
+        "crates/cockpit-repository/tests/formal/historical_archive_authority.rs",
+        "crates/cockpit-repository/tests/formal/retained_human_close.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "At content review require the actual new crates/cockpit-repository/tests/outcome_header_languages.rs in physical_witness alongside both retained references. It is absent on the planning parent. Require both exact same-tree pure observations. No native or end-to-end claim. not_run.",
+      "evidence": [
+        "crates/cockpit-repository/src/outcome_render/render_tests.rs",
+        "crates/cockpit-protocol/tests/interface_description.rs"
+      ]
+    }
+  ]
+}
