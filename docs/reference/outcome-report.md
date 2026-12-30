@@ -21,8 +21,8 @@ audit-oriented handoff, or use `--json` when a machine needs the stable
 `OutcomeV2` object. The summary and full view are projections only; neither
 changes the stored Outcome or its governance meaning.
 
-The first line is always `Outcome: 🔴/🟡/🟢 ...`. For example, green is rendered as
-`Outcome: 🟢 Declared verification passed`, not as a generic success claim. The handoff is returned directly
+The human summary and full text start with `Outcome:`, a status marker, a localized headline, and the Work Item ID. This text format does not apply to JSON. For example, a green verified result starts with
+`Outcome: 🟢 Declared verification passed — WI-990003-example` rather than a generic success claim. The handoff is returned directly
 by CLI stdout and MCP `content[0].text`, so an Agent or UI must not hide it in a
 collapsed log. `work_item_status` is the separate read-only status projection.
 Its lifecycle phase is `archived` after archive and becomes `closed` only when

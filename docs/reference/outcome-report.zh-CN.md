@@ -20,8 +20,8 @@ capabilityClaims:
 `OutcomeV2` 对象时使用 `--json`。摘要和完整视图只是展示投影，不改变已保存
 的 Outcome 或其治理含义。
 
-第一行固定为 `Outcome: 🔴/🟡/🟢 ...`。例如绿色会显示为
-`Outcome: 🟢 已声明的验证通过`，而不是笼统的成功；CLI stdout 与 MCP 的
+面向人的摘要和完整文本首行依次显示 `Outcome:`、状态标记、本地化标题和 Work Item ID。此文本格式不适用于 JSON。例如绿色的已验证结果以
+`Outcome: 🟢 已声明的验证通过 — WI-990003-example` 开头，而不是笼统的成功。CLI stdout 与 MCP 的
 `content[0].text` 都直接返回 handoff，Agent 或 UI 不得把它隐藏在折叠日志中。
 `work_item_status` 是独立的只读状态投影。
 归档后其生命周期阶段为 `archived`；只有 repository 绑定且已确认的 close decision

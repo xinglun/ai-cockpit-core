@@ -1019,3 +1019,62 @@ fn finalization_projection_preserves_legacy_raw_reasons_without_claiming_an_erro
         assert!(projection.next_action.as_ref().unwrap().argv.is_none());
     }
 }
+
+#[test]
+fn pending_cleanup_keeps_command_result_distinct_in_localized_summaries() {
+    for (result, key, descriptions) in [
+        (
+            "succeeded",
+            "mac_command_succeeded_cleanup_unknown",
+            [
+                "The command exited successfully",
+                "命令已观察到成功退出",
+                "コマンドの正常終了を確認しました",
+            ],
+        ),
+        (
+            "failed",
+            "mac_command_failed_cleanup_unknown",
+            [
+                "The command failed",
+                "命令已观察到失败",
+                "コマンドの失敗を確認しました",
+            ],
+        ),
+        (
+            "unknown",
+            "mac_command_result_unknown_cleanup_unknown",
+            [
+                "The command result and managed-process reaping are unconfirmed",
+                "命令结果与受管理进程回收均无法确认",
+                "コマンドの結果と管理対象プロセスの回収を確認できず",
+            ],
+        ),
+    ] {
+        let mut item = input(HumanDecisionProjection::Missing, false);
+        item.outcome.state = OutcomeState::Unknown;
+        let raw = format!(
+            "verification_attempt_cleanup_unknown:{result}:attempt:snapshot=current:evidence=receipt"
+        );
+        item.outcome.unknowns = vec![raw.clone()];
+        item.reason_keys = super::governance_reason_keys_from_outcome(&item.outcome);
+        assert_eq!(item.reason_keys, [key]);
+        for ((language, pending), description) in [
+            ("en", "awaits formal verification"),
+            ("zh", "仍待正式验证"),
+            ("ja", "正式な検証待ち"),
+        ]
+        .into_iter()
+        .zip(descriptions)
+        {
+            let summary = super::render_human_outcome_with_view(
+                &item,
+                language,
+                super::OutcomeRenderView::Summary,
+            );
+            assert!(summary.contains(description), "{summary}");
+            assert!(summary.contains(pending), "{summary}");
+        }
+        assert_eq!(item.outcome.unknowns, [raw]);
+    }
+}

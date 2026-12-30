@@ -21,8 +21,8 @@ capabilityClaims:
 summary と full view は presentation projection であり、保存された Outcome
 や governance の意味を変更しません。
 
-先頭行は常に `Outcome: 🔴/🟡/🟢 ...` です。たとえば緑は汎用的な成功ではなく
-`Outcome: 🟢 宣言された検証済み` と表示されます。CLI stdout と MCP の
+人間向けの summary と full の先頭行には `Outcome:`、状態マーカー、ローカライズされた見出し、Work Item ID が並びます。このテキスト形式は JSON には適用されません。たとえば緑の検証済み結果は、汎用的な成功表示ではなく
+`Outcome: 🟢 宣言された検証済み — WI-990003-example` で始まります。CLI stdout と MCP の
 `content[0].text` が handoff を直接返すため、Agent や UI は折りたたんだログに
 隠してはいけません。`work_item_status` は別の read-only status projection です。
 archive 後の lifecycle phase は `archived` で、repository に bind された confirmed
