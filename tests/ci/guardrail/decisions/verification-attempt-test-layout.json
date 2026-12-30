@@ -1,0 +1,19 @@
+{
+  "id": "verification-attempt-test-layout",
+  "baseline": "102f1f494f7fee773c7002349f5b15950ac0c681",
+  "requirement": "Plan only on f51094d84b2791ed67f62e6ef6b4f70f4c812011, tree 2fd2e9a6b270a84d75823b1de9bafaee11470394. Require independent plan intake and owner recheck before implementation. Only crates/cockpit-repository/src/lifecycle/verification_attempt.rs, original blob 0760a05b1b6012f4a27d945d1676b9e71666b904 at both baseline and parent. Last source edit b79d03b92faeae4cf565d0d533a556f053983f86 was accepted under ordinary-cleanup-observations. Leave that record unchanged. The diagnostic was observed on a separate tree b7b22d2600b285734e90eb15d647c6073ac6553c with this identical source blob. See claude-v7-r4/docstatus-impl/steps.txt and workspace-clippy.log lines 103–141 (log SHA256 eccd203390ac17512e59d57fa650d13c7148726e849f7262996885a742bbc131). Strict workspace Clippy exited 101. Its three projection_read.rs dead-code errors are outside scope. No claim this change clears that tree or its warnings.\n\nResolve only clippy::items_after_test_module by moving the complete #[cfg(test)] mod cleanup_observation_tests at original lines 621–673 to the end of the file after select_current_verification_attempt_observations. Move the single separating blank line to precede the relocated module. Keep the original bytes of the block including terminal LF (SHA256 6847befbc78eeea1c4ad4fbd4fcb9b56348b45d8e387ddd1c3c4bbfb004263a0), all other items and their order, total length 27838 and the module path. Expected pure permutation of original 1-based lines 1–620, 675–763, 674, 621–673. Independently reconstruct and compare bytes, including production code, attributes, visibility, test names, reference implementation, empty input and all 729 combinations. No suppression, relaxed lint flags, assertion, selection, source binding, feature, dependency, other module, business rule, record, authorization, refusal, execution, recovery, cleanup or external effect changes. Stop for any mismatch or concurrent owner edit.\n\nRequire same-tree diff check, formatting and unchanged test discovery. Run locked offline cockpit-repository library tests individually with exact selection and one pass each: lifecycle::verification_attempt::cleanup_observation_tests::pending_cleanup_preserves_precedence_and_rejects_late_contradictions, outcome_render::render_tests::pending_cleanup_keeps_command_result_distinct_in_localized_summaries, lifecycle::recovery_retry_consumption_tests::mixed_cleanup_unknown_records_preserve_observed_command_results. Preserve the strict cargo clippy --locked --offline --workspace --all-targets --all-features -- -D warnings invocation and all diagnostics. Record whether the repository lib test target actually ran and whether this literal lint cleared separately from the overall exit. No diagnostic-only run counts as acceptance. Require original checker and independent content review. Retain all 328 Gate, 161 prePush, formal, native and hosted obligations. New implementation, test and lint evidence not_run.",
+  "paths": [
+    "crates/cockpit-repository/src/lifecycle/verification_attempt.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify exact source permutation and cfg(test) scope against the original module declarations and source. No new pure rule or capability. Existing source, proof and platform duties remain. These paths are review anchors only.",
+      "evidence": [
+        "crates/cockpit-repository/src/lifecycle/verification_attempt.rs",
+        "crates/cockpit-repository/src/lifecycle.rs",
+        "crates/cockpit-repository/src/outcome_render/render_tests.rs"
+      ]
+    }
+  ]
+}
