@@ -37,7 +37,9 @@
     {
       "kind": "verus_proof",
       "reason": "Mandatory activationPublicationPrefix positive and designated negative with real producer, selection and source binding. Leave unresolved until independently verified in the actual registry. No content acceptance without this evidence.",
-      "evidence": []
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/activation_publication_prefix.rs"
+      ]
     },
     {
       "kind": "physical_witness",
@@ -50,9 +52,9 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T23:18:44+09:00",
+    "reviewer": "OpenAI Codex (independent AI proof evidence review), 2027-01-01T00:33:08+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "2bc9b4eb961fc4d1e31425cf03e53dc9661feddb42ecf3564992313e79bf6445",
-    "report": "tests/ci/guardrail/reviews/contract-amendment-held-scan-independent-plan-be407a2.md"
+    "contentDigest": "8a86721ab7cab5baa35f850b75d972655c0ad326ce39f9f9fbbd68c23a7defac",
+    "report": "tests/ci/guardrail/reviews/contract-amendment-combined-independent-proof-8044b90.md"
   }
 }
