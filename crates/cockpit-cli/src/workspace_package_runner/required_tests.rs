@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
 
-const TABLE_PATH: &str = "tests/ci/workspace_required_tests.json";
-const NOT_CARRIED: [&str; 6] = [
+pub(crate) const TABLE_PATH: &str = "tests/ci/workspace_required_tests.json";
+pub(crate) const NOT_CARRIED: [&str; 6] = [
     "ci_hci_work_item_retry_summary",
     "ci_hci_human_takeover_outcome",
     "ci_hci_published_predecessor_exit",
@@ -468,6 +468,248 @@ pub(super) fn withdraw_passed(judgement: &mut Value, reason: &str) {
     if let Some(defects) = judgement["recordDefects"].as_array_mut() {
         defects.push(json!(reason));
     }
+}
+
+use super::owed_checks_rule::{judge_check, plan_check};
+use cockpit_verification::{
+    gate_plan::GateDefinition, incremental_impact::DevelopmentImpactReceipt,
+};
+
+pub(crate) struct Observed {
+    pub(crate) prerequisites: bool,
+    pub(crate) argv: Vec<String>,
+    pub(crate) repository: PathBuf,
+    pub(crate) status: Option<i32>,
+    pub(crate) timed_out: bool,
+    pub(crate) complete: bool,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+}
+
+enum OwedPlan {
+    NotOwed,
+    LeftToPackageRun,
+    RunExact,
+    NotRun,
+}
+enum CheckVerdict {
+    Covered,
+    Failed,
+    NotRun,
+}
+fn all_passed(names: &[NameVerdict]) -> bool {
+    !names.is_empty() && names.iter().all(|v| *v == NameVerdict::Passed)
+}
+
+pub(crate) fn binding(
+    bytes: &[u8],
+    plan: &Value,
+    impact: &DevelopmentImpactReceipt,
+) -> Result<String> {
+    let mut hash = Sha256::new();
+    hash.update(serde_json::to_vec(&(plan, impact))?);
+    hash.update(bytes);
+    Ok(format!("{}:{:x}\n", bytes.len(), hash.finalize()))
+}
+
+// Environment selects internal formatting only. The host requires its own
+// checked native capture and independently compares the bytes and inputs.
+pub(super) fn writer_binding(
+    root: &Path,
+    report: &Path,
+    impact: &Value,
+    plan: &Value,
+    bytes: &[u8],
+) -> Option<String> {
+    let impact: DevelopmentImpactReceipt = serde_json::from_value(impact.clone()).ok()?;
+    let output = report.parent()?;
+    let executable = std::env::current_exe().ok()?;
+    if std::env::var("AI_COCKPIT_GATE_ID").ok()? != super::WORKSPACE_PACKAGE_GATE_ID
+        || std::env::var("AI_COCKPIT_GATE_STAGE").ok()? != "pre_ci"
+        || std::env::var("AI_COCKPIT_GATE_ROUTE_RECEIPT_DIGEST").ok()?
+            != impact.route_receipt_digest
+        || std::env::var("AI_COCKPIT_GATE_MANIFEST_DIGEST").ok()? != impact.manifest_digest
+        || impact.final_candidate
+        || impact.mode != cockpit_verification::incremental_impact::SelectionMode::Incremental
+        || !std::env::args_os().eq(super::development_subset_command(
+            executable.to_str()?,
+            root,
+            output,
+        )
+        .into_iter()
+        .map(std::ffi::OsString::from))
+    {
+        return None;
+    }
+    binding(bytes, plan, &impact).ok()
+}
+
+fn line_verdict(row: &Row, output: &str, unique: bool, complete: bool) -> NameVerdict {
+    let expected = format!("test {} ... ok", row.name);
+    let prefix = format!("test {} ", row.name);
+    let ok = output.lines().filter(|s| *s == expected).count();
+    let other = output
+        .lines()
+        .filter(|s| s.starts_with(&prefix) && *s != expected)
+        .count();
+    judge_name!(
+        true,
+        unique,
+        TargetState::Started,
+        true,
+        complete,
+        ok,
+        other
+    )
+}
+
+fn target_matches(id: &str, target: &str) -> bool {
+    if target.ends_with("/lib") {
+        id.strip_prefix(target)
+            .and_then(|s| s.strip_prefix('/'))
+            .is_some_and(|s| !s.is_empty() && !s.contains('/'))
+    } else {
+        id == target
+    }
+}
+
+pub(crate) fn reconcile(
+    location: (&Path, &[u8]),
+    gates: &[GateDefinition],
+    impact: &DevelopmentImpactReceipt,
+    package: (&Value, &Value),
+    prior: &BTreeMap<String, Observed>,
+    passed: impl Fn(&str) -> bool,
+    workspace_ok: bool,
+) -> Result<Value> {
+    let (plan, canonical) = package;
+    let (repository, bytes) = location;
+    let required: Table = serde_json::from_slice(bytes)?;
+    let table_sha256 = format!("{:x}", Sha256::digest(bytes));
+    let tests = &canonical["requiredTests"];
+    let host = tests["host"].as_str().context("missing observed host")?;
+    let (selected, all) =
+        super::strict_subset_members(plan)?.context("missing original package subset")?;
+    anyhow::ensure!(
+        tests["sourceUnchanged"] == true
+            && tests["revision"] == impact.head_revision
+            && tests["tree"].as_str().is_some_and(|s| !s.is_empty())
+            && tests["tableSha256"] == table_sha256
+            && !host.is_empty()
+            && NOT_CARRIED
+                .iter()
+                .all(|id| gates.iter().filter(|g| g.id == *id).count() == 1)
+            && tests["context"] == "unattributed"
+            && tests["recordComplete"] == true
+            && canonical["planned"] == plan["selectedPackages"],
+        "unconfirmed source, run or table"
+    );
+    let executions = tests["executions"]
+        .as_object()
+        .context("missing executions")?;
+    let unstarted = tests["notStartedGroups"]
+        .as_array()
+        .context("missing target inventory")?;
+    let mut observations = Vec::new();
+    for gate in gates
+        .iter()
+        .filter(|g| NOT_CARRIED.contains(&g.id.as_str()))
+    {
+        let rows = required
+            .rows
+            .iter()
+            .filter(|r| r.gate == gate.id)
+            .collect::<Vec<_>>();
+        let target = &rows.first().context("missing gate rows")?.target;
+        let package = target.split('/').next().context("missing package")?;
+        anyhow::ensure!(
+            rows.iter().all(|r| r.target == *target) && all.iter().any(|v| v == package),
+            "inconsistent target"
+        );
+        let applicable = rows
+            .iter()
+            .all(|r| r.platforms.iter().any(|p| p.target == host));
+        let matched = impact
+            .changed_paths
+            .iter()
+            .any(|path| gate.matches_impact_input(&path.path));
+        let selected_package = selected.iter().any(|v| v == package);
+        let seen = prior.get(&gate.id);
+        let prerequisites = if selected_package {
+            !gate.depends_on.is_empty() && gate.depends_on.iter().all(|id| passed(id))
+        } else {
+            seen.is_some_and(|v| v.prerequisites)
+        };
+        let source = plan_check!(matched, selected_package, prerequisites, applicable);
+        if matches!(source, OwedPlan::NotOwed) {
+            continue;
+        }
+        let mut targets = executions
+            .keys()
+            .map(String::as_str)
+            .chain(unstarted.iter().filter_map(Value::as_str))
+            .filter(|id| target_matches(id, target));
+        let first = targets.next();
+        let present = first.is_some() && targets.next().is_none();
+        let mut names = Vec::new();
+        let mut observation = Value::Null;
+        let (proven, started, succeeded) = if selected_package {
+            let execution = first.and_then(|id| executions.get(id));
+            for row in &rows {
+                let hits = tests["passed"]
+                    .as_array()
+                    .context("missing name verdicts")?
+                    .iter()
+                    .filter(|v| {
+                        v["gate"] == gate.id
+                            && v["target"] == *target
+                            && v["name"] == row.name
+                            && v["carried"] == false
+                    })
+                    .count();
+                names.push(if hits == 1 {
+                    NameVerdict::Passed
+                } else {
+                    NameVerdict::Failed
+                });
+            }
+            (
+                prerequisites && applicable && matches!(source, OwedPlan::LeftToPackageRun),
+                execution.is_some_and(|e| e["spawned"] == true),
+                workspace_ok
+                    && canonical["state"] == "passed"
+                    && canonical["executed"] == plan["selectedPackages"]
+                    && execution.is_some_and(|e| e["exitCode"] == 0),
+            )
+        } else if let Some(run) = seen {
+            for row in &rows {
+                let unique = rows.iter().filter(|other| other.name == row.name).count() == 1;
+                names.push(line_verdict(row, &run.stdout, unique, run.complete));
+            }
+            observation = json!({"argv":run.argv,"workingDirectory":run.repository,"exitCode":run.status,
+              "timedOut":run.timed_out,"complete":run.complete,
+              "stdoutBytes":run.stdout.len(),"stdoutSha256":format!("{:x}",Sha256::digest(run.stdout.as_bytes())),
+              "stderrBytes":run.stderr.len(),"stderrSha256":format!("{:x}",Sha256::digest(run.stderr.as_bytes()))});
+            (
+                matches!(source, OwedPlan::RunExact)
+                    && run.repository == repository
+                    && run.argv == gate.command,
+                true,
+                run.complete && run.status == Some(0) && passed(&gate.id),
+            )
+        } else {
+            (false, false, false)
+        };
+        let verdict = judge_check!(present, proven, started, succeeded, &names, all_passed);
+        observations.push(json!({"gateId":gate.id,"target":target,"selectedPackage":selected_package,
+            "priorExecution":observation,"prerequisitesProven":proven,
+            "state":match verdict { CheckVerdict::Covered=>"covered",CheckVerdict::Failed=>"failed",CheckVerdict::NotRun=>"not_run" }}));
+    }
+    Ok(
+        json!({"revision":impact.head_revision,"tree":tests["tree"],"host":host,
+        "impactReceiptDigest":impact.receipt_digest,"routeReceiptDigest":impact.route_receipt_digest,
+        "manifestDigest":impact.manifest_digest,"tableSha256":table_sha256,"checks":observations}),
+    )
 }
 
 #[cfg(test)]

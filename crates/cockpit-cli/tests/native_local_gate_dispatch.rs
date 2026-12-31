@@ -3672,3 +3672,165 @@ mod historical_and_route_parity;
 #[cfg(unix)]
 #[path = "native_local_gate_dispatch/rule_publication_receipt.rs"]
 mod rule_publication_receipt;
+
+#[test]
+fn supervised_ordinary_capture_preserves_one_bounded_binding_and_diagnostics() {
+    use sha2::{Digest, Sha256};
+
+    let bytes = b"{\n  \"state\": \"passed\"\n}\n";
+    let binding = format!("{}:{:x}", bytes.len(), Sha256::digest(bytes));
+    let (root, _tools, _) = native_dispatch_fixture(
+        &["streams", &binding, "ordinary diagnostic", "0"],
+        &["streams", "second output", "second diagnostic", "0"],
+        "fixtures/change.txt",
+    );
+    let manifest = root.path().join("tests/ci/repository_gate_manifest.json");
+    let (output, result, report) =
+        run_rust_local_gates(&root, "binding", "HEAD~1", &manifest, 30, None);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(result["passed"], true);
+    assert_eq!(report["launchedGateIds"], json!(["gate_a", "gate_b"]));
+    assert_eq!(report["reusedGateIds"], json!([]));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(stdout.lines().filter(|line| *line == binding).count(), 1);
+    assert!(stderr.lines().any(|line| line == "ordinary diagnostic"));
+    assert!(stdout.lines().any(|line| line == "second output"));
+    assert_native_capture_storage(&root, true);
+}
+
+#[test]
+fn incremental_subset_observes_prior_dedicated_gates_without_relaunch() {
+    check_prior_dispatch(false);
+}
+
+#[test]
+fn incremental_subset_retains_failed_dedicated_result_without_relaunch() {
+    check_prior_dispatch(true);
+}
+
+fn check_prior_dispatch(failing: bool) {
+    // The fixture runs original dispatch and Cargo, but deliberately uses
+    // synthetic targets and names. It cannot attest to a production test.
+    let root = workspace_package_fixture("assert_eq!(2+2,4);");
+    let dir = root.path();
+    let (_tools, executable) = native_dispatch_executable();
+    let path = dir.join("tests/ci/repository_gate_manifest.json");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let gates = manifest["gates"].as_array_mut().unwrap();
+    let workspace = gates.pop().unwrap();
+    for id in ["ci_repository_prechecks", "docs_governance_integrity"] {
+        gates.push(json!({"id":id,"category":"ci","minimumProfile":"light","command":native_dispatch_command(&executable,&["streams",id,"diagnostic","0"]),"dependsOn":[],"impactInputs":["**"]}));
+    }
+    let version = Command::new("rustc").arg("-vV").output().unwrap();
+    assert!(version.status.success());
+    let text = String::from_utf8(version.stdout).unwrap();
+    let host = text
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .unwrap();
+    let mut rows = Vec::new();
+    fs::create_dir_all(dir.join("fixture-package/tests")).unwrap();
+    for (n, (gate, count)) in [
+        ("ci_hci_human_takeover_outcome", 2),
+        ("ci_hci_published_predecessor_exit", 2),
+        ("ci_hci_work_item_retry_summary", 1),
+        ("ci_hci_workspace_timeout_cli", 1),
+        ("ci_retired_feature_policy_regression", 7),
+        ("release_adopter_receipt_schema", 3),
+    ]
+    .iter()
+    .enumerate()
+    {
+        // Concurrent fixtures can inherit the same Cargo target directory.
+        let target = format!("sample_{n}_failed_{failing}");
+        let mut code = String::new();
+        for i in 0..*count {
+            let name = format!("sample_{n}_{i}");
+            let expected = if failing && n == 0 && i == 0 { 5 } else { 4 };
+            code.push_str(&format!(
+                "#[test] fn {name}() {{ assert_eq!(2+2,{expected}); }}\n"
+            ));
+            rows.push(json!({"gate":gate,"name":name,"target":format!("fixture-package/test/{target}"),"platforms":[{"target":host,"context":"formal"}]}));
+        }
+        fs::write(dir.join(format!("fixture-package/tests/{target}.rs")), code).unwrap();
+        let (category, dependency) = if gate.starts_with("release_") {
+            ("release", "docs_governance_integrity")
+        } else {
+            ("ci", "ci_repository_prechecks")
+        };
+        gates.push(json!({"id":gate,"category":category,"minimumProfile":"light","command":["cargo","test","--locked","--offline","-p","fixture-package","--test",target],"dependsOn":[dependency],"impactInputs":["**"]}));
+    }
+    gates.push(workspace);
+    gates.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert_eq!(rows.len(), 16);
+    fs::write(
+        dir.join("tests/ci/workspace_required_tests.json"),
+        serde_json::to_vec(&json!({"rows":rows})).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[workspace]\nresolver='2'\nmembers=['fixture-package','crates/other']\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("crates/other/src")).unwrap();
+    fs::write(
+        dir.join("crates/other/Cargo.toml"),
+        "[package]\nname='other'\nversion='0.1.0'\nedition='2021'\n",
+    )
+    .unwrap();
+    let input = "crates/other/src/lib.rs";
+    fs::write(dir.join(input), "#[test] fn ordinary() {}\n").unwrap();
+    assert!(
+        Command::new("cargo")
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-qm", "record synthetic workspace"]);
+    fs::write(
+        dir.join(input),
+        "#[test] fn ordinary() { assert_eq!(3+4,7); }\n",
+    )
+    .unwrap();
+    git(dir, &["add", input]);
+    git(dir, &["commit", "-qm", "edit one ordinary package"]);
+    let (output, result, report) =
+        run_development_with_path(&root, "subset", DevelopmentMode::Default, Some(90), None);
+    assert_eq!(output.status.success(), !failing, "{output:?} {report}");
+    assert_eq!(result["impactMode"], "incremental", "{result}");
+    let ids = report["launchedGateIds"].as_array().unwrap();
+    assert_eq!(ids.len(), 9, "{report}");
+    assert_eq!(ids.last().unwrap(), "workspace_package_tests");
+    let checks = &report["gates"][8]["owedChecks"];
+    let observed = checks["checks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{report}"));
+    assert_eq!(observed.len(), 6);
+    for entry in observed {
+        assert_eq!(ids.iter().filter(|i| **i == entry["gateId"]).count(), 1);
+        let failed = failing && entry["gateId"] == "ci_hci_human_takeover_outcome";
+        assert_eq!(
+            entry["state"],
+            if failed { "failed" } else { "covered" },
+            "{entry}"
+        );
+        assert_eq!(entry["selectedPackage"], false);
+        if failed {
+            assert_eq!(entry["priorExecution"]["exitCode"], 101);
+        } else {
+            assert_eq!(entry["priorExecution"]["exitCode"], 0);
+        }
+    }
+    let partial: Value =
+        serde_json::from_slice(&fs::read(dir.join("target/subset/package-report.json")).unwrap())
+            .unwrap();
+    assert_eq!(partial["state"], "partial");
+    assert_eq!(partial["complete"], false);
+    assert_eq!(partial["executed"], json!(["other"]));
+}

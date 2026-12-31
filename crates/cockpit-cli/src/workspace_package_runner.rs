@@ -12,7 +12,8 @@ pub(crate) mod progress;
 pub(crate) use progress::publish_owned_snapshot;
 #[cfg(target_os = "linux")]
 pub(crate) use progress::{DIAGNOSTIC_PROGRESS, DIAGNOSTIC_REVISION, diagnostic_snapshot};
-mod required_tests;
+mod owed_checks_rule;
+pub(crate) mod required_tests;
 mod required_tests_rule;
 mod target_plan;
 mod timeout_policy;
@@ -2692,8 +2693,15 @@ fn run_development(mut arguments: Arguments) -> i32 {
             Ok(value) => value,
             Err((_, _, value)) => value,
         };
-        if write_report(&canonical_path, &canonical, 0) != 0 {
+        let mut encoded = serde_json::to_vec_pretty(&canonical)?;
+        encoded.push(b'\n');
+        let binding =
+            required_tests::writer_binding(&root, &report_path, &impact, &saved, &encoded);
+        if write_report_bytes(&canonical_path, Ok(encoded), 0) != 0 {
             bail!("write canonical package coverage report");
+        }
+        if let Some(binding) = binding {
+            print!("{binding}");
         }
         if canonical["state"] != "passed" {
             let diagnostic = canonical["failureDiagnosticTail"]

@@ -844,6 +844,7 @@ fn execute_admitted_with_coverage(
             verified,
         )
     })();
+    let mut owed = owed_workspace::Batch::default();
     let mut cleanup_stopped = false;
     let mut candidate_invalidated = false;
     for gate_id in execution_order {
@@ -1081,14 +1082,19 @@ fn execute_admitted_with_coverage(
                         "remediation": "resume from the partial report after repairing the interruption"
                     }));
                     }
-                    Ok(execution) => apply_execution_result(
-                        prepared,
-                        gate,
-                        result,
-                        execution,
-                        phase_report.as_deref(),
-                        &mut workspace_coverage,
-                    )?,
+                    Ok(mut execution) => {
+                        if phase.is_none() {
+                            owed.capture(prepared, gate, &results_by_id, &launched, &mut execution);
+                        }
+                        apply_execution_result(
+                            prepared,
+                            gate,
+                            result,
+                            execution,
+                            phase_report.as_deref(),
+                            &mut workspace_coverage,
+                        )?;
+                    }
                     Err(error) if error.is::<DevelopmentPrelaunchRefusal>() => {
                         launched.pop();
                         candidate_invalidated = true;
@@ -1269,6 +1275,13 @@ fn execute_admitted_with_coverage(
             "remediation": remediation,
             "detail": format!("{error:#}")
         }));
+    }
+    if current.is_ok()
+        && let Some(row) = results
+            .iter_mut()
+            .find(|r| r["id"] == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID)
+    {
+        owed.reconcile(prepared, &results_by_id, &launched, row);
     }
     let request = json!({
         "operation": "final",
