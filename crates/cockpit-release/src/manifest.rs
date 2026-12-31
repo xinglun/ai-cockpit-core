@@ -10,6 +10,8 @@ use sha2::{Digest, Sha256};
 
 use crate::error::ReleaseError;
 
+pub mod source_scope;
+
 const PLATFORM_PROFILE: &str = include_str!("../../../tests/ci/release-platform-profile.json");
 
 #[derive(Deserialize)]
