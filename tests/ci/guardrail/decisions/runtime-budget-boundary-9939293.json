@@ -58,5 +58,11 @@
         "crates/cockpit-repository/tests/formal/logical_retirement_verification.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T20:58:46+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "becb12f3ead673e49aac5c8157cdb9884bec3fef445f756768fb18817431b25b",
+    "report": "tests/ci/guardrail/reviews/runtime-budget-independent-joint-plan-1ba7b6e.md"
+  }
 }

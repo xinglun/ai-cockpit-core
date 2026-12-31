@@ -35,5 +35,11 @@
         "crates/cockpit-cli/src/release_plan_resolution/cold_source.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T20:58:46+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "6b1493a43295087c80247a92d68d4ce7e4aeb20761ab6c5eda0e3d28eac74e00",
+    "report": "tests/ci/guardrail/reviews/runtime-budget-independent-joint-plan-1ba7b6e.md"
+  }
 }
