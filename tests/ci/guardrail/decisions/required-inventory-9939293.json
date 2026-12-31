@@ -1,0 +1,19 @@
+{
+  "id": "required-inventory-9939293",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Single inventory window on 993929338acf67fc56fcdb07799ebeef7ac364f7 tree c42bdf2c8298703a20a9d4f92034d1c8ee764812. No implementation until independent plan intake, actual source ownership confirmation, and separate valid same-baseline prior review of all 19 companion source paths. Earlier decisions and the 19 reference sources on 5820aeeb86f1ae4a7089c8344c8cd0351a290555 supply reference scope and bytes only. Preserve their history. No transferred approval or test results. No import of unaccepted work, no code, rules, selection, workflow, input, manifest, protection or privilege changes here. Keep all 328 Gate and 161 prePush duties.\n\nCodex unique inventory writer after actual source freeze. Use the final source tree's original cockpit-projection-boundary ssot-inventory generator exactly once. Require 542 unchanged entries in the original order from blob 9c72dbaca234e2744b010226117ead5ce7926ea4 including the two cold-source references in cold_source.rs and documentation_budget.rs and the two accepted Reader references in markdown_inventory.rs and reader-checkout-and-archive-4536da3.json. Require 543 total entries, adding only the observed platform target row for tests/ci/workspace_required_tests.json blob 776e89f7a850ee3acbde9ac466fcaa36e2a2663b. Its reference output at 0e4e353 is 106 occurrences with SHA256 9bfd8f8d4d2c258dff45fa4875274fcf7f49e4d09285bdf456b0017080617dd2. Reconfirm on the actual source with identical producer. Stop on drift or conflicting ownership, never manually arrange output. No assumption of completeness from row counts.\n\nVerify final fixed tree with original SSOT, dependency and source checks, diff, formatting, actual matching source/producer/order and guardrail. Preserve original normal tests and all three proof obligations on the common source. Real execution of 82 names, six outstanding prerequisites, hosted, native and release evidence remain distinct and pending until genuinely observed.",
+  "paths": [
+    "tests/ci/configuration-reference-inventory.json"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Preserve actual source references and original generation and regression checks.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs",
+        "crates/cockpit-verification/tests/ssot_projection_boundary.rs"
+      ]
+    }
+  ]
+}
