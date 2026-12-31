@@ -28,5 +28,11 @@
         "crates/cockpit-verification/tests/runtime_budget_observations.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T17:03:18+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "7f0967f3f4d779029aa55894d7e6dfed24152f2e386209915d56a755ec16fadb",
+    "report": "tests/ci/guardrail/reviews/cold-source-reader-independent-plan-4bbc256.md"
+  }
 }
