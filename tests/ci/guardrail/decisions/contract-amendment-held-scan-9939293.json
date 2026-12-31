@@ -1,0 +1,58 @@
+{
+  "id": "contract-amendment-held-scan-9939293",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Single Codex proposal. Direct parent 993929338acf67fc56fcdb07799ebeef7ac364f7 tree c42bdf2c8298703a20a9d4f92034d1c8ee764812. Original amendment_history.rs blob 2f527c5822f71cc97c6cce9fccbc34b15e77ded4 unchanged from baseline. Require independent plan intake and confirmation of ownership before source work. No changes to any other caller, binding, rule, product entry, permission, manifest, Gate or registry.\n\nOnly the first journal scan after predecessor Some has already acquired the existing strict pinned_directory in load_history_with_predecessor. On supported Unix lend that same Dir for streaming entries and no-follow metadata on each original OsString name. Keep read_record on that very handle using read_cap_file_nofollow_bounded, the existing maximum and duplicate-key rejection. Retain strict root-to-directory correspondence and error priority. Compare the original directory chain with the held directory before and after the scan including errors using existing strict relative opens and directory identity from the same existing root handle. No new ambient acquisition. No successful empty or partial result on uncertainty, no retry or fallback. Do not proceed on a platform without independently supported identity and name semantics. No continuous snapshot claim. Keep Windows and other unverified implementations unchanged and explicitly unmigrated.\n\nPreserve the original streaming order of validation and first errors. Preserve directory and per-item ObserverError::Read paths/sources, non-file State, display paths, original name conversion only at the original parsing step, pair construction, numeric BTreeMap order, digest chain, prepared/committed pairing, pending, review, predecessor, approval, transition, lock and recovery semantics. No new runtime decisions. Preserve exact original non-predecessor flow. No write, mutation or publication. Tests only in a private cfg(test) child.\n\nRemaining scope expressly uncredited: initial exists probe and existing root acquisition, records_len_hint independent pending count and its error policy, ordinary unpinned history, historical bytes, summary and preflight readers, context capture and Git, archive and activation callers. A later owner must establish caller-specific validated roots, absence/error semantics, second scan semantics and native identity before those can migrate. This stage does not certify the entire module.\n\nStage for independent prior review of the existing two paths only. Use 096743b3f176c15b6f26dcdc2581bd101d081139 as source reference only, in path order 100644 705a8d42c22b7e3f26205dd9dadac5ae2487ab9e and 100644 88ed085855663ab66a083c513d39a35ba70a8e33. No old receipt or result transfers. Keep the six original assertions. Review failure priority explicitly before replay. The reference rejects an unconfirmed chain even after a failed scan. A confirmed chain must preserve the first original scan error. Stop for independent resolution if this ordering conflicts with the accepted caller contract. Ordinary work is limited to isolated fixtures after prior intake. Preserve all other platform paths, including the original non-Unix implementation. Final acceptance requires same-tree production caller verification, including the Verification history caller when combined, current presentation input 768097037f23f96ac5f411dec9566f1e3d944423, applicability on each supported host and actual native witnesses.\n\nRecheck tests/ci/repository_gate_manifest.json in both directions against the existing Rust consumers. The actual activationPublicationPrefix root is crates/cockpit-repository/tests/formal/activation_publication_prefix.rs, currently declared only in tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs. Verify select_next_write and summary_written_before_contract_can_resume with the original assertion. Its registry location and committed-source binding require separate coordinated review before content acceptance. No edit to the shared registry, checker or Gate inventory here. Preserve this evidence gap until resolved on the real combined tree. Require diff, formatting, strict lint, existing dependency, inventory and structural checks plus all three roots on that tree.",
+  "paths": [
+    "crates/cockpit-repository/src/contract_amendment/amendment_history.rs",
+    "crates/cockpit-repository/src/contract_amendment/amendment_history/held_scan_tests.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Trace both predecessor queries and resource_transition to the same held reader and back. Inspect wrappers, aliases and cfg. No fresh root or name-derived authority. Keep 328 Gate and 161 prePush and all original selectors including ci_hci_protected_archive_historical_authority, ci_hci_activation_publication_prefix, ci_hci_execution_checklist_preparation and ci_hci_prepared_start_cli. Preserve broad impact selection and native responsibilities. Unknown mapping blocks release.",
+      "evidence": [
+        "crates/cockpit-repository/src/contract_amendment/amendment_history.rs",
+        "crates/cockpit-repository/src/contract_amendment/resource_transition.rs",
+        "crates/cockpit-verification/src/gate_plan.rs",
+        "crates/cockpit-verification/src/guardrail.rs"
+      ]
+    },
+    {
+      "kind": "permit_type",
+      "reason": "Private borrow of an already opened strict directory for one scan. No stored capability, owner substitution, alternate source or public option. Original validated callers and root acquisition remain unchanged and independently reviewable. Never infer a permit from journal data.",
+      "evidence": [
+        "crates/cockpit-repository/src/evidence_store.rs",
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/contract_amendment/amendment_history.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Preserve contractAmendmentSourceBinding and activation publication and historical archive obligations including registered positives, negatives and original source correspondence. Verify unchanged production rule consumers. No new pure predicate proposed. If a decision changes, stop for separate review. Formal rules cannot prove filesystem identity. All evidence on this future tree pending.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/contract_amendment_source_binding.rs",
+        "crates/cockpit-repository/tests/formal/historical_archive_authority.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Mandatory activationPublicationPrefix positive and designated negative with real producer, selection and source binding. Leave unresolved until independently verified in the actual registry. No content acceptance without this evidence.",
+      "evidence": []
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Future cockpit-repository --lib contract_amendment::amendment_history::held_scan_tests:: exact suffixes empty_directory_is_empty, original_names_and_record_bytes, ordinary_nonfile_keeps_state_path, entry_error_preserves_directory_source, metadata_error_preserves_item_source, uncertain_identity_overrides_scan. Use only benign isolated fixture files and inert errors through the actual private helper. No actual activation or journal transactions. Require six distinct hits with zero ignored per supported Unix host. Preserve existing full tests and selection separately. Independent Linux/macOS native held-directory identity, original name and terminal checks, Windows and other platform original regressions and same-tree content verification remain not_run. No simulated evidence substitutes for native.",
+      "evidence": [
+        "crates/cockpit-repository/src/contract_amendment/tests.rs",
+        "crates/cockpit-repository/src/contract_amendment/amendment_history.rs",
+        "crates/cockpit-repository/src/evidence_store.rs"
+      ]
+    }
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T23:18:44+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "2bc9b4eb961fc4d1e31425cf03e53dc9661feddb42ecf3564992313e79bf6445",
+    "report": "tests/ci/guardrail/reviews/contract-amendment-held-scan-independent-plan-be407a2.md"
+  }
+}

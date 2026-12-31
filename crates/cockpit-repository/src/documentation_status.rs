@@ -1,4 +1,5 @@
 use super::historical_compatibility::read_and_validate_recovery_decision;
+use super::registered_worktree_evidence::projection_read::ProjectionRoot;
 use super::retirement_archive::{RetirementDisposition, validated_retirement_manifest_digest};
 use super::{
     DocumentationProjectionPolicy, close_decision_is_valid_for_status, contract_digest,
@@ -10,7 +11,7 @@ use cockpit_core::ActiveWorkItemSummaryState as SummaryState;
 use cockpit_protocol::{Contract, RecoveryDecisionReceipt};
 use serde_json::Value;
 use sha2::Digest as _;
-use std::{fs, path::Path};
+use std::{cell::OnceCell, fs, io, path::Path};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RetirementProjectionFormat {
@@ -792,7 +793,7 @@ pub(super) fn verify_closed_documentation_successor(
     regular_json(&root.join(format!(".ai/work-items/archive/{successor}.contract.json")))
 }
 
-fn legacy_projection_json(root: &Path, relative: &str) -> Option<Value> {
+fn legacy_projection_bytes(root: &ProjectionRoot, relative: &str) -> Option<Vec<u8>> {
     let path = Path::new(relative);
     if path.is_absolute()
         || !path
@@ -801,19 +802,17 @@ fn legacy_projection_json(root: &Path, relative: &str) -> Option<Value> {
     {
         return None;
     }
-    regular_json(&root.join(path)).ok()
+    root.read_regular(path, Some(1_048_576)).ok()
 }
 
-fn legacy_projection_file_digest(root: &Path, relative: &str) -> Option<String> {
-    let path = Path::new(relative);
-    if path.is_absolute()
-        || !path
-            .components()
-            .all(|component| matches!(component, std::path::Component::Normal(_)))
-    {
-        return None;
-    }
-    let bytes = regular_bytes(&root.join(path)).ok()?;
+fn legacy_projection_json(root: &ProjectionRoot, relative: &str) -> Option<Value> {
+    let bytes = legacy_projection_bytes(root, relative)?;
+    reject_duplicate_json_keys(&bytes).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn legacy_projection_file_digest(root: &ProjectionRoot, relative: &str) -> Option<String> {
+    let bytes = legacy_projection_bytes(root, relative)?;
     Some(format!(
         "sha256:{}",
         hex::encode(sha2::Sha256::digest(&bytes))
@@ -850,7 +849,7 @@ fn legacy_projection_recovery_is_digest_named(path: &Path, value: &Value) -> boo
 }
 
 fn legacy_terminal_supersession_candidate_is_valid(
-    root: &Path,
+    root: &ProjectionRoot,
     predecessor: &str,
     repository_id: &str,
     selected_recovery_path: &Path,
@@ -973,10 +972,11 @@ fn legacy_terminal_supersession_candidate_is_valid(
     else {
         return false;
     };
-    let selected_recovery_relative = match selected_recovery_path.strip_prefix(root) {
-        Ok(path) => path.to_string_lossy().replace('\\', "/"),
-        Err(_) => return false,
-    };
+    let selected_recovery_relative =
+        match selected_recovery_path.strip_prefix(root.canonical_path()) {
+            Ok(path) => path.to_string_lossy().replace('\\', "/"),
+            Err(_) => return false,
+        };
     let Some(successor_recovery) = legacy_projection_json(root, successor_recovery_relative) else {
         return false;
     };
@@ -1101,8 +1101,26 @@ fn legacy_terminal_supersession_candidate_is_valid(
         && predecessor_contract["workItemId"] == predecessor
 }
 
+fn legacy_terminal_is_superseded(
+    projection: &OnceCell<io::Result<ProjectionRoot>>,
+    root: &Path,
+    predecessor: &str,
+    repository_id: &str,
+) -> Result<bool, String> {
+    match projection.get_or_init(|| ProjectionRoot::open(root)) {
+        Ok(projection) => Ok(legacy_terminal_supersession_projection(
+            root,
+            projection,
+            predecessor,
+            repository_id,
+        )),
+        Err(error) => Err(format!("{}: {error}", root.display())),
+    }
+}
+
 fn legacy_terminal_supersession_projection(
     root: &Path,
+    projection: &ProjectionRoot,
     predecessor: &str,
     repository_id: &str,
 ) -> bool {
@@ -1126,14 +1144,14 @@ fn legacy_terminal_supersession_projection(
         let Some(relative) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
             return false;
         };
-        let Some(recovery) = legacy_projection_json(root, relative) else {
+        let Some(recovery) = legacy_projection_json(projection, relative) else {
             return false;
         };
         legacy_projection_recovery_is_valid(&recovery, predecessor, repository_id)
             && recovery["decision"] == "supersede"
             && legacy_projection_recovery_is_digest_named(&path, &recovery)
             && legacy_terminal_supersession_candidate_is_valid(
-                root,
+                projection,
                 predecessor,
                 repository_id,
                 &path,
@@ -1395,6 +1413,7 @@ pub fn check_documentation_status_consistency(root: &Path) -> Result<(), String>
         }
         Err(error) => return Err(format!("{}: {error}", directory.display())),
     };
+    let legacy_root = OnceCell::new();
     let mut documents = entries
         .map(|entry| {
             entry
@@ -1526,11 +1545,20 @@ pub fn check_documentation_status_consistency(root: &Path) -> Result<(), String>
             .unwrap_or_default();
         let mut selected_recovery = None;
         if parity.iter().any(|status| status == "conditional") {
-            if matches!(
+            let superseded = matches!(
                 &contract,
                 DocumentationContractProjection::LegacyTerminal(_)
-            ) && legacy_terminal_supersession_projection(&root, work_item_id, repository_id)
-            {
+            ) && legacy_terminal_is_superseded(
+                &legacy_root,
+                &root,
+                work_item_id,
+                repository_id,
+            )
+            .unwrap_or_else(|error| {
+                errors.push(format!("docs/work-items/{name}: {error}"));
+                false
+            });
+            if superseded {
                 if contract_predates_policy(&contract, policy.as_ref())? {
                     continue;
                 }
@@ -1744,7 +1772,10 @@ pub(crate) fn governance_work_item_document_issues(root: &Path, work_item_id: &s
 
 #[cfg(test)]
 mod tests {
-    use super::check_documentation_status_consistency;
+    use super::{
+        OnceCell, ProjectionRoot, check_documentation_status_consistency,
+        legacy_projection_file_digest, legacy_projection_json, legacy_terminal_is_superseded,
+    };
     use crate::{
         archive_work_item, attach, checkpoint_work_item, close_work_item_with_decision,
         finish_work_item, preflight_work_item, record_verification, start_work_item,
@@ -1841,7 +1872,11 @@ mod tests {
     {
         let root = closed_repository();
         let id = "WI-900001-DOCS-SYNTHETIC";
-        check_documentation_status_consistency(root.path()).expect("normal lifecycle records pass");
+        let (result, opens) = ProjectionRoot::observe_query_opens(|| {
+            check_documentation_status_consistency(root.path())
+        });
+        result.expect("normal lifecycle records pass");
+        assert!(opens.is_empty(), "{opens:?}");
 
         let document_paths = [
             root.path().join(format!("docs/work-items/{id}.md")),
@@ -1937,6 +1972,79 @@ mod tests {
         let error = check_documentation_status_consistency(root.path())
             .expect_err("closed item cannot retain unresolved conditional parity");
         assert!(error.contains("conditional parity"), "{error}");
+
+        let legacy = tempfile::tempdir().expect("temporary repository");
+        let repository_id = "sha256:synthetic";
+        let ids = ["WI-900010-LEGACY-A", "WI-900011-LEGACY-B"];
+        let archive = legacy.path().join(".ai/work-items/archive");
+        let documents = legacy.path().join("docs/work-items");
+        let parity = legacy.path().join("docs/reference");
+        for directory in [&archive, &documents, &parity] {
+            fs::create_dir_all(directory).expect("create synthetic directory");
+        }
+        fs::write(
+            legacy.path().join(".ai/project.json"),
+            serde_json::json!({"repositoryId": repository_id}).to_string(),
+        )
+        .expect("write synthetic repository identity");
+        for id in ids {
+            fs::write(
+                archive.join(format!("{id}.contract.json")),
+                serde_json::json!({
+                    "workItemId": id,
+                    "repositoryId": repository_id,
+                    "scope": []
+                })
+                .to_string(),
+            )
+            .expect("write synthetic legacy Contract");
+            for suffix in ["", ".zh-CN", ".ja"] {
+                fs::write(
+                    documents.join(format!("{id}{suffix}.md")),
+                    format!(
+                        "---\nworkItemId: {id}\nstatus: in_progress\n---\nSynthetic fixture.\n"
+                    ),
+                )
+                .expect("write synthetic locale projection");
+            }
+        }
+        let table = "| Work Item | Status |\n| --- | --- |\n";
+        let rows = ids
+            .map(|id| format!("| {id} | In progress → Implemented after verified close |\n"))
+            .concat();
+        for (suffix, body) in [("", rows.as_str()), (".zh-CN", ""), (".ja", "")] {
+            fs::write(
+                parity.join(format!("reference-parity{suffix}.md")),
+                format!("{table}{body}"),
+            )
+            .expect("write synthetic parity projection");
+        }
+
+        let canonical = fs::canonicalize(legacy.path()).expect("canonical fixture");
+        let (statuses, _) = cockpit_verification::parity_inputs::status_rows(&canonical)
+            .expect("read synthetic parity");
+        for id in ids {
+            assert!(matches!(
+                super::repository_contract(&canonical, id, repository_id),
+                Ok(Some(
+                    super::DocumentationContractProjection::LegacyTerminal(_)
+                ))
+            ));
+            assert_eq!(statuses.get(id), Some(&vec!["conditional".to_owned()]));
+        }
+        let (result, opens) = ProjectionRoot::observe_query_opens(|| {
+            check_documentation_status_consistency(legacy.path())
+        });
+        let expected = ids
+            .map(|id| {
+                format!(
+                    "docs/work-items/{id}.md: repository protocol state error at {}: Work Item artifact not found: {id}.summary.json",
+                    canonical.join(".ai/work-items").display()
+                )
+            })
+            .join("\n");
+        assert_eq!(result, Err(expected));
+        assert_eq!(opens, [canonical]);
     }
 
     #[test]
@@ -2074,5 +2182,136 @@ mod tests {
         assert!(error.contains("docs/reference/reference-parity.md"));
         assert!(error.contains("docs/reference/reference-parity.zh-CN.md"));
         assert!(error.contains("docs/reference/reference-parity.ja.md"));
+    }
+
+    fn fixture_snapshot(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        fs::read_dir(root)
+            .expect("list fixture")
+            .map(|entry| {
+                let entry = entry.expect("fixture entry");
+                let bytes = if entry.file_type().expect("entry type").is_file() {
+                    fs::read(entry.path()).expect("fixture bytes")
+                } else {
+                    Vec::new()
+                };
+                (entry.file_name().to_string_lossy().into_owned(), bytes)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn legacy_projection_readers_keep_raw_bytes_bound_and_unconfirmed_outcomes() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = fs::canonicalize(directory.path()).expect("canonical fixture");
+        let chinese = "{\r\n  \"summary\": \"中文记录\"\r\n}\r\n";
+        let mut exact = b"{}".to_vec();
+        exact.resize(1_048_576, b' ');
+        let mut excess = exact.clone();
+        excess.push(b' ');
+        for (name, bytes) in [
+            ("chinese.json", chinese.as_bytes()),
+            ("exact.json", exact.as_slice()),
+            ("excess.json", excess.as_slice()),
+            ("empty.json", b"".as_slice()),
+            ("duplicate.json", br#"{"a":1,"a":2}"#.as_slice()),
+            ("malformed.json", b"{".as_slice()),
+        ] {
+            fs::write(path.join(name), bytes).expect("write synthetic record");
+        }
+        fs::create_dir(path.join("directory.json")).expect("synthetic directory");
+        let outside = tempfile::tempdir().expect("outside directory");
+        fs::write(outside.path().join("record.json"), b"{}").expect("write outside record");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), path.join("linked"))
+            .expect("synthetic parent link");
+        let before = fixture_snapshot(&path);
+        let root = ProjectionRoot::open(&path).expect("canonical root");
+        let digest = |bytes: &[u8]| Digest::sha256_bytes(bytes).to_string();
+
+        assert_eq!(
+            legacy_projection_json(&root, "chinese.json"),
+            Some(serde_json::json!({"summary": "中文记录"}))
+        );
+        assert_eq!(
+            legacy_projection_file_digest(&root, "chinese.json"),
+            Some(digest(chinese.as_bytes()))
+        );
+        assert_eq!(
+            legacy_projection_json(&root, "exact.json"),
+            Some(serde_json::json!({}))
+        );
+        assert_eq!(
+            legacy_projection_file_digest(&root, "exact.json"),
+            Some(digest(&exact))
+        );
+        for name in ["empty.json", "duplicate.json", "malformed.json"] {
+            assert_eq!(legacy_projection_json(&root, name), None, "{name}");
+            assert!(
+                legacy_projection_file_digest(&root, name).is_some(),
+                "{name}"
+            );
+        }
+        #[cfg(unix)]
+        {
+            assert_eq!(legacy_projection_json(&root, "linked/record.json"), None);
+            assert_eq!(
+                legacy_projection_file_digest(&root, "linked/record.json"),
+                None
+            );
+        }
+        let native = fs::read_dir(&path)
+            .expect("list fixture")
+            .map(|entry| entry.expect("fixture entry").path())
+            .find(|entry| entry.file_name().is_some_and(|name| name == "chinese.json"))
+            .expect("native entry");
+        let relative = native
+            .strip_prefix(root.canonical_path())
+            .ok()
+            .and_then(Path::to_str)
+            .expect("relative entry");
+        assert_eq!(
+            legacy_projection_file_digest(&root, relative),
+            Some(digest(chinese.as_bytes()))
+        );
+        let absolute = path.join("chinese.json");
+        for name in [
+            "excess.json",
+            "missing.json",
+            "directory.json",
+            "",
+            "./chinese.json",
+            "../chinese.json",
+            absolute.to_str().expect("UTF-8 fixture path"),
+        ] {
+            assert_eq!(legacy_projection_json(&root, name), None, "{name}");
+            assert_eq!(legacy_projection_file_digest(&root, name), None, "{name}");
+        }
+        assert_eq!(fixture_snapshot(&path), before);
+    }
+
+    #[test]
+    fn legacy_projection_root_failure_is_cached_and_never_confirms_supersession() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = fs::canonicalize(directory.path())
+            .expect("canonical fixture")
+            .join("absent");
+        let projection = OnceCell::new();
+        let first =
+            legacy_terminal_is_superseded(&projection, &path, "WI-900002-ABSENT", "sha256:x")
+                .expect_err("an unavailable root is not an absent record");
+        assert!(first.contains(&path.display().to_string()), "{first}");
+        fs::create_dir(&path).expect("root appears later");
+        let second =
+            legacy_terminal_is_superseded(&projection, &path, "WI-900002-ABSENT", "sha256:x")
+                .expect_err("the first observation is not retried");
+        assert_eq!(first, second);
+        let fresh: OnceCell<std::io::Result<ProjectionRoot>> = OnceCell::new();
+        assert!(fresh.get().is_none());
+        assert_eq!(
+            legacy_terminal_is_superseded(&fresh, &path, "WI-900002-ABSENT", "sha256:x"),
+            Ok(false)
+        );
+        assert!(matches!(fresh.get(), Some(Ok(_))));
+        assert!(fixture_snapshot(&path).is_empty());
     }
 }
