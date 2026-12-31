@@ -13,5 +13,11 @@
       "reason": "The same substring predicates move into one function that the same test calls on the same inputs, plus synthetic coverage. No product judgment, effect, authority, gate or checker change.",
       "evidence": []
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T16:43:26+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "a00f5049b5bdb747897f8f6ed19bfac3db1b2edb15dda3cc555378f2d9da7fb5",
+    "report": "tests/ci/guardrail/reviews/seven-pages-a-independent-plan-f870076.md"
+  }
 }
