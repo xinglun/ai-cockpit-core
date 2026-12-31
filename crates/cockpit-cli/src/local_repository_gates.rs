@@ -1149,6 +1149,21 @@ fn execute_admitted_with_coverage(
         } else {
             "running"
         };
+        if gate.id == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID {
+            let bound = if phase.is_some() {
+                Err("phase_run")
+            } else if prepared.development.is_none() {
+                Err("route_without_closure_check")
+            } else if !launched.contains(&gate.id) {
+                Err("runner_not_dispatched")
+            } else if !result["launchError"].is_null() {
+                Err("runner_launch_error")
+            } else {
+                Ok(())
+            };
+            result["prerequisiteObservations"] =
+                observe_prerequisites(&gates_by_id, &results_by_id, bound);
+        }
         results.push(result.clone());
         results_by_id.insert(gate.id.clone(), result.clone());
         if phase.is_none() {
@@ -2078,6 +2093,39 @@ fn gate_result(gate: &GateDefinition) -> Value {
         result["dependsOn"] = json!(gate.depends_on);
     }
     result
+}
+
+fn observe_prerequisites(
+    gates: &BTreeMap<&str, &GateDefinition>,
+    previous: &BTreeMap<String, Value>,
+    bound: std::result::Result<(), &str>,
+) -> Value {
+    json!(
+        [
+            "ci_hci_human_takeover_outcome",
+            "ci_hci_published_predecessor_exit",
+            "ci_hci_work_item_retry_summary",
+            "ci_hci_workspace_timeout_cli",
+            "ci_retired_feature_policy_regression",
+            "release_adopter_receipt_schema",
+        ]
+        .map(|case| {
+            let prerequisite = gates.get(case).and_then(|gate| gate.depends_on.first());
+            let state = bound.and_then(|()| {
+                prerequisite
+                    .and_then(|id| previous.get(id))
+                    .map(|result| result["state"].clone())
+                    .ok_or("prerequisite_result_absent")
+            });
+            json!({
+                "gateId": case,
+                "prerequisite": prerequisite,
+                "observation": if state.is_ok() { "observed" } else { "not_run" },
+                "reason": state.as_ref().err(),
+                "prerequisiteState": state.unwrap_or_else(|_| json!("unknown")),
+            })
+        })
+    )
 }
 
 fn dependencies_not_passed(
@@ -3409,6 +3457,21 @@ mod bounded_gate_stop_regression {
             .unwrap()
             .0;
         assert!(!node.contains(&["child", ".wait()"].concat()));
+    }
+
+    #[test]
+    fn prerequisite_observation_evidence() {
+        let manifest: GateManifest = serde_json::from_str(include_str!(
+            "../../../tests/ci/repository_gate_manifest.json"
+        ))
+        .unwrap();
+        let gates = manifest.gates.iter().map(|g| (g.id.as_str(), g)).collect();
+        let done = [("ci_repository_prechecks".into(), json!({"state":"failed"}))].into();
+        let seen = observe_prerequisites(&gates, &done, Ok(()));
+        assert_eq!(seen[0]["prerequisiteState"], "failed");
+        assert_eq!(seen[5]["reason"], "prerequisite_result_absent");
+        let unbound = observe_prerequisites(&gates, &done, Err("phase_run"));
+        assert_eq!(unbound[0]["prerequisiteState"], "unknown");
     }
 }
 

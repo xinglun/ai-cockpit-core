@@ -2634,3 +2634,281 @@ mod required_test_name_rule {
         }
     }
 }
+
+fn fixture_git(repository: &Path, arguments: &[&str]) {
+    let output = Command::new("git")
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(arguments)
+        .current_dir(repository)
+        .output()
+        .expect("run fixture git");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn required_rows_fixture(rows: &[(&str, &str)]) -> (TempDir, PathBuf, PathBuf) {
+    let source = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn present() {}\n    #[test]\n    #[ignore]\n    fn skipped() {}\n    #[cfg(any())]\n    #[test]\n    fn compiled_out() {}\n}\n";
+    let (temporary, repository, metadata) = cargo_workspace(source, None);
+    fs::create_dir_all(repository.join("alpha/tests")).expect("test directory");
+    fs::write(repository.join("alpha/tests/empty.rs"), "").expect("empty test target");
+    let version = Command::new("rustc")
+        .arg("-vV")
+        .output()
+        .expect("observe host target");
+    let version = String::from_utf8(version.stdout).expect("host target text");
+    let host = version
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .expect("host target line");
+    let platforms = vec![json!({"context": "release", "target": host})];
+    let rows = rows
+        .iter()
+        .map(|(target, name)| {
+            json!({"gate": "fixture_gate", "target": target, "name": name, "platforms": platforms})
+        })
+        .collect::<Vec<_>>();
+    fs::create_dir_all(repository.join("tests/ci")).expect("table directory");
+    fs::write(
+        repository.join("tests/ci/workspace_required_tests.json"),
+        serde_json::to_vec(&json!({"rows": rows})).expect("encode table"),
+    )
+    .expect("write table");
+    fixture_git(&repository, &["init", "--quiet"]);
+    fixture_git(
+        &repository,
+        &["add", "Cargo.toml", "Cargo.lock", "alpha", "tests"],
+    );
+    fixture_git(&repository, &["commit", "--quiet", "-m", "fixture"]);
+    (temporary, repository, metadata)
+}
+
+fn required_report(repository: &Path) -> (Output, Value) {
+    let report = repository.join("target/required.json");
+    let output = full_runner(repository, &report, None);
+    let value =
+        serde_json::from_slice(&fs::read(&report).expect("read report")).expect("decode report");
+    (output, value)
+}
+
+#[test]
+fn required_names_that_did_not_pass_fail_the_run() {
+    let (_temporary, repository, _) = required_rows_fixture(&[
+        ("alpha/lib", "tests::present"),
+        ("alpha/lib", "tests::missing"),
+        ("alpha/lib", "tests::skipped"),
+        ("alpha/lib", "tests::compiled_out"),
+        ("alpha/test/empty", "anything"),
+        ("alpha/test/absent", "anything"),
+        ("alpha/lib", "tests::repeated"),
+        ("alpha/lib", "tests::repeated"),
+    ]);
+    let (output, report) = required_report(&repository);
+    assert!(!output.status.success());
+    assert_eq!(report["state"], "failed");
+    let required = &report["requiredTests"];
+    assert_eq!(
+        required["counts"],
+        json!({"passed": 1, "failed": 7, "notRun": 0, "unproven": 0, "notApplicable": 0})
+    );
+    let reasons = required["failed"]
+        .as_array()
+        .expect("failed names")
+        .iter()
+        .map(|entry| {
+            (
+                entry["name"].as_str().expect("name"),
+                entry["reason"].as_str().expect("reason"),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reasons,
+        [
+            ("tests::missing", "no passing result line"),
+            ("tests::skipped", "no passing result line"),
+            ("tests::compiled_out", "no passing result line"),
+            ("anything", "no passing result line"),
+            ("anything", "target is absent from the complete target plan"),
+            ("tests::repeated", "name is listed more than once"),
+            ("tests::repeated", "name is listed more than once"),
+        ]
+    );
+    assert_eq!(required["passed"][0]["name"], "tests::present");
+    assert_eq!(required["rowPreservationChecked"], false);
+}
+
+#[test]
+fn required_names_bind_to_a_clean_source_and_complete_execution() {
+    let (_temporary, repository, _) = required_rows_fixture(&[("alpha/lib", "tests::present")]);
+    let (output, report) = required_report(&repository);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let required = &report["requiredTests"];
+    assert_eq!(
+        required["counts"],
+        json!({"passed": 1, "failed": 0, "notRun": 0, "unproven": 0, "notApplicable": 0})
+    );
+    assert_eq!(required["sourceUnchanged"], true);
+    assert_eq!(
+        required["passed"][0]["unmetObligations"],
+        json!(["release"])
+    );
+    let execution = &required["executions"]["alpha/lib/alpha"];
+    assert_eq!(execution["truncated"], false);
+    assert_eq!(execution["exitCode"], 0);
+    assert!(
+        execution["stdoutBytes"]
+            .as_u64()
+            .is_some_and(|bytes| bytes > 0)
+    );
+    fs::write(repository.join("alpha/tests/empty.rs"), "\n").expect("change tracked source");
+    let (output, report) = required_report(&repository);
+    assert!(!output.status.success());
+    assert_eq!(
+        report["requiredTests"]["unproven"][0]["reason"],
+        "source is not the clean unchanged revision"
+    );
+}
+
+#[test]
+fn required_names_of_an_unstarted_target_are_not_run() {
+    let (_temporary, repository, metadata_path) = required_rows_fixture(&[
+        ("alpha/lib", "tests::present"),
+        ("beta/lib", "tests::other"),
+        ("gamma/lib", "tests::gone"),
+    ]);
+    fs::write(
+        repository.join("Cargo.toml"),
+        "[workspace]\nresolver = \"2\"\nmembers = [\"alpha\", \"beta\"]\n",
+    )
+    .expect("workspace manifest");
+    fs::create_dir_all(repository.join("beta/src")).expect("second package");
+    fs::write(
+        repository.join("beta/Cargo.toml"),
+        "[package]\nname = \"beta\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .expect("second manifest");
+    fs::write(repository.join("beta/src/lib.rs"), "").expect("second source");
+    for arguments in [
+        ["generate-lockfile", "--offline"].as_slice(),
+        &["metadata", "--locked", "--format-version", "1", "--no-deps"],
+    ] {
+        let output = Command::new("cargo")
+            .args(arguments)
+            .current_dir(&repository)
+            .output()
+            .expect("prepare second package");
+        assert!(output.status.success());
+        if arguments[0] == "metadata" {
+            let mut metadata: Value =
+                serde_json::from_slice(&output.stdout).expect("decode metadata");
+            metadata["packages"]
+                .as_array_mut()
+                .expect("packages")
+                .retain(|package| package["name"] == "alpha");
+            fs::write(
+                &metadata_path,
+                serde_json::to_vec(&metadata).expect("encode"),
+            )
+            .expect("save subset metadata");
+        }
+    }
+    fixture_git(&repository, &["add", "Cargo.toml", "Cargo.lock", "beta"]);
+    fixture_git(&repository, &["commit", "--quiet", "-m", "second package"]);
+    let report_path = repository.join("target/required.json");
+    let mut command = full_runner_command(&repository, &report_path, None);
+    let output = command
+        .arg("--metadata")
+        .arg(&metadata_path)
+        .output()
+        .expect("run selected package");
+    assert!(!output.status.success());
+    let report: Value =
+        serde_json::from_slice(&fs::read(&report_path).expect("report")).expect("decode");
+    assert_eq!(
+        report["requiredTests"]["counts"],
+        json!({"passed": 1, "failed": 1, "notRun": 1, "unproven": 0, "notApplicable": 0})
+    );
+    assert_eq!(
+        report["requiredTests"]["failed"][0]["reason"],
+        "target is absent from the complete target plan"
+    );
+    assert_eq!(
+        report["requiredTests"]["notRun"][0]["reason"],
+        "target was not started in this run"
+    );
+}
+
+#[path = "../src/workspace_package_runner/owed_checks_rule.rs"]
+mod owed_checks_rule;
+
+mod owed_check_rule {
+    use super::NameVerdict;
+    use super::owed_checks_rule::{judge_check, plan_check};
+
+    #[derive(Debug, Eq, PartialEq)]
+    enum OwedPlan {
+        NotOwed,
+        LeftToPackageRun,
+        RunExact,
+        NotRun,
+    }
+
+    #[derive(Debug, Eq, PartialEq)]
+    enum CheckVerdict {
+        Covered,
+        Failed,
+        NotRun,
+    }
+
+    fn all_passed(names: &[NameVerdict]) -> bool {
+        !names.is_empty() && names.iter().all(|name| *name == NameVerdict::Passed)
+    }
+
+    #[test]
+    fn owed_check_rule_plans_and_covers_only_the_stated_cases() {
+        let names: [&[NameVerdict]; 6] = [
+            &[],
+            &[NameVerdict::Passed],
+            &[NameVerdict::Passed, NameVerdict::Failed],
+            &[NameVerdict::NotRun],
+            &[NameVerdict::Unproven],
+            &[NameVerdict::NotApplicable],
+        ];
+        for bits in 0_u8..16 {
+            let [first, second, third, fourth] =
+                [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0];
+            let plan = plan_check!(first, second, third, fourth);
+            assert_eq!(plan == OwedPlan::NotOwed, !first);
+            assert_eq!(
+                plan == OwedPlan::LeftToPackageRun,
+                first && fourth && second
+            );
+            assert_eq!(
+                plan == OwedPlan::RunExact,
+                first && fourth && !second && third
+            );
+            for set in names {
+                let verdict = judge_check!(first, second, third, fourth, set, all_passed);
+                assert_eq!(
+                    verdict == CheckVerdict::Covered,
+                    first && second && third && fourth && all_passed(set)
+                );
+                assert_eq!(verdict == CheckVerdict::NotRun, first && !third);
+            }
+        }
+    }
+}
