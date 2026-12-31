@@ -58,6 +58,11 @@ fn synthetic_git_source() -> tempfile::TempDir {
         b"[package]\nname = \"synthetic-cli\"\n",
     );
     write_fixture(repo.path(), "docs/guide.md", b"documentation\n");
+    write_fixture(
+        repo.path(),
+        "tests/evidence/observation.json",
+        b"{\"sample\":true}\n",
+    );
     write_fixture(repo.path(), "config/example.toml", b"enabled = true\n");
     write_fixture(
         repo.path(),
@@ -83,12 +88,109 @@ fn synthetic_git_source() -> tempfile::TempDir {
     repo
 }
 
-fn write_git_archive(repo: &Path, archive_path: &Path) {
+fn write_git_archive(repo: &Path, archive_path: &Path) -> String {
+    let head = String::from_utf8(run_git(repo, &["rev-parse", "HEAD"]).stdout).unwrap();
     let output = run_git(
         repo,
-        &["archive", "--worktree-attributes", "--format=tar", "HEAD"],
+        &[
+            "archive",
+            "--worktree-attributes",
+            "--format=tar",
+            head.trim(),
+        ],
     );
     fs::write(archive_path, output.stdout).unwrap();
+    head
+}
+
+// Compare the inspected export with the pinned tree, without extracting the tar.
+// Root export exclusions say nothing about the editorial role of a document.
+fn assert_source_projection(repo: &Path, archive: &Path, head: &str, members: &[String]) {
+    use std::{
+        collections::BTreeMap,
+        io::{BufRead, BufReader, Read, Write},
+        process::Stdio,
+    };
+
+    let listing = run_git(repo, &["ls-tree", "-r", "-z", head.trim()]).stdout;
+    let mut expected = BTreeMap::new();
+    for item in std::str::from_utf8(&listing)
+        .unwrap()
+        .split_terminator('\0')
+    {
+        let (info, name) = item.split_once('\t').unwrap();
+        if matches!(
+            name.split('/').next(),
+            Some(".ai" | ".worktrees" | "dist" | "target")
+        ) {
+            continue;
+        }
+        let (kind, id) = info.rsplit_once(' ').unwrap();
+        assert!(matches!(kind, "100644 blob" | "100755 blob"), "{name}");
+        assert!(expected.insert(name, id).is_none(), "{name}");
+    }
+    assert_eq!(members.len(), expected.len());
+    assert!(
+        members
+            .iter()
+            .all(|path| expected.contains_key(path.as_str()))
+    );
+
+    // One request at a time keeps both pipes bounded even for large trees.
+    let mut git = Command::new("git")
+        .current_dir(repo)
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = git.stdin.take().unwrap();
+    let mut output = BufReader::new(git.stdout.take().unwrap());
+    let mut tar = tar::Archive::new(fs::File::open(archive).unwrap());
+    for entry in tar.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let kind = entry.header().entry_type();
+        if kind.is_dir() || kind.is_pax_global_extensions() {
+            continue;
+        }
+        assert!(kind.is_file());
+        let path = entry.path().unwrap().into_owned();
+        let name = path.to_str().unwrap();
+        let id = expected
+            .remove(name)
+            .unwrap_or_else(|| panic!("unexpected member {name}"));
+        writeln!(input, "{id}").unwrap();
+        let mut header = String::new();
+        output.read_line(&mut header).unwrap();
+        assert_eq!(header, format!("{id} blob {}\n", entry.size()), "{name}");
+        let mut actual = [0_u8; 16384];
+        let mut source = [0_u8; 16384];
+        loop {
+            let n = entry.read(&mut actual).unwrap();
+            if n == 0 {
+                break;
+            }
+            output.read_exact(&mut source[..n]).unwrap();
+            assert!(
+                actual[..n] == source[..n],
+                "archive content differs for {name}"
+            );
+        }
+        let mut separator = [0];
+        output.read_exact(&mut separator).unwrap();
+        assert_eq!(separator, [b'\n']);
+    }
+    drop(input);
+    assert!(git.wait().unwrap().success());
+    assert!(
+        expected.is_empty(),
+        "missing member {:?}",
+        expected.keys().next()
+    );
+    assert_eq!(
+        run_git(repo, &["rev-parse", "HEAD"]).stdout,
+        head.as_bytes()
+    );
 }
 
 fn write_tar_member(
@@ -142,10 +244,11 @@ fn source_archive_policy_keeps_required_source_and_excludes_root_generated_conte
     let archive_path = archive_dir.path().join("source.tar");
     let status_before = run_git(repo.path(), &["status", "--porcelain"]).stdout;
     assert!(status_before.is_empty());
-    write_git_archive(repo.path(), &archive_path);
+    let head = write_git_archive(repo.path(), &archive_path);
     let status_after = run_git(repo.path(), &["status", "--porcelain"]).stdout;
     assert_eq!(status_after, status_before);
     let inspection = inspect_source_archive(&archive_path).unwrap();
+    assert_source_projection(repo.path(), &archive_path, &head, &inspection.members);
     for required in [
         "Cargo.toml",
         "Cargo.lock",
@@ -321,8 +424,9 @@ fn actual_repository_archive_preserves_source_archive_shell_assertions() {
     let status_before = run_git(&repository, &["status", "--porcelain"]).stdout;
     let archive_dir = tempfile::tempdir().unwrap();
     let archive_path = archive_dir.path().join("source.tar");
-    write_git_archive(&repository, &archive_path);
+    let head = write_git_archive(&repository, &archive_path);
     let inspection = inspect_source_archive(&archive_path).unwrap();
+    assert_source_projection(&repository, &archive_path, &head, &inspection.members);
     for required in [
         "Cargo.toml",
         "Cargo.lock",
