@@ -29,10 +29,17 @@
       ]
     }
   ],
+  "planRevision": "6e13349c84a9db348f84be42b77e316d92dbcad8",
+  "contents": {
+    "crates/cockpit-cli/Cargo.toml": "100644 5552173213807ee305c5bbaf966713dcc783ca4e",
+    "crates/cockpit-cli/src/release_plan_resolution.rs": "100644 2b999c42f1d78a4fd57751b49e21b3527c652d10",
+    "crates/cockpit-cli/src/release_plan_resolution/cold_source.rs": "100644 4b6157983a95ec0fe283f1e3e38da5e176811746",
+    "crates/cockpit-verification/src/documentation_budget.rs": "100644 ddc07127703be1ef6f896a36a89b1c823c584628"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T17:03:18+09:00",
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-31T17:30:38+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "7f0967f3f4d779029aa55894d7e6dfed24152f2e386209915d56a755ec16fadb",
-    "report": "tests/ci/guardrail/reviews/cold-source-reader-independent-plan-4bbc256.md"
+    "contentDigest": "b519f78fb1ce5538f093ed6609b1a5f74bca11d6b17e3f05d1b4bd348e5b7ed9",
+    "report": "tests/ci/guardrail/reviews/cold-source-budget-and-inventory-independent-content-70cc14f.md"
   }
 }

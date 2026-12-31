@@ -16,10 +16,14 @@
       ]
     }
   ],
+  "planRevision": "a26c608752fb605111a98a2c2949154aa530e766",
+  "contents": {
+    "tests/ci/configuration-reference-inventory.json": "100644 28df926aa48748c87bad9dbb6840f8c9ac359e80"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T17:19:01+09:00",
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-31T17:30:38+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "f794f8e0143db7f43a37d1a3410f40ae39a84246040a95ab855a85df9197feca",
-    "report": "tests/ci/guardrail/reviews/cold-source-inventory-independent-plan-9e9eaba.md"
+    "contentDigest": "f8884e49a0b6a585ac9f908a209806a2f2ff46f407a80f4b924ce8221565f92e",
+    "report": "tests/ci/guardrail/reviews/cold-source-budget-and-inventory-independent-content-70cc14f.md"
   }
 }
