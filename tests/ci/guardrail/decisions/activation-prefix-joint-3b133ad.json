@@ -33,5 +33,11 @@
         "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/negative_coverage.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T23:38:12+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "6845d37e0e5a2fe023b306e1ef995b50377a03b608d3fdbbe3874e486c3c42a4",
+    "report": "tests/ci/guardrail/reviews/activation-prefix-registration-independent-plan-87ce69c.md"
+  }
 }
