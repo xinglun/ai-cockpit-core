@@ -1,0 +1,19 @@
+{
+  "id": "reader-joint-inventory-bc0f8ee",
+  "baseline": "16e8e2d241f5df9bb37421016b13852d0ebab0bb",
+  "requirement": "Joint Reader inventory only. Parent bc0f8ee5f7595fd74074e254fd474084b245d4ce tree 30f42b3d3434a27b4f88c2658500e7c3563522cd. Original source plan independently accepted at e997332. Codex sole writer after independent prior review. No source or policy change, no change to caller rights, execution, time limits, evidence or the 328/161 duties. Original observation is two explicit local Git environment settings in the existing Markdown inventory owner (prevent network fetch and optional locks) and one time-budget match on the accepted source decision requirement. Keep these actual inputs, the independent records and all old failures. Never change sources or scanner criteria to alter a finding.\n\nUse the unchanged cockpit-projection-boundary ssot-inventory generator once on the approved isolated source, retaining all 540 records from 28df926aa48748c87bad9dbb6840f8c9ac359e80 in full original order and value plus only these two exact observed entries. Stop on any other difference. No hand edits, branch union or Gate inventory here. Verify formatting, diff, strict lint, SSOT, dependencies, checker and actual Reader, Git and export identity, budget, archive and original normal tests together on the fixed successor. Preserve unknowns and missing editorial metadata findings. Separate independent author duties for review documents remain. No acceptance or real native, CI or release credit from a different tree.\n[{\"path\": \"crates/cockpit-verification/src/documentation_reader/markdown_inventory.rs\", \"family\": \"Git and temporary environment\", \"occurrences\": 2, \"sha256\": \"797a849e02fc30cc1d2682d8d6c7abc27bada417cc89283eefdb27415571fb1d\"}, {\"path\": \"tests/ci/guardrail/decisions/reader-checkout-and-archive-4536da3.json\", \"family\": \"time budget\", \"occurrences\": 1, \"sha256\": \"abf607ee90ba9833ba279a99e6799bba3bece01797e1c5e3fa9017241d0b44de\"}]",
+  "paths": [
+    "tests/ci/configuration-reference-inventory.json"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Preserve actual source references and original generation and regression checks.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs",
+        "crates/cockpit-verification/tests/ssot_projection_boundary.rs"
+      ]
+    }
+  ]
+}
