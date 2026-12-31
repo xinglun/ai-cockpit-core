@@ -240,7 +240,9 @@ pub(super) fn check(source: &Path, commit: &str) -> Result<i32> {
     materialize(&root, &bytes, &inspected.members)?;
     verify(source, commit, &root, &files)?;
     println!("Verified {} source files at {commit}", files.len());
-    let budget = documentation_budget::check_exported_source(&root, source, commit);
+    let deadline =
+        cockpit_git::inherited_observation_deadline().context("missing release deadline")?;
+    let budget = documentation_budget::check_exported_source(&root, source, commit, deadline);
     let after_budget = verify(source, commit, &root, &files);
     let report = budget?;
     after_budget?;
