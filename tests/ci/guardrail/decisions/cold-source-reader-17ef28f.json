@@ -1,0 +1,32 @@
+{
+  "id": "cold-source-reader-17ef28f",
+  "baseline": "71521ae96a510f3b5f3bff8588edd9c734b351d8",
+  "requirement": "Parent 17ef28fbfb38cb195c7a1ea8c8b68e53076ac9d4. Independent intake before edits. Codex owns first three paths, Claude alone owns fourth. Freeze budget signature and review both together on one linear chain. Recheck source owners including Runtime, planned_first, budgets and existing dependencies. No new Gate, workflow, privilege, durable state, release action or role claim.\nUse the existing private __release-source-quality-preflight dispatcher only after the independent selected release-source checkout and EXPECTED_RELEASE_SOURCE revision checks. An explicit source-documents operation takes no additional input. It verifies a local projection, never issues release credit. Preserve all previous operations, workspace-versions on Cargo-only trees, order, time limits and errors. No path, manifest, mode or absence can establish authority. No automatic workflow dispatch.\nFrom the exact selected commit, no replacements or worktree attributes, obtain the independent regular 100644 navigation blob, full Git listing and Git tar within the original observation limits. Use original inspect_source_archive_with_guide unchanged. Move the existing locked tar dependency from dev to normal in the CLI only. Require exactly the original source_archive_policy projection, safe regular files and exact bytes against pinned Git blobs. Use a fresh private temporary directory outside Git, with no inherited repository override, no untrusted extraction paths, links, unverified scripts or writes into a checkout. Constrain every created member to that directory. Reject ambiguous, missing, extra or changed inputs. Bind and recheck actual materialized membership, content and source identity across both calls. Cleanup only owned temporary data.\nOnly this verified production owner calls documentation_budget::check_exported_source(root: &Path, source: &Path, commit: &str) then original documentation_reader::check on the very same private tree in ColdCompatibility. Reuse original budget logic, policy, order, size measurements, checks and errors. No caller-provided omission assertion. Confirm source Git root, HEAD, commit and actual index against the pinned projection. Only for the exact optional .ai/agent-interface.json, require confirmed absence in the commit, original Git index and verified export. Preserve tracked-missing and all Git/index failures. No inferred absence, no fallback. Retain check_clean_measurement and ordinary check, Runtime, arbitrary cold directory and standalone CLI behavior unchanged.\nVerify with normal synthetic local fixtures and a real pinned clean projection outside Git, full navigation and budget, and retain any original Reader findings including historical frontmatter. Verify original checkout budget, release workspace version regression, archive projection and runtime budget coverage, diff/fmt/strict lint, dependencies, SSOT, file limits, checker and original 328/161. No old results transferred. Hosted selection, actual delivery, historical roles, platform and final content require their own evidence. Do not alter any prior assertion, history or configuration inventory. Stop on shared conflicts or missing trust.\nPinned inputs (new cold_source.rs absent):\n100644 blob a3c342325f11fafda570103f9e0a325e17578b17\t.ai/README.md\n100644 blob 18f555dbd04b83027dc336f046dcb22218ea6123\t.gitattributes\n100644 blob e9c41eeaaa86071cbb1b2262ccc6ac6503e49fba\t.github/workflows/release.yml\n100644 blob 98b3d1bb4d86c7f7d1f06d34ecf9c698c2403878\tcrates/cockpit-cli/Cargo.toml\n100644 blob ac03b9e0ce58b2989ddae674b176e8f00b5c2baa\tcrates/cockpit-cli/src/release_plan_resolution.rs\n100644 blob 7264f507b2db622b860b6fb8908bfcd488799afb\tcrates/cockpit-cli/tests/release_plan.rs\n100644 blob 9f81f7002ee60580f088b070486f153fbe2d4c70\tcrates/cockpit-release/src/archive.rs\n100644 blob 8ec7440df9df2a93362086f1ff8684ede51679b1\tcrates/cockpit-release/tests/source_archive_policy.rs\n100644 blob 9e27f81eea85c4e029ddde32eb9a94826592b2a1\tcrates/cockpit-verification/src/documentation_budget.rs\n100644 blob 362f721e9715b4d2264c4047f80d8392184e28b6\tcrates/cockpit-verification/src/documentation_reader.rs\n100644 blob 260b36fc801e3e19aedc747d26f73034ac4bd88b\tcrates/cockpit-verification/tests/runtime_budget_observations.rs",
+  "paths": [
+    "crates/cockpit-cli/Cargo.toml",
+    "crates/cockpit-cli/src/release_plan_resolution.rs",
+    "crates/cockpit-cli/src/release_plan_resolution/cold_source.rs",
+    "crates/cockpit-verification/src/documentation_budget.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Independent source review of release ownership, complete object correspondence, isolated lifetime, Git index and unchanged refusal behavior. No operational authority.",
+      "evidence": [
+        "crates/cockpit-cli/src/release_plan_resolution.rs",
+        "crates/cockpit-release/src/archive.rs",
+        "crates/cockpit-verification/src/documentation_budget.rs",
+        "crates/cockpit-verification/src/documentation_reader.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Real pinned Git export and exact budget and Reader observations on one tree. Preserve original checkout and archive regressions. Hosted and release facts not yet observed.",
+      "evidence": [
+        "crates/cockpit-release/tests/source_archive_policy.rs",
+        "crates/cockpit-cli/tests/release_plan.rs",
+        "crates/cockpit-verification/tests/runtime_budget_observations.rs"
+      ]
+    }
+  ]
+}
