@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "revision": "71521ae96a510f3b5f3bff8588edd9c734b351d8",
-  "tree": "56123239b815ac62a73ca382970e4d8c20ebf6df",
-  "previous": "ed0c96b77c1d708230f31100aaf607f669b6c247",
+  "revision": "16e8e2d241f5df9bb37421016b13852d0ebab0bb",
+  "tree": "4c896d91ac56ef74078594a8a6ddcf29b83ede43",
+  "previous": "71521ae96a510f3b5f3bff8588edd9c734b351d8",
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI baseline review), 2026-12-31T16:14:53+09:00",
+    "reviewer": "OpenAI Codex (independent AI baseline review), 2026-12-31T18:12:57+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "56123239b815ac62a73ca382970e4d8c20ebf6df",
-    "report": "tests/ci/guardrail/reviews/audit-baseline-71521ae.md"
+    "contentDigest": "4c896d91ac56ef74078594a8a6ddcf29b83ede43",
+    "report": "tests/ci/guardrail/reviews/audit-baseline-16e8e2d.md"
   }
 }
