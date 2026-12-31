@@ -22,9 +22,7 @@
     {
       "kind": "verus_proof",
       "reason": "Keep activationPublicationPrefix select_next_write positive and the original designated negative assertion assert(step.is_some()) and all scheduled obligations. Require exact registered proof and negative diagnostics on final tree, with unchanged imported production rule. This root is currently declared outside the resolver directory and must remain reported unresolved until relocation is genuinely accepted. No replacement proof. Preserve the original activationPublicationPrefix registration, production source correspondence, select_next_write and summary_written_before_contract_can_resume with assert(step.is_some()). Require positive and designated negative confirmation on the final fixed tree. No new rule, no transferred credit.",
-      "evidence": [
-        "crates/cockpit-repository/tests/formal/activation_publication_prefix.rs"
-      ]
+      "evidence": []
     },
     {
       "kind": "physical_witness",
