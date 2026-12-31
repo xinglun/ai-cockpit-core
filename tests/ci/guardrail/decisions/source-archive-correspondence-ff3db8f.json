@@ -1,0 +1,18 @@
+{
+  "id": "source-archive-correspondence-ff3db8f",
+  "baseline": "ed0c96b77c1d708230f31100aaf607f669b6c247",
+  "requirement": "On ff3db8f46f6c15e92d29a8b502b1909046e018bf change only the existing source_archive_policy integration test (bcc5179312b9a1716e978b62d3664bbf609c1174). Preserve all test names, existing assertions, explicit required files, membership prohibitions, parsing, statuses and release_source_archive after ci_repository_prechecks. The exact source_archive_boundary_pre_push selection stays synthetic. No added Gate, target, registry, shipping rule, production reader, authority or workflow change. Keep 328/161.\n\nUse a single test helper in the actual repository archive witness and the original normal synthetic witness. For a stable HEAD obtain the exact regular tracked blob set by Git tree enumeration, independent of archive member declarations. Project only the original four generated-root exclusions already required by the archive policy (.ai, .worktrees, dist and target at repository root). These are export constraints only, never editorial role evidence. Compare the complete projected name set and exact content bytes with the original inspected tar entries using existing Git and tar facilities. Bound process count, preserve raw bytes, reject ambiguous, missing, additional, unsupported or changed members and revision drift. Preserve inspect_source_archive and all original checks, including checkout cleanliness. No extraction, external service, new dependency, module list, writable delivery, report parsing or fixed historical file requirement. Normal synthetic inputs must retain a product guide and an inert structural evidence example outside docs, together with all prior fixture checks.\n\nThis establishes the source input correspondence needed by both Git and cold discovery, not Reader success, archive provenance, full build or a role verdict. Keep every unclassified, mixed, current or structurally required tracked member within the existing export scope, including evidence. Do not infer pure history by path, editorial header, omission or candidate assertion. Only a separately reviewed trusted role binding usable on both inputs could change that scope later. No report edits, no new inventory. No R4, CI candidate, Runtime, LF or Reader source edits.\n\nRun the two existing normal cases by exact name, fmt, strict targeted Clippy, SSOT, dependencies, original guardrail, diff and size checks. Record real revision/tree and actual outcomes. Final native checkout, archive, cold build, Reader publication, structural evidence and CI remain pending until actually observed. Existing failures remain.",
+  "paths": [
+    "crates/cockpit-release/tests/source_archive_policy.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Preserve actual Git and tar observations in the existing ordinary synthetic and fixed repository tests. No claim of equivalence from listing alone.",
+      "evidence": [
+        "crates/cockpit-release/tests/source_archive_policy.rs",
+        "crates/cockpit-release/src/archive.rs"
+      ]
+    }
+  ]
+}
