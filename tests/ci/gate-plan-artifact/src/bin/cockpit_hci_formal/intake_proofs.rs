@@ -1532,6 +1532,9 @@ pub(super) const VERIFICATION_ADMISSION_INPUTS: &[&str] = &[
     "crates/cockpit-mcp/src/lib.rs",
 ];
 
+#[path = "required_checks_proofs.rs"]
+mod required_checks_proofs;
+
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     (
         "verificationAdmission",
@@ -2435,6 +2438,21 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
         "verificationAttemptAdvisory",
         &ATTEMPT_ADVISORY,
         ATTEMPT_ADVISORY_PRODUCERS,
+    ),
+    (
+        "requiredTestInventory",
+        &required_checks_proofs::REQUIRED_TEST_INVENTORY,
+        required_checks_proofs::REQUIRED_TEST_INVENTORY_INPUTS,
+    ),
+    (
+        "requiredTestRows",
+        &required_checks_proofs::REQUIRED_TEST_ROWS,
+        required_checks_proofs::REQUIRED_TEST_ROWS_INPUTS,
+    ),
+    (
+        "owedChecks",
+        &required_checks_proofs::OWED_CHECKS,
+        required_checks_proofs::OWED_CHECKS_INPUTS,
     ),
 ];
 
