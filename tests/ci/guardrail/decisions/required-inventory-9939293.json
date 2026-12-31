@@ -15,5 +15,11 @@
         "crates/cockpit-verification/tests/ssot_projection_boundary.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T20:51:37+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "e1ef3d90dc759808422a3dd54df082cde052e84193da8786f37c5c84f8c2d7d3",
+    "report": "tests/ci/guardrail/reviews/ci-required-checks-inventory-independent-joint-plan-404551e.md"
+  }
 }

@@ -23,5 +23,11 @@
         "crates/cockpit-cli/tests/workspace_package_runner.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T20:51:37+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "3e4b7d7d0c9a59be4cd249d4c3516728280702164922a9760b8ce2cc385a5a50",
+    "report": "tests/ci/guardrail/reviews/ci-required-checks-inventory-independent-joint-plan-404551e.md"
+  }
 }

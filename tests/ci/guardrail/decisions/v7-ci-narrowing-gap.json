@@ -29,5 +29,11 @@
         "crates/cockpit-cli/src/local_repository_gates/admitted_phase_tests.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T20:51:37+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "41d414d8d037135077746910de51534255f457c537efdb4a6d8a7e97bad3c325",
+    "report": "tests/ci/guardrail/reviews/ci-required-checks-inventory-independent-joint-plan-404551e.md"
+  }
 }
