@@ -239,8 +239,6 @@ pub fn inspect_source_archive(path: &Path) -> Result<ArchiveInspection, ReleaseE
     inspect_source_members(path, None)
 }
 
-/// Compare the navigation file against bytes supplied from the independently
-/// pinned source commit. This does not authenticate the commit or the caller.
 pub fn inspect_source_archive_with_guide(
     path: &Path,
     expected_guide: &[u8],
