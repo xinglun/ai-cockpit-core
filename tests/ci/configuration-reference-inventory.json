@@ -538,6 +538,7 @@
   {"path":"tests/ci/workflow-tools/mac_parallel.rs","family":"platform target","occurrences":2,"sha256":"7a16e8805a21fd5dc3a56a88cbb1364a1aad18ed3640b81be302edf3f9160688"},
   {"path":"tests/ci/workflow-tools/mac_rust_tools.rs","family":"platform target","occurrences":5,"sha256":"257462d650a631cbd9e43b4abff9a3b5a720169338fb2a516dd4a3b6ef30c172"},
   {"path":"tests/ci/workflow-tools/mac_rust_tools.rs","family":"toolchain","occurrences":11,"sha256":"47c21baaec3804d87b9e24c5082f0c257e9f8b73b075bb0f03581032e3018c74"},
+  {"path":"tests/ci/workspace_required_tests.json","family":"platform target","occurrences":106,"sha256":"9bfd8f8d4d2c258dff45fa4875274fcf7f49e4d09285bdf456b0017080617dd2"},
   {"path":"tests/release/fixtures/manifest-valid.json","family":"artifact and evidence binding","occurrences":4,"sha256":"93994d936b73311ec217bd84c4ac62199e253e6884d27936c8dc5cbd3a6b4241"},
   {"path":"tests/release/fixtures/manifest-valid.json","family":"platform target","occurrences":16,"sha256":"274083e9af83c02fbbd079abb295bc95b8fd10afc3b15de5e8c4125f4201d339"},
   {"path":"tests/release/fixtures/manifest-valid.json","family":"runner configuration","occurrences":4,"sha256":"93994d936b73311ec217bd84c4ac62199e253e6884d27936c8dc5cbd3a6b4241"}
