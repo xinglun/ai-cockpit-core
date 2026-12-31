@@ -1,0 +1,28 @@
+{
+  "id": "release-source-scope-witness-layout",
+  "baseline": "ed0c96b77c1d708230f31100aaf607f669b6c247",
+  "requirement": "Supplement the independently accepted release-source-scope-c79854c on the unchanged pre-implementation parent 174ac8d6642e6926a6cc28c4bcf793c5d22c5385. Keep that Decision and receipt byte-for-byte. This supplements test placement and the one generated inventory only. Retain 04f7def904f6f96b2bc7d9992f6256159c331898 and its original logs including both structure failures, without importing any receipt or claiming prior tests on a new tree. Neither new target changed since the formal baseline. No implementation before independent joint review confirms this split and coverage.\n\nCodex remains the sole writer on this chain. Under the original two source paths replay the manifest declaration, pure comparator and four pure tests with their full assertions. Remove only process-backed test imports, helpers and their caller from the release library and move that entire observation into the new release integration target release_source_scope. No direct process dependency anywhere in the release library. Keep committed_projection_matches_in_memory_source_archive and its existing observations: exact clean Git commit and tree, projected sorted tracked blobs and original four generated-root exclusions only, exact git archive of the pinned commit with no worktree attribute override, in-memory inspected regular tar members with matching bytes, lengths, names, original lock and stable HEAD. No extraction. Use the same public comparison with a separate synthetic full-release v2 fixture from the existing committed platform profile, preserving platform and provenance validation. Independently assemble expected canonical v4 test bytes from those normal inputs without publishing a producer, trusting package assertions, duplicating a platform table or changing an approved interface. Scope is a test example only. No actual role classification, release, exclusion, Reader change or new gate.\n\nAfter source freeze, generate tests/ci/configuration-reference-inventory.json exactly once via the original cockpit-projection-boundary ssot-inventory snapshot on this chain. Parent inventory blob 85a1b10560522025f02c75e267a76ff494018419, 536 rows. Preserve all previous entries, order and values. Add only actual references emitted for the approved source_scope module or new integration witness. Compare complete original snapshot output with the resulting inventory. Stop for any unrelated difference, ownership conflict or other needed change. No manual digest, substitution, configuration change, cross-branch merge or weaker structural rule. The unrelated Gate branch has its own inventory and will require one coordinated regeneration on any future accepted joint source tree.\n\nOn the final clean tree run all original checks, with cargo test -p cockpit-release --lib manifest::source_scope::tests:: for the four pure cases and cargo test -p cockpit-release --test release_source_scope -- --exact committed_projection_matches_in_memory_source_archive for the fifth. Require all five, original formula compatibility, both original normal archive witnesses, fmt, strict all-target package Clippy, diff, original source budget, dependencies, SSOT and guardrail. Preserve old failures, unrun states, all 328/161, all original release and independent review duties. Actual provider, native, cold Reader, trusted role ownership, hosted and release outcomes remain open.",
+  "paths": [
+    "crates/cockpit-release/tests/release_source_scope.rs",
+    "tests/ci/configuration-reference-inventory.json"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Retain the approved full Git and tar observation under the integration target. Existing archive sources describe the prior responsibility, not evidence of the new run.",
+      "evidence": [
+        "crates/cockpit-release/tests/source_archive_policy.rs",
+        "crates/cockpit-release/src/archive.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Keep the source ownership boundary, canonical inventory generator and verification unchanged. Require actual final-tree source and inventory correspondence.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs",
+        "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs"
+      ]
+    }
+  ]
+}
