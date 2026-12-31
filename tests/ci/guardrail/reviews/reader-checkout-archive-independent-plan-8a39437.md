@@ -1,3 +1,13 @@
+---
+author: OpenAI Codex
+title: Reader checkout and archive independent plan review
+description: Records independent plan review of exact structural roles for Git checkout and verified source archives.
+audience: [maintainer, reviewer]
+status: current
+authority: navigation
+verificationGate: docs_acceptance
+---
+
 # Reader checkout and archive independent plan review
 
 OpenAI Codex, independent AI plan reviewer, 2026-12-31T19:40:39+09:00.
