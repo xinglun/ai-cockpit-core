@@ -14,6 +14,7 @@ use cockpit_protocol::{
 };
 use serde_json::{Value, json};
 
+mod cold_source;
 mod preflight;
 pub(crate) mod source_provider;
 
@@ -176,6 +177,9 @@ pub(crate) fn run_source_quality_preflight(
         "selected release checkout does not match the resolved source revision"
     );
     match arguments.as_slice() {
+        [operation] if operation == "source-documents" => {
+            observation.within(|| cold_source::check(&source, &expected))
+        }
         [operation] if operation == "workspace-versions" => observation.within(|| {
             require_clean_workspace_version_inputs(&source)?;
             cockpit_cli::release_observation::validate_workspace_versions(&source)
