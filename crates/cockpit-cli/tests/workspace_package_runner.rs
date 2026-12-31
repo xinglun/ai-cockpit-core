@@ -2523,3 +2523,114 @@ fn main() { println!("verified test helper"); }
             .contains("required-feature target selection cannot be proven")
     );
 }
+
+#[path = "../src/workspace_package_runner/required_tests_rule.rs"]
+mod required_tests_rule;
+
+use required_tests_rule::name_verdict;
+name_verdict!();
+
+mod required_test_name_rule {
+    use super::NameVerdict;
+    use super::required_tests_rule::{judge_name, obligation_met};
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum TargetState {
+        Absent,
+        NotStarted,
+        Unlaunched,
+        Started,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Attribution {
+        Release,
+        Formal,
+        Unattributed,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Context {
+        Release,
+        Formal,
+    }
+
+    #[test]
+    fn required_test_name_rule_passes_only_bound_complete_single_ok() {
+        for obligated in [false, true] {
+            for unique in [false, true] {
+                for state in [
+                    TargetState::Absent,
+                    TargetState::NotStarted,
+                    TargetState::Unlaunched,
+                    TargetState::Started,
+                ] {
+                    for binding in [false, true] {
+                        for complete in [false, true] {
+                            for ok in 0_u64..3 {
+                                for other in 0_u64..2 {
+                                    let verdict = judge_name!(
+                                        obligated, unique, state, binding, complete, ok, other
+                                    );
+                                    let passed = obligated
+                                        && unique
+                                        && state == TargetState::Started
+                                        && binding
+                                        && complete
+                                        && ok == 1
+                                        && other == 0;
+                                    assert_eq!(verdict == NameVerdict::Passed, passed);
+                                    if !unique || state == TargetState::Absent {
+                                        assert_eq!(verdict, NameVerdict::Failed);
+                                    } else if state == TargetState::NotStarted {
+                                        let expected = if obligated {
+                                            NameVerdict::NotRun
+                                        } else {
+                                            NameVerdict::NotApplicable
+                                        };
+                                        assert_eq!(verdict, expected);
+                                    } else if state == TargetState::Unlaunched {
+                                        assert_eq!(verdict, NameVerdict::Unproven);
+                                    } else if ok != 1 || other != 0 {
+                                        assert_eq!(verdict, NameVerdict::Failed);
+                                    } else if !binding || !complete {
+                                        assert_eq!(verdict, NameVerdict::Unproven);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn required_test_obligation_needs_the_same_attributed_context() {
+        for verdict in [
+            NameVerdict::Passed,
+            NameVerdict::Failed,
+            NameVerdict::NotRun,
+            NameVerdict::Unproven,
+            NameVerdict::NotApplicable,
+        ] {
+            for attribution in [
+                Attribution::Release,
+                Attribution::Formal,
+                Attribution::Unattributed,
+            ] {
+                for required in [Context::Release, Context::Formal] {
+                    let same = matches!(
+                        (attribution, required),
+                        (Attribution::Release, Context::Release)
+                            | (Attribution::Formal, Context::Formal)
+                    );
+                    assert_eq!(
+                        obligation_met!(verdict, attribution, required),
+                        verdict == NameVerdict::Passed && same
+                    );
+                }
+            }
+        }
+    }
+}
