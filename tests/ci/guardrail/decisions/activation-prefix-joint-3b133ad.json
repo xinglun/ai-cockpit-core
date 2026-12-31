@@ -1,0 +1,39 @@
+{
+  "id": "activation-prefix-joint-3b133ad",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "One prior decision on 3b133adda70f21ad9b05ec36fd317493b9c2b271 tree 1b92b81f2596e90aa0e19efa40aa8d668a29872d. All three targets unchanged since the formal baseline, including the absent module. Require independent intake here before any shared write. Codex alone owns registration. Stop on ownership, scope, input or planned-first conflict.\n\nOn this intake's linear descendants retain the first three Gate stages and their actual prior approvals. Complete the original Gate registration, one authorized inventory generation, observation relocation with independent content review before reconciliation, then original-order reconciliation and its independent proof associations. Use 725c16c, e2902dd, aceae78, 815d23c and 6270fc0 only as source references. Require the exact reviewed Gate source set and ordered 209 keys / 755 stages of 1809fc60fd77122d25b07a45a8361a4ecab05e27 before activation work. The intervening shared-table deltas belong solely to their existing decisions. Reverify new objects independently. Never transfer receipts, results or merge the old implementation ancestry. Preserve actual selection, all same-run prerequisites, no redispatch, 82 names and all six groups including the outstanding natural incremental witness. Keep 328 Gate and 161 prePush. No edits to inventory, selectors, guardrails, permissions or other decisions under this decision.\n\nOnly after release of the shared window, move the sole ACTIVATION_PUBLICATION_PREFIX initializer byte for byte from cockpit-hci-formal.rs (2ddacd703d8ad1f490f62313c16b5d7c995c3b79) into the private sibling, imported under the same name. Exact reference blobs from ab9f8a5 are 5a4ad680e863a86d1b5b6e4096d60ef55a12cda0 and 88632586bb98485f2bf313bad5812f5b57f0b538. In that same change add only the sibling path once to cumulative BOUND_FILES. Initial f074f344af0a1f17b869ad2bac3a5469f11ec02d must advance under Gate to f92892c0737cebc4f339247b9b1956a171490f73. Use only the insertion from 1831d08, expected result 5aa126d146ea2b50165c0d113b84bdedca44ac04. Preserve both real consumers, all prior ordered bindings, impact, extraction, assertions, digest algorithm and selection. Require one real definition and unchanged proof blob b26ccd1512eb7dacc816fcc15f711dd699ddca38. No proxy registration or new root.\n\nRequire final exact blob reviews for every overlapping decision, independent before/after committed-source maps and ordered inventory equivalence, diff, fmt, strict lint, original SSOT, dependencies, checker and real manifest correspondence. Stop for separate intake on changed generated references. All final evidence pending. Preserve all Contract three-root, production predecessor, native, hosted and release obligations. No activation, attachment, journal transaction or new execution authorization.",
+  "paths": [
+    "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/activation_publication_registration.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Require independent before/after source and inventory check. Verify a single genuine registration reachable by both real consumers, original route tuple and unchanged committed proof source, no added or dropped selected root. Verify the original checker actually resolves the registered path. Preserve tests/ci/repository_gate_manifest.json via its real consumer and all native duties. No unresolved registry errors may be reported as acceptance. Independently compare exact before/after committed source key sets from bind_source_until_with. The new key must be unique and resolve to the reviewed committed contents under the existing digest algorithm. Retain all existing keys, with only the edited table allowed to differ in prior values. Verify both consumers, original full selection and missing-input rejection. Keep all original structure obligations. Pending. Compare the activation delta against the actual post-reconciliation parent. Confirm the bin and edited table against the reviewed delta and all other prior entries byte for byte. Bind the new private module at content review only after it exists.",
+      "evidence": [
+        "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/required_activation_publication_prefix_regression.rs",
+        "crates/cockpit-verification/src/guardrail.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Keep activationPublicationPrefix select_next_write positive and the original designated negative assertion assert(step.is_some()) and all scheduled obligations. Require exact registered proof and negative diagnostics on final tree, with unchanged imported production rule. This root is currently declared outside the resolver directory and must remain reported unresolved until relocation is genuinely accepted. No replacement proof. Preserve the original activationPublicationPrefix registration, production source correspondence, select_next_write and summary_written_before_contract_can_resume with assert(step.is_some()). Require positive and designated negative confirmation on the final fixed tree. No new rule, no transferred credit.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/activation_publication_prefix.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Future same-tree structural tests only in cockpit-hci-formal: required_activation_publication_prefix_regression::ordered_prefix_requires_actual_native_publications_and_preserves_routes, proof_impact_regressions::manifest_and_runner_registration_match_both_directions_without_duplicates, negative_coverage::tests::checked_in_roots_match_the_exact_scheduled_cases and checked_in_negative_cases_contain_exact_registered_assertion_literals. Require precise hits and zero ignored. All pending. The original native ci_hci_activation_publication_prefix remains required separately and is not executed by this plan. Additionally require independent same-tree source map comparison. Earlier four tests alone do not check the new binding.",
+      "evidence": [
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/required_activation_publication_prefix_regression.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/proof_impact_regressions.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/negative_coverage.rs"
+      ]
+    }
+  ]
+}
