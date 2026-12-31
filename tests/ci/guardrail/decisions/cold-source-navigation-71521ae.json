@@ -1,0 +1,34 @@
+{
+  "id": "cold-source-navigation-71521ae",
+  "baseline": "71521ae96a510f3b5f3bff8588edd9c734b351d8",
+  "requirement": "Codex only after independent intake, parent f734a2fc6e59fa5d74b07936574cd4683100a492. Keep Runtime, joint Gate and other candidates isolated. Claude owns documentation_budget.rs separately on this linear chain. Recheck owners and input blobs before writing. No grant, hook, Gate, Runtime record or history change. Preserve 328/161, legacy failures and full Reader.\nDeliver the exact current navigation required by AGENTS.md and the unchanged read set. Replace the root .ai export exclusion with default exclusion of all its contents except exact .ai/README.md. Retain -text and all other exclusions. No other .ai material is delivered. Update only the corresponding export statement in all three maintainer-publication pages; preserve headers, links and other content.\nKeep inspect_source_archive without trusted input rejecting .ai unchanged. Reuse its one inspection loop for an additional pinned-source check: require the caller to supply the expected guide bytes independently from the same fixed Git commit, exact 100644 blob, never from tar or a working copy. Require the exact regular file once with byte equality; only its exact root directory entry can be a container. Keep all other exclusions, duplicate, path, link and special member checks and their original assertions. No new trust issuance. Both original projection tests include this exact guide and continue full sorted Git-to-archive comparison. Use committed attributes of the pinned revision, no worktree override. Maintain every test name, original selection and unrelated assertion. Preserve synthetic and actual clean source correspondence and the original Gate command.\nValidate ordinary pinned synthetic and actual archive positives, routing, source scope correspondence, diff/fmt/strict lint, SSOT/dependencies, budgets and original checker. Retain all other Gate obligations for real CI. Joint fixed-tree cold witness outside any Git parent with no inherited Git context must verify navigation, whole projected membership, expected files and original budget then Reader. Checkout tracked-missing and index error remain errors. Budget and actual delivery eligibility require separate independent intake. No package self-attestation, no inferred historical roles, no acceptance credit for unrun checks.\nFrozen inputs:\n100644 blob a3c342325f11fafda570103f9e0a325e17578b17\t.ai/README.md\n100644 blob 5de9e047685aab4c14160f07bd655468171b8e55\t.gitattributes\n100644 blob 989d05472733e88c514843690ea2d738aa0531c0\tcrates/cockpit-release/src/archive.rs\n100644 blob 63444e297e8c3775e439298962975e5ebd724750\tcrates/cockpit-release/tests/release_source_scope.rs\n100644 blob ae0cdb3050ff8137c366998de24e190c790651ae\tcrates/cockpit-release/tests/source_archive_policy.rs\n100644 blob 83009fcdfd2f32b07f6303816ed06ce8d0b3a86d\tdocs/release/maintainer-publication.ja.md\n100644 blob da226e41f46f65b03dabc0532680ac45b42c57c5\tdocs/release/maintainer-publication.md\n100644 blob 889ee5a67382378bac0404eaed6502b33436faac\tdocs/release/maintainer-publication.zh-CN.md",
+  "paths": [
+    ".gitattributes",
+    "crates/cockpit-release/src/archive.rs",
+    "crates/cockpit-release/tests/source_archive_policy.rs",
+    "crates/cockpit-release/tests/release_source_scope.rs",
+    "docs/release/maintainer-publication.md",
+    "docs/release/maintainer-publication.ja.md",
+    "docs/release/maintainer-publication.zh-CN.md"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Retain the unscoped archive rejection and all original structural protections; only independently pinned navigation bytes in the scoped inspection.",
+      "evidence": [
+        "crates/cockpit-release/src/archive.rs",
+        "crates/cockpit-release/tests/source_archive_policy.rs",
+        "crates/cockpit-cli/src/release_plan_resolution/source_provider.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Real pinned Git archive, exact source membership and navigation, synthetic positive and same-tree cold budget and Reader outcomes. No local claim for official release.",
+      "evidence": [
+        "crates/cockpit-release/tests/source_archive_policy.rs",
+        "crates/cockpit-release/tests/release_source_scope.rs",
+        "crates/cockpit-verification/src/bin/cockpit-documentation-reader.rs"
+      ]
+    }
+  ]
+}
