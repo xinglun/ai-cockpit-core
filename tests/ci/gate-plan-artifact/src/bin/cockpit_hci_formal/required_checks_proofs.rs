@@ -51,6 +51,7 @@ pub(super) const OWED_CHECKS_INPUTS: &[&str] = &[
     "tests/ci/workspace_required_tests.json",
     "crates/cockpit-cli/src/local_repository_gates/admitted_phase_tests.rs",
     "crates/cockpit-cli/tests/prerequisite_observation_exit.rs",
+    "crates/cockpit-cli/src/local_repository_gates/owed_workspace.rs",
 ];
 
 pub(super) const OWED_PREREQUISITE_NEGATIVE: ProofRegistration = ProofRegistration {

@@ -1101,4 +1101,5 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "crates/cockpit-cli/src/workspace_package_runner/owed_checks_rule.rs",
     "crates/cockpit-cli/src/local_repository_gates/admitted_phase_tests.rs",
     "crates/cockpit-cli/tests/prerequisite_observation_exit.rs",
+    "crates/cockpit-cli/src/local_repository_gates/owed_workspace.rs",
 ];

@@ -47,6 +47,7 @@ mod ordinary_diagnostics;
 mod ordinary_progress;
 #[cfg(target_os = "linux")]
 pub(crate) mod ordinary_workspace_lane;
+mod owed_workspace;
 #[cfg(any(target_os = "linux", test))]
 mod workspace_fallback_partition;
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
@@ -66,6 +67,7 @@ use gate_stop_rule::{
     native_gate_stop_unconfirmed,
 };
 use impact_handoff_rule::exact_native_eq;
+use owed_workspace::observe_prerequisites;
 use report_publication::{PublicationFailure, publish_report};
 pub(crate) mod release_session;
 pub(crate) mod source_policy_revision;
@@ -2093,39 +2095,6 @@ fn gate_result(gate: &GateDefinition) -> Value {
         result["dependsOn"] = json!(gate.depends_on);
     }
     result
-}
-
-fn observe_prerequisites(
-    gates: &BTreeMap<&str, &GateDefinition>,
-    previous: &BTreeMap<String, Value>,
-    bound: std::result::Result<(), &str>,
-) -> Value {
-    json!(
-        [
-            "ci_hci_human_takeover_outcome",
-            "ci_hci_published_predecessor_exit",
-            "ci_hci_work_item_retry_summary",
-            "ci_hci_workspace_timeout_cli",
-            "ci_retired_feature_policy_regression",
-            "release_adopter_receipt_schema",
-        ]
-        .map(|case| {
-            let prerequisite = gates.get(case).and_then(|gate| gate.depends_on.first());
-            let state = bound.and_then(|()| {
-                prerequisite
-                    .and_then(|id| previous.get(id))
-                    .map(|result| result["state"].clone())
-                    .ok_or("prerequisite_result_absent")
-            });
-            json!({
-                "gateId": case,
-                "prerequisite": prerequisite,
-                "observation": if state.is_ok() { "observed" } else { "not_run" },
-                "reason": state.as_ref().err(),
-                "prerequisiteState": state.unwrap_or_else(|_| json!("unknown")),
-            })
-        })
-    )
 }
 
 fn dependencies_not_passed(
