@@ -14,10 +14,16 @@
       "evidence": []
     }
   ],
+  "planRevision": "7d2647adb386dba6ed1d386085d278c4df323109",
+  "contents": {
+    "crates/cockpit-agent/src/lib.rs": "100644 abfab924c5809bce40c2acf707c0ac33b78f2540",
+    "crates/cockpit-agent/src/published_pages.rs": "100644 d40c279d1f2077247cb1f95a11e09e3d1898d3ae",
+    "crates/cockpit-agent/tests/guidance_documents.rs": "100644 81480ac8e18dd61dfc133b54e1b84c553839a743"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T16:43:26+09:00",
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-31T17:21:21+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "a00f5049b5bdb747897f8f6ed19bfac3db1b2edb15dda3cc555378f2d9da7fb5",
-    "report": "tests/ci/guardrail/reviews/seven-pages-a-independent-plan-f870076.md"
+    "contentDigest": "28f2289302ef787cf708586762bf42272d71863cb8d6debe9efb3f0255328d7a",
+    "report": "tests/ci/guardrail/reviews/seven-pages-a-independent-content-6f053be.md"
   }
 }
