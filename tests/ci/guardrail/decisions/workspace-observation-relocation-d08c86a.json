@@ -33,5 +33,11 @@
         "crates/cockpit-cli/tests/native_local_gate_dispatch.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T22:17:51+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "7ab1484df023fe60b20cbdb152982e48795c60fcc2233c7ec04fab227fb64447",
+    "report": "tests/ci/guardrail/reviews/workspace-reconciliation-independent-joint-plan-04e075c.md"
+  }
 }
