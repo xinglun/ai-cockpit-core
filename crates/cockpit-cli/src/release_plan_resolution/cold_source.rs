@@ -1,8 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use cockpit_verification::{
-    documentation_budget,
-    documentation_reader::{self, ReaderMode},
-};
+use cockpit_verification::{documentation_budget, documentation_reader};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -13,7 +10,7 @@ use std::{
 
 const GUIDE: &str = ".ai/README.md";
 
-fn git(source: &Path, args: &[&str]) -> Result<Vec<u8>> {
+fn observe_git(source: &Path, args: &[&str]) -> Result<std::process::Output> {
     let mut cmd = Command::new("git");
     for (key, _) in std::env::vars_os() {
         if key
@@ -40,6 +37,11 @@ fn git(source: &Path, args: &[&str]) -> Result<Vec<u8>> {
         cockpit_git::inherited_observation_deadline().context("missing release deadline")?,
         cockpit_git::MAX_BOUNDED_GIT_OUTPUT_BYTES,
     )?;
+    Ok(output)
+}
+
+fn git(source: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let output = observe_git(source, args)?;
     ensure!(
         output.status.success(),
         "release source Git {} failed",
@@ -193,6 +195,68 @@ fn outside_checkout(root: &Path) -> Result<()> {
     Ok(())
 }
 
+// The historical tree locates the original objects. Only the independently
+// reviewed FileRecord commitment in Reader establishes their editorial role.
+fn selected_records(listing: &[u8], selected: &[u8]) -> Option<Vec<(String, String)>> {
+    let mut records = Vec::new();
+    for entry in std::str::from_utf8(listing).ok()?.split_terminator('\0') {
+        let (oid, leaf) = entry.strip_prefix("100644 blob ")?.split_once('\t')?;
+        if !super::revision(oid) || leaf.contains(['/', '\\']) || leaf.is_empty() {
+            return None;
+        }
+        let name = format!("tests/ci/guardrail/reviews/{leaf}");
+        let current = format!("100644 blob {oid}\t{name}");
+        if !selected
+            .split(|byte| *byte == 0)
+            .any(|row| row == current.as_bytes())
+        {
+            return None;
+        }
+        records.push((name, oid.to_owned()));
+    }
+    Some(records)
+}
+
+const REVIEW_TREE: &str = "01e870560b5a33cff0cc111d5ab900725f46ac94";
+
+fn review_tree_present(success: bool, output: &[u8], diagnostics: &[u8]) -> Result<bool> {
+    ensure!(
+        success && diagnostics.is_empty(),
+        "cannot observe the reviewed source tree"
+    );
+    if output.is_empty() {
+        return Ok(false);
+    }
+    ensure!(
+        output == format!("{REVIEW_TREE}\n").as_bytes(),
+        "unexpected reviewed source identity"
+    );
+    Ok(true)
+}
+
+fn structural_inputs(source: &Path, selected: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
+    // Look up the entire object ID in the local database without fetching.
+    // Only a successful lookup with no matches means the tree is unavailable.
+    let lookup = observe_git(
+        source,
+        &["rev-parse", &format!("--disambiguate={REVIEW_TREE}")],
+    )?;
+    if !review_tree_present(lookup.status.success(), &lookup.stdout, &lookup.stderr)? {
+        return Ok(Vec::new());
+    }
+    let listing = git(source, &["ls-tree", "-z", REVIEW_TREE])?;
+    let Some(records) = selected_records(&listing, selected) else {
+        return Ok(Vec::new());
+    };
+    records
+        .into_iter()
+        .map(|(name, oid)| {
+            let bytes = git(source, &["cat-file", "blob", &oid])?;
+            Ok((name, bytes))
+        })
+        .collect()
+}
+
 pub(super) fn check(source: &Path, commit: &str) -> Result<i32> {
     for name in [
         "GIT_DIR",
@@ -247,7 +311,8 @@ pub(super) fn check(source: &Path, commit: &str) -> Result<i32> {
     let report = budget?;
     after_budget?;
     println!("{report}");
-    let result = documentation_reader::check(&root, ReaderMode::ColdCompatibility);
+    let records = structural_inputs(source, &listing)?;
+    let result = documentation_reader::check_exported_source(&root, &records);
     let after_reader = verify(source, commit, &root, &files);
     result?;
     after_reader?;
@@ -296,5 +361,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fs::read(directory.join(GUIDE)).unwrap(), bytes);
+    }
+
+    #[test]
+    fn only_a_confirmed_empty_lookup_means_no_review_tree() {
+        let present = format!("{REVIEW_TREE}\n");
+        assert!(review_tree_present(true, present.as_bytes(), b"").unwrap());
+        assert!(!review_tree_present(true, b"", b"").unwrap());
+        assert!(review_tree_present(false, b"", b"").is_err());
+        assert!(review_tree_present(true, b"", b"read error").is_err());
+        assert!(review_tree_present(true, b"unexpected\n", b"").is_err());
+    }
+
+    #[test]
+    fn reviewed_listing_requires_all_selected_versions() {
+        let oid = "a".repeat(40);
+        let other = "b".repeat(40);
+        let listing = format!("100644 blob {oid}\tfirst.md\x00100644 blob {other}\tsecond.md\0");
+        let first = format!("100644 blob {oid}\ttests/ci/guardrail/reviews/first.md\0");
+        let both = format!("{first}100644 blob {other}\ttests/ci/guardrail/reviews/second.md\0");
+        let records = |input: &str| selected_records(listing.as_bytes(), input.as_bytes());
+        assert_eq!(records(&both).unwrap().len(), 2);
+        assert!(records(&both.replace(&other, &oid)).is_none());
+        assert!(records(&both.replace("100644", "100755")).is_none());
+        assert!(records(&first).is_none());
     }
 }

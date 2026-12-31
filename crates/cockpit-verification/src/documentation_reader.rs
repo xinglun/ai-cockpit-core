@@ -274,13 +274,16 @@ impl ReaderMode {
     }
 }
 
-fn read(path: &Path) -> Result<String> {
-    let text = fs::read_to_string(path).map_err(|source| ReaderError::Read {
+fn read_raw(path: &Path) -> Result<String> {
+    fs::read_to_string(path).map_err(|source| ReaderError::Read {
         path: path.to_path_buf(),
         source,
-    })?;
+    })
+}
+
+fn read(path: &Path) -> Result<String> {
     Ok(crate::text_normalization::normalize_text_line_endings(
-        &text,
+        &read_raw(path)?,
     ))
 }
 
@@ -718,7 +721,50 @@ fn check_core_editorial_values(
     }
 }
 
-fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result<Vec<String>> {
+// Source governance review f59399d, structural-only determination 2026-12-31.
+// This commits to the entire ordered v4 projection, including exact paths,
+// lengths and raw digests. The selected archive cannot choose the commitment.
+const REVIEWED_STRUCTURAL_PROJECTION: &str =
+    "fd5a5f9af11f90bdb5d43fe2e4b046475873b1a359df802c3592046fca5b36cb";
+
+type SourceRecord = (String, Vec<u8>);
+
+fn projection_digest(records: &[SourceRecord]) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    #[derive(serde::Serialize)]
+    struct FileRecord<'a> {
+        filename: &'a str,
+        bytes: usize,
+        sha256: String,
+    }
+    let rows: Vec<_> = records
+        .iter()
+        .map(|(filename, raw)| FileRecord {
+            filename,
+            bytes: raw.len(),
+            sha256: format!("{:x}", Sha256::digest(raw)),
+        })
+        .collect();
+    Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&rows)?)))
+}
+
+fn structural_only(path: &Path, raw: &[u8], reviewed: &[SourceRecord]) -> bool {
+    // README, docs (including all published guidance), and WI inputs
+    // always keep their engineering duties even if a role overlaps.
+    if path.starts_with("docs") || ROOT_READMES.iter().any(|p| path == Path::new(p)) {
+        return false;
+    }
+    reviewed
+        .iter()
+        .any(|(name, bytes)| path == Path::new(name) && bytes == raw)
+}
+
+fn scan(
+    root: &Path,
+    mode: ReaderMode,
+    reviewed: &[SourceRecord],
+    mut report: impl FnMut(String),
+) -> Result<Vec<String>> {
     let parity = mode.policy(root)?;
     let mut omitted_corpus = true;
     for (path, _) in [PARITY_STATUSES[0], PARITY_STATUSES[2], PARITY_STATUSES[1]] {
@@ -801,12 +847,15 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
             );
             continue;
         }
-        let text = read(&root.join(&path))?;
+        let raw = read_raw(&root.join(&path))?;
+        let text = crate::text_normalization::normalize_text_line_endings(&raw);
         if !path.starts_with("docs/archive") {
             publication_rules::check_declared_rules(&path, &text, &mut missing);
         }
         check_core_editorial_values(&path, &text, &mut missing, mode);
-        read_frontmatter(&path, &text, &mut missing, mode);
+        if !structural_only(&path, raw.as_bytes(), reviewed) {
+            read_frontmatter(&path, &text, &mut missing, mode);
+        }
     }
     if retired > 0 {
         report(format!(
@@ -1084,7 +1133,33 @@ fn scan(root: &Path, mode: ReaderMode, mut report: impl FnMut(String)) -> Result
 }
 
 pub fn check(root: &Path, mode: ReaderMode) -> Result<()> {
-    let mut missing = scan(root, mode, |message| println!("{message}"))?;
+    let checkout = markdown_inventory::checkout(root)?;
+    let Some(observation) = checkout else {
+        return check_with_roles(root, mode, &[]);
+    };
+    if projection_digest(&observation.records)? != REVIEWED_STRUCTURAL_PROJECTION {
+        return check_with_roles(root, mode, &[]);
+    }
+    check_with_roles(root, mode, &observation.records)?;
+    if markdown_inventory::checkout(root)?.as_ref() != Some(&observation) {
+        return Err(io::Error::other("Markdown checkout changed during validation").into());
+    }
+    Ok(())
+}
+
+/// Used by the source-quality owner between its two complete export checks.
+/// Unverified projections keep every original editorial obligation.
+pub fn check_exported_source(root: &Path, records: &[(String, Vec<u8>)]) -> Result<()> {
+    let reviewed = if projection_digest(records)? == REVIEWED_STRUCTURAL_PROJECTION {
+        records
+    } else {
+        &[]
+    };
+    check_with_roles(root, ReaderMode::ColdCompatibility, reviewed)
+}
+
+fn check_with_roles(root: &Path, mode: ReaderMode, reviewed: &[SourceRecord]) -> Result<()> {
+    let mut missing = scan(root, mode, reviewed, |message| println!("{message}"))?;
     publication_rules::check(root, &mut missing);
     if matches!(mode, ReaderMode::Runtime) {
         documentation_test_references::check(root, &mut missing);
@@ -1520,5 +1595,49 @@ mod current_release_declaration_tests {
             .unwrap_err()
             .contains("no verified release evidence")
         );
+    }
+}
+
+#[cfg(test)]
+mod source_role_tests {
+    use super::*;
+
+    #[test]
+    fn exact_raw_version_only_and_engineering_always_checked() {
+        let bytes = b"review\n";
+        for (name, expected) in [
+            ("evidence.md", true),
+            ("README.md", false),
+            ("docs/guide.md", false),
+        ] {
+            let records = [(name.to_owned(), bytes.to_vec())];
+            let path = Path::new(name);
+            assert_eq!(structural_only(path, bytes, &records), expected);
+            assert!(!structural_only(path, b"review\r\n", &records));
+            assert!(!structural_only(path, bytes, &[]));
+            assert!(!structural_only(Path::new("other.md"), bytes, &records));
+            let mut missing = vec![];
+            read_frontmatter(
+                path,
+                "review\n",
+                &mut missing,
+                ReaderMode::ColdCompatibility,
+            );
+            assert_eq!(missing.len(), 1);
+            assert!(missing[0].contains("missing required Core documentation frontmatter"));
+        }
+    }
+
+    #[test]
+    fn candidate_records_do_not_establish_the_reviewed_role() {
+        let mut records = vec![
+            ("one.md".to_owned(), b"one\n".to_vec()),
+            ("two.md".to_owned(), b"two\n".to_vec()),
+        ];
+        let digest = projection_digest(&records).unwrap();
+        assert_ne!(digest, REVIEWED_STRUCTURAL_PROJECTION);
+        assert_ne!(projection_digest(&records[..1]).unwrap(), digest);
+        records.reverse();
+        assert_ne!(projection_digest(&records).unwrap(), digest);
     }
 }
