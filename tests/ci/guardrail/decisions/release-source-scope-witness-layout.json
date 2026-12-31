@@ -24,5 +24,11 @@
         "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T15:00:25+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "4ba15684eb60475277fc3b3b0c55467462a42d8be08e7448de23856cb16b9856",
+    "report": "tests/ci/guardrail/reviews/release-source-scope-witness-independent-plan-5a3eb2a.md"
+  }
 }
