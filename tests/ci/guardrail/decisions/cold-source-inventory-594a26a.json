@@ -1,0 +1,19 @@
+{
+  "id": "cold-source-inventory-594a26a",
+  "baseline": "71521ae96a510f3b5f3bff8588edd9c734b351d8",
+  "requirement": "Configuration reference generation only after independent intake on 594a26a3c96e8e24cd8cd6a2549f9826a52eab80 tree e66e8d258b384341c1753e098e26e2995baa8cad. Codex sole writer during this isolated window subject to owner confirmation. No other lines of work integrated. Keep cold-source-reader-17ef28f unchanged, including the original Reader failures, source policy findings and remaining release and CI obligations. No changes to the guard, authorization, workflow, Gate 328 or prePush 161.\nRegenerate with this tree's original cockpit-projection-boundary ssot-inventory only. Require exact ordered equality of all 538 original entries and these two real Git and temporary environment source references observed by the same scanner, 540 total. Stop on any drift. No manual override, new policy or duplicate register. Recheck the original SSOT, dependency direction, checker, diff and formatting on the fixed tree, verify identical producer sources and the same pinned export through budget and Reader. Preserve all unrun evidence.\n[{\"path\": \"crates/cockpit-cli/src/release_plan_resolution/cold_source.rs\", \"family\": \"Git and temporary environment\", \"occurrences\": 6, \"sha256\": \"2808f2720c199b844910e979b80852aa2c23fe0ae8863e83e60e290aa7e2b153\"}, {\"path\": \"crates/cockpit-verification/src/documentation_budget.rs\", \"family\": \"Git and temporary environment\", \"occurrences\": 5, \"sha256\": \"bd39bf87b8d6c63cbb351ac6dca027e76c6cf97a6a418b6ba7e839c3209cb026\"}]\nPinned inputs:\n100644 blob b109b34aedd8ebad5c1db8ed6ad640b388140c5a\tcrates/cockpit-cli/src/release_plan_resolution/cold_source.rs\n100644 blob e3b8595e0191035cc73cfdc8b5ebc70ccaf5bc85\tcrates/cockpit-verification/src/bin/cockpit-projection-boundary.rs\n100644 blob ea2c9329441aab593724a382ae37f14529d1af7f\tcrates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs\n100644 blob 45e52424d991fc73403394ca68a28f878d5aa62c\tcrates/cockpit-verification/src/documentation_budget.rs\n100644 blob a03fc03111df209e94185bde6beb75859e08ee42\tcrates/cockpit-verification/tests/ssot_projection_boundary.rs\n100644 blob 3a52f679ba866b90a0792e6e80391f8949495c91\ttests/ci/configuration-reference-inventory.json",
+  "paths": [
+    "tests/ci/configuration-reference-inventory.json"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Existing reference producer, comparison and regression duties remain unchanged. Independent validation required on the new tree.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs",
+        "crates/cockpit-verification/tests/ssot_projection_boundary.rs"
+      ]
+    }
+  ]
+}
