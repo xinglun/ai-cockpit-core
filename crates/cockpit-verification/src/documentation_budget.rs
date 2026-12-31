@@ -4,6 +4,7 @@ use std::{
     fs, io,
     path::{Component, Path, PathBuf},
     process::Command,
+    time::{Duration, Instant},
 };
 use thiserror::Error;
 
@@ -133,7 +134,347 @@ pub fn check(root: &Path, mode: BudgetMode) -> Result<String> {
     if mode == BudgetMode::ColdCompatibility {
         check_clean_measurement(&policy)?;
     }
-    let (sizes, omitted) = measure_read_set(root, &policy, false)?;
+    check_measured(root, mode, &policy, |relative| {
+        confirm_untracked(root, relative, false)
+    })
+}
+
+pub fn check_exported_source(root: &Path, source: &Path, commit: &str) -> Result<String> {
+    let mode = BudgetMode::ColdCompatibility;
+    let pinned = PinnedSource::open(root, source, commit)?;
+    let policy = mode.policy(root)?;
+    check_clean_measurement(&policy)?;
+    pinned.confirm_budget_inputs(&policy)?;
+    let report = check_measured(root, mode, &policy, |relative| {
+        pinned.confirm_undelivered(relative)
+    })?;
+    pinned.confirm_budget_inputs(&policy)?;
+    pinned.confirm_head()?;
+    Ok(report)
+}
+
+struct PinnedSource<'a> {
+    root: &'a Path,
+    source: &'a Path,
+    commit: &'a str,
+    deadline: Instant,
+}
+
+struct PinnedGit {
+    code: i32,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+impl<'a> PinnedSource<'a> {
+    fn open(root: &'a Path, source: &'a Path, commit: &'a str) -> Result<Self> {
+        if commit.len() != 40
+            || !commit
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(failure(
+                "exported source commit must be 40 lowercase hexadecimal characters",
+            ));
+        }
+        let pinned = Self {
+            root,
+            source,
+            commit,
+            deadline: Instant::now() + Duration::from_secs(crate::DEFAULT_EXECUTION_SECONDS),
+        };
+        let export = canonical_directory(root)?;
+        let checkout = canonical_directory(source)?;
+        if export.starts_with(&checkout) || checkout.starts_with(&export) {
+            return Err(failure(
+                "exported source and its checkout must not contain each other",
+            ));
+        }
+        for ancestor in export.ancestors() {
+            if entry_exists(&ancestor.join(".git"))? {
+                return Err(failure(
+                    "exported source must be outside any Git repository",
+                ));
+            }
+        }
+        let discovered = pinned.git(root, &["rev-parse", "--git-dir"])?;
+        if discovered.code != 128
+            || !String::from_utf8_lossy(&discovered.stderr).contains("not a git repository")
+        {
+            return Err(failure(
+                "exported source must be outside any Git repository",
+            ));
+        }
+        let top_level = pinned.git_line(&["rev-parse", "--show-toplevel"])?;
+        if canonical_directory(Path::new(&top_level))? != checkout {
+            return Err(failure(
+                "exported source checkout must be the Git top level directory",
+            ));
+        }
+        pinned.confirm_head()?;
+        Ok(pinned)
+    }
+
+    fn confirm_head(&self) -> Result<()> {
+        if self.git_line(&["rev-parse", "--verify", "HEAD^{commit}"])? != self.commit {
+            return Err(failure(
+                "exported source commit does not match the checkout HEAD",
+            ));
+        }
+        Ok(())
+    }
+
+    fn confirm_budget_inputs(&self, policy: &DocumentationBudgetPolicy) -> Result<()> {
+        let mut inputs = policy
+            .read_set
+            .iter()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
+        inputs.extend(
+            [
+                POLICY_PATH,
+                "agents/skills/ordinary-work-item.md",
+                "docs/reference/agent-workflow.md",
+                "tests/ci/repository_gate_manifest.json",
+                "agents/skills/README.md",
+            ]
+            .map(str::to_string),
+        );
+        inputs.extend(
+            policy
+                .guide_ids
+                .iter()
+                .map(|guide_id| format!("agents/skills/{guide_id}.md")),
+        );
+        for relative in &inputs {
+            if self.delivered(relative)? {
+                self.confirm_pinned_bytes(relative)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn delivered(&self, relative: &str) -> Result<bool> {
+        if !Path::new(relative)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+        {
+            return Err(failure(format!(
+                "exported source entry must be a relative path: {relative}"
+            )));
+        }
+        let mut path = self.root.to_path_buf();
+        let mut parts = Path::new(relative).components().peekable();
+        while let Some(part) = parts.next() {
+            path.push(part);
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+                Err(source) => {
+                    return Err(BudgetError::File {
+                        action: "inspect",
+                        path,
+                        source,
+                    });
+                }
+            };
+            let expected = if parts.peek().is_some() {
+                metadata.is_dir()
+            } else {
+                metadata.is_file()
+            };
+            if !expected {
+                return Err(failure(format!(
+                    "exported source entry is not a regular file below real directories: {relative}"
+                )));
+            }
+        }
+        Ok(true)
+    }
+
+    fn confirm_pinned_bytes(&self, relative: &str) -> Result<()> {
+        let tree = self.tree_entry(relative)?;
+        let index = self.index_entry(relative)?;
+        let differs = || {
+            failure(format!(
+                "exported source does not match the pinned commit: {relative}"
+            ))
+        };
+        let text = std::str::from_utf8(&tree).map_err(|_| differs())?;
+        let (header, path) = text
+            .strip_suffix('\0')
+            .and_then(|entry| entry.split_once('\t'))
+            .ok_or_else(differs)?;
+        let mut fields = header.split(' ');
+        let (Some(file_mode @ ("100644" | "100755")), Some("blob"), Some(object), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return Err(differs());
+        };
+        if path != relative || index != format!("{file_mode} {object} 0\t{relative}\0").into_bytes()
+        {
+            return Err(differs());
+        }
+        let exported = self.git(self.root, &["hash-object", "--no-filters", "--", relative])?;
+        if exported.code != 0 || exported.stdout != format!("{object}\n").into_bytes() {
+            return Err(differs());
+        }
+        Ok(())
+    }
+
+    fn confirm_undelivered(&self, relative: &str) -> Result<()> {
+        if self.delivered(relative)?
+            || !self.tree_entry(relative)?.is_empty()
+            || !self.index_entry(relative)?.is_empty()
+        {
+            return Err(failure(format!(
+                "tracked generated interface is missing: {relative}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn tree_entry(&self, relative: &str) -> Result<Vec<u8>> {
+        let output = self.git(
+            self.source,
+            &["ls-tree", "-z", "--full-tree", self.commit, "--", relative],
+        )?;
+        if output.code != 0 {
+            return Err(failure(format!(
+                "Git could not inspect commit entry {relative}"
+            )));
+        }
+        Ok(output.stdout)
+    }
+
+    fn index_entry(&self, relative: &str) -> Result<Vec<u8>> {
+        let output = self.git(
+            self.source,
+            &["ls-files", "--cached", "--stage", "-z", "--", relative],
+        )?;
+        if output.code != 0 {
+            return Err(failure(format!(
+                "Git could not inspect index entry {relative}"
+            )));
+        }
+        Ok(output.stdout)
+    }
+
+    fn git_line(&self, arguments: &[&str]) -> Result<String> {
+        let output = self.git(self.source, arguments)?;
+        let line = String::from_utf8(output.stdout)
+            .ok()
+            .filter(|_| output.code == 0)
+            .and_then(|text| text.strip_suffix('\n').map(str::to_string));
+        line.ok_or_else(|| {
+            failure(format!(
+                "exported source Git observation failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim_end()
+            ))
+        })
+    }
+
+    fn git(&self, directory: &Path, arguments: &[&str]) -> Result<PinnedGit> {
+        let mut environment = std::env::vars_os()
+            .filter(|(name, _)| {
+                !name
+                    .to_string_lossy()
+                    .to_ascii_uppercase()
+                    .starts_with("GIT_")
+            })
+            .collect::<Vec<_>>();
+        environment.extend(
+            [
+                ("GIT_CONFIG_NOSYSTEM", "1"),
+                ("GIT_CONFIG_GLOBAL", "/dev/null"),
+                ("GIT_NO_LAZY_FETCH", "1"),
+                ("GIT_OPTIONAL_LOCKS", "0"),
+                ("LC_ALL", "C"),
+            ]
+            .map(|(name, value)| (name.into(), value.into())),
+        );
+        let arguments = [
+            "--no-replace-objects",
+            "--literal-pathspecs",
+            "-c",
+            "core.fsmonitor=false",
+        ]
+        .iter()
+        .chain(arguments)
+        .map(|argument| argument.to_string())
+        .collect();
+        let command = crate::VerificationCommand::new(
+            "exported-source-git",
+            "git",
+            arguments,
+            crate::VerificationReusePolicy::NeverReuse,
+        )
+        .with_current_dir(directory)
+        .with_cleared_environment()
+        .with_environment(environment)
+        .with_nonreusable_timeout(self.deadline.saturating_duration_since(Instant::now()))
+        .map_err(failure)?;
+        let receipt = crate::execute_bounded(vec![command], 1)
+            .map_err(|error| failure(format!("exported source Git observation: {error}")))?;
+        let incomplete = || failure("exported source Git observation was incomplete");
+        let record = receipt.execution_records.first().ok_or_else(incomplete)?;
+        if !record.spawned
+            || record.timed_out
+            || record.stdout_truncated
+            || record.stderr_truncated
+            || record.cleanup_uncertainty.is_some()
+        {
+            return Err(incomplete());
+        }
+        Ok(PinnedGit {
+            code: record.exit_code.ok_or_else(incomplete)?,
+            stdout: decode_hex(&record.stdout_hex).ok_or_else(incomplete)?,
+            stderr: decode_hex(&record.stderr_hex).ok_or_else(incomplete)?,
+        })
+    }
+}
+
+fn decode_hex(text: &str) -> Option<Vec<u8>> {
+    if !text.is_ascii() || !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|offset| u8::from_str_radix(&text[offset..offset + 2], 16).ok())
+        .collect()
+}
+
+fn canonical_directory(path: &Path) -> Result<PathBuf> {
+    let canonical = fs::canonicalize(path).map_err(|source| BudgetError::File {
+        action: "resolve",
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if !canonical.is_dir() {
+        return Err(failure(format!("not a directory: {}", path.display())));
+    }
+    Ok(canonical)
+}
+
+fn entry_exists(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(BudgetError::File {
+            action: "inspect",
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+fn check_measured(
+    root: &Path,
+    mode: BudgetMode,
+    policy: &DocumentationBudgetPolicy,
+    confirm_omission: impl Fn(&str) -> Result<()>,
+) -> Result<String> {
+    let (sizes, omitted) = measure_read_set_with(root, policy, confirm_omission)?;
     let baseline_bytes = policy.baseline_bytes;
     let maximum_bytes = policy.maximum_bytes;
     let total = sizes.values().sum::<u64>();
@@ -296,6 +637,38 @@ fn measure_read_set(
     policy: &DocumentationBudgetPolicy,
     fixture: bool,
 ) -> Result<(BTreeMap<String, u64>, Vec<String>)> {
+    measure_read_set_with(root, policy, |relative| {
+        confirm_untracked(root, relative, fixture)
+    })
+}
+
+fn confirm_untracked(root: &Path, relative: &str, fixture: bool) -> Result<()> {
+    let tracked = git_at(root, fixture)
+        .args(["ls-files", "--cached", "-z", "--", relative])
+        .output()
+        .map_err(|source| BudgetError::File {
+            action: "check Git index for",
+            path: PathBuf::from(relative),
+            source,
+        })?;
+    if !tracked.status.success() {
+        return Err(failure(format!(
+            "Git could not inspect index entry {relative}"
+        )));
+    }
+    if !tracked.stdout.is_empty() {
+        return Err(failure(format!(
+            "tracked generated interface is missing: {relative}"
+        )));
+    }
+    Ok(())
+}
+
+fn measure_read_set_with(
+    root: &Path,
+    policy: &DocumentationBudgetPolicy,
+    confirm_omission: impl Fn(&str) -> Result<()>,
+) -> Result<(BTreeMap<String, u64>, Vec<String>)> {
     let mut sizes = BTreeMap::new();
     let mut omitted = Vec::new();
     for relative in &policy.read_set {
@@ -309,24 +682,7 @@ fn measure_read_set(
                         "required read-set entry is missing: {relative}"
                     )));
                 }
-                let tracked = git_at(root, fixture)
-                    .args(["ls-files", "--cached", "-z", "--", relative])
-                    .output()
-                    .map_err(|source| BudgetError::File {
-                        action: "check Git index for",
-                        path: path.to_path_buf(),
-                        source,
-                    })?;
-                if !tracked.status.success() {
-                    return Err(failure(format!(
-                        "Git could not inspect index entry {relative}"
-                    )));
-                }
-                if !tracked.stdout.is_empty() {
-                    return Err(failure(format!(
-                        "tracked generated interface is missing: {relative}"
-                    )));
-                }
+                confirm_omission(relative)?;
                 omitted.push(relative.to_string());
                 continue;
             }
