@@ -30,9 +30,11 @@ cockpit-verification = { path = ".", features = ["test-support"] }
 libc = "0.2"
 rustix = { workspace = true, features = ["process", "fs", "time", "stdio"] }
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(unix, windows))'.dependencies]
 cap-std.workspace = true
 cap-fs-ext.workspace = true
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",

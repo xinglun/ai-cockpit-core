@@ -512,13 +512,18 @@ fn run_source_precheck_command(command: &mut Command, purpose: &str) -> i32 {
 }
 
 fn source_precheck_root(repository: &Path) -> Result<PathBuf> {
+    validated_source_root(repository).map(|(root, _)| root)
+}
+
+fn validated_source_root(repository: &Path) -> Result<(PathBuf, fs::Metadata)> {
     let root = repository
         .canonicalize()
         .context("prechecks require the source Git worktree root")?;
     let mut budget = ProcessBudget::new(PerformanceOperation::SourceWorktreeRootGitQueries);
     let is_worktree_root = is_source_worktree_root(&root, &mut budget);
     budget.finish();
-    if !root.is_dir() || !is_worktree_root {
+    let metadata = root.metadata();
+    if !metadata.as_ref().is_ok_and(fs::Metadata::is_dir) || !is_worktree_root {
         bail!("prechecks require the source Git worktree root");
     }
     let path = root.join(SOURCE_WORKFLOW_INPUT);
@@ -527,7 +532,7 @@ fn source_precheck_root(repository: &Path) -> Result<PathBuf> {
     if !safe {
         bail!("missing or unsafe canonical precheck: {SOURCE_WORKFLOW_INPUT}");
     }
-    Ok(root)
+    Ok((root, metadata?))
 }
 
 fn is_source_worktree_root(root: &Path, budget: &mut ProcessBudget) -> bool {
