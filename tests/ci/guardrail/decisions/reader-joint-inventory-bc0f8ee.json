@@ -17,9 +17,13 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T20:04:33+09:00",
+    "reviewer": "OpenAI Codex (independent AI content review), 2026-12-31T20:14:39+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "452097a1cbec46a833b98620ff5279794560e914d961cdbe73b11329dd7c1923",
-    "report": "tests/ci/guardrail/reviews/reader-joint-inventory-independent-plan-80d4269.md"
+    "contentDigest": "e58e26b9db89d2ebff9353544ac035922ee0894010648823d897ea3031ff96ac",
+    "report": "tests/ci/guardrail/reviews/reader-checkout-and-inventory-independent-content-08e92bc.md"
+  },
+  "planRevision": "d07eb7f0a45ba24b32b5f575438fbd117894869d",
+  "contents": {
+    "tests/ci/configuration-reference-inventory.json": "100644 9c72dbaca234e2744b010226117ead5ce7926ea4"
   }
 }
