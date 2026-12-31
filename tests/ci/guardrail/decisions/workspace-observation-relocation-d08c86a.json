@@ -12,7 +12,9 @@
     {
       "kind": "verus_proof",
       "reason": "Verify original owedChecks pure model and designated negative phases with the actual moved observation bound as a source input. Confirm the complete proof inventory and phase order, with the child as the sole new input. No production caller claimed at layout.",
-      "evidence": []
+      "evidence": [
+        "crates/cockpit-cli/tests/formal/owed_checks.rs"
+      ]
     },
     {
       "kind": "tcb_structure",
@@ -34,10 +36,17 @@
       ]
     }
   ],
+  "planRevision": "a77bbbabf46b9c265d52e125eef0700c0a31ad40",
+  "contents": {
+    "crates/cockpit-cli/src/local_repository_gates.rs": "100644 1ca8488c134603f01fe8be5ce089926ecdb2844b",
+    "crates/cockpit-cli/src/local_repository_gates/owed_workspace.rs": "100644 0d0104f2f16ebeaa106eb18c694af1d83cc1e4d8",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs": "100644 f92892c0737cebc4f339247b9b1956a171490f73",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/required_checks_proofs.rs": "100644 63776a207efffa0e69b538bc54d3b759af6919a1"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T22:17:51+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2026-12-31T23:54:26+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "7ab1484df023fe60b20cbdb152982e48795c60fcc2233c7ec04fab227fb64447",
-    "report": "tests/ci/guardrail/reviews/workspace-reconciliation-independent-joint-plan-04e075c.md"
+    "contentDigest": "b297c2949ca286957871f7cc8490e8e86a1794343fe14b0f72001b7b41b1d783",
+    "report": "tests/ci/guardrail/reviews/workspace-observation-relocation-independent-content-9fbcc5d.md"
   }
 }

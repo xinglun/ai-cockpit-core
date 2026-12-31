@@ -22,7 +22,9 @@
     {
       "kind": "verus_proof",
       "reason": "New pure per-row rule and exact production correspondence require separate root 2 registration and actual positive and expected negative verification. not_run.",
-      "evidence": []
+      "evidence": [
+        "crates/cockpit-verification/tests/formal/required_test_rows.rs"
+      ]
     },
     {
       "kind": "physical_witness",
@@ -34,9 +36,9 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T20:51:37+09:00",
+    "reviewer": "OpenAI Codex (independent AI proof evidence review), 2026-12-31T23:54:26+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "5845f73a5305570b4f7a086f87c9c91adfdbb40b90e4f1632fe8143bf44ab983",
-    "report": "tests/ci/guardrail/reviews/ci-required-checks-inventory-independent-joint-plan-404551e.md"
+    "contentDigest": "24a51bafaec716ae872d4bfb0d6e44bc2446a487fb68055d37442ada38fbc7a8",
+    "report": "tests/ci/guardrail/reviews/workspace-observation-relocation-independent-content-9fbcc5d.md"
   }
 }

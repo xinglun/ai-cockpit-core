@@ -12,17 +12,23 @@
     {
       "kind": "verus_proof",
       "reason": "Root 1 requires its own actual unconditional source correspondence, full positive verification and 2 exact expected negative phase(s). Planned target only, not_run.",
-      "evidence": []
+      "evidence": [
+        "crates/cockpit-cli/tests/formal/required_test_inventory.rs"
+      ]
     },
     {
       "kind": "verus_proof",
       "reason": "Root 2 requires its own actual unconditional source correspondence, full positive verification and 1 exact expected negative phase(s). Planned target only, not_run.",
-      "evidence": []
+      "evidence": [
+        "crates/cockpit-verification/tests/formal/required_test_rows.rs"
+      ]
     },
     {
       "kind": "verus_proof",
       "reason": "Root 3 requires its own actual unconditional source correspondence, full positive verification and 3 exact expected negative phase(s). Planned target only, not_run.",
-      "evidence": []
+      "evidence": [
+        "crates/cockpit-cli/tests/formal/owed_checks.rs"
+      ]
     },
     {
       "kind": "tcb_structure",
@@ -47,9 +53,9 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T20:51:37+09:00",
+    "reviewer": "OpenAI Codex (independent AI proof evidence review), 2026-12-31T23:54:26+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "d0819f372451f6304635e37ca90177c8db1c6a0deb9a3dcf80656c58320689c8",
-    "report": "tests/ci/guardrail/reviews/ci-required-checks-inventory-independent-joint-plan-404551e.md"
+    "contentDigest": "5648abdf6e65c0969449856fe1489aa7fd74f031a3d9e256fac27f39967e07d6",
+    "report": "tests/ci/guardrail/reviews/workspace-observation-relocation-independent-content-9fbcc5d.md"
   }
 }

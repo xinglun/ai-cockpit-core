@@ -16,10 +16,14 @@
       ]
     }
   ],
+  "planRevision": "d08c86abce99229fb172af47a8eae90592016b6b",
+  "contents": {
+    "tests/ci/configuration-reference-inventory.json": "100644 d6b7d22279612232c0c65c88f75fb598c8b250b5"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T20:51:37+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2026-12-31T23:54:26+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "e1ef3d90dc759808422a3dd54df082cde052e84193da8786f37c5c84f8c2d7d3",
-    "report": "tests/ci/guardrail/reviews/ci-required-checks-inventory-independent-joint-plan-404551e.md"
+    "contentDigest": "e7682aa7514a36c77a7633a8c9ba2121ea488f44009777230a4842f2a62f74c6",
+    "report": "tests/ci/guardrail/reviews/workspace-observation-relocation-independent-content-9fbcc5d.md"
   }
 }

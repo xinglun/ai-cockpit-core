@@ -13,7 +13,9 @@
     {
       "kind": "verus_proof",
       "reason": "The owed plan and verdict rule is pure; it has no production caller in this stage. not_run.",
-      "evidence": []
+      "evidence": [
+        "crates/cockpit-cli/tests/formal/owed_checks.rs"
+      ]
     },
     {
       "kind": "tcb_structure",
@@ -31,9 +33,9 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T20:51:37+09:00",
+    "reviewer": "OpenAI Codex (independent AI proof evidence review), 2026-12-31T23:54:26+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "41d414d8d037135077746910de51534255f457c537efdb4a6d8a7e97bad3c325",
-    "report": "tests/ci/guardrail/reviews/ci-required-checks-inventory-independent-joint-plan-404551e.md"
+    "contentDigest": "6e9b9af611eb456f92b891a73e5d7878cde639c3daa140425ee914690d99c38c",
+    "report": "tests/ci/guardrail/reviews/workspace-observation-relocation-independent-content-9fbcc5d.md"
   }
 }

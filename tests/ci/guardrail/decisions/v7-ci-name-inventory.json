@@ -14,7 +14,9 @@
     {
       "kind": "verus_proof",
       "reason": "The name verdict, including the run level completeness value, is one pure rule; an incomplete run never yields a passed name. not_run.",
-      "evidence": []
+      "evidence": [
+        "crates/cockpit-cli/tests/formal/required_test_inventory.rs"
+      ]
     },
     {
       "kind": "physical_witness",
@@ -25,9 +27,9 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI joint plan review), 2026-12-31T20:51:37+09:00",
+    "reviewer": "OpenAI Codex (independent AI proof evidence review), 2026-12-31T23:54:26+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "3e4b7d7d0c9a59be4cd249d4c3516728280702164922a9760b8ce2cc385a5a50",
-    "report": "tests/ci/guardrail/reviews/ci-required-checks-inventory-independent-joint-plan-404551e.md"
+    "contentDigest": "0868fbaa85884b97718c55d09685469ad61348a3d64d6a756428367730087e05",
+    "report": "tests/ci/guardrail/reviews/workspace-observation-relocation-independent-content-9fbcc5d.md"
   }
 }
