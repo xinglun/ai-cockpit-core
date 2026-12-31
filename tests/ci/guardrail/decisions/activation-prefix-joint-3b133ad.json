@@ -22,7 +22,9 @@
     {
       "kind": "verus_proof",
       "reason": "Keep activationPublicationPrefix select_next_write positive and the original designated negative assertion assert(step.is_some()) and all scheduled obligations. Require exact registered proof and negative diagnostics on final tree, with unchanged imported production rule. This root is currently declared outside the resolver directory and must remain reported unresolved until relocation is genuinely accepted. No replacement proof. Preserve the original activationPublicationPrefix registration, production source correspondence, select_next_write and summary_written_before_contract_can_resume with assert(step.is_some()). Require positive and designated negative confirmation on the final fixed tree. No new rule, no transferred credit.",
-      "evidence": []
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/activation_publication_prefix.rs"
+      ]
     },
     {
       "kind": "physical_witness",
@@ -34,10 +36,16 @@
       ]
     }
   ],
+  "planRevision": "284004fcbc3eb8b97f05ee3f5570071a55682173",
+  "contents": {
+    "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs": "100644 5a4ad680e863a86d1b5b6e4096d60ef55a12cda0",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/activation_publication_registration.rs": "100644 88632586bb98485f2bf313bad5812f5b57f0b538",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs": "100644 5aa126d146ea2b50165c0d113b84bdedca44ac04"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2026-12-31T23:38:12+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T00:17:01+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "6845d37e0e5a2fe023b306e1ef995b50377a03b608d3fdbbe3874e486c3c42a4",
-    "report": "tests/ci/guardrail/reviews/activation-prefix-registration-independent-plan-87ce69c.md"
+    "contentDigest": "16fd508080676a4f8e30bf3d864453aefd464a4cd1d45ed1dc74723c4930cf3b",
+    "report": "tests/ci/guardrail/reviews/activation-prefix-registration-independent-content-90c6f31.md"
   }
 }
