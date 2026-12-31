@@ -1,0 +1,37 @@
+{
+  "id": "workspace-observation-relocation-d08c86a",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Independent mechanical layout only after the original five steps from d08c86abce99229fb172af47a8eae90592016b6b are reproduced in approved order on the new joint intake. Require fresh independent prior confirmation of this order and sole Codex writer after Claude releases the observation source. Preserve every prior obligation and frozen candidate. The original local_repository_gates.rs measures 131069 bytes after step 3, warning at 131072. Move only observe_prerequisites into the private owed_workspace child with unchanged body, original signature except parent visibility, parent import and original calls unchanged. No change to observation, diagnostics, tests, execution, permissions or manifest. Append this actual child once to BOUND_FILES and actual owedChecks inputs, preserve all original registrations, order and proof stages. Verify exact reconstruction, byte budgets, unchanged inputs, original observation tests, positive and designated negative proof obligations, checker and source correspondence. Any other required source registration or inventory delta stops this layout. Separate independent content review before subsequent wiring. No transfer of evidence. This is a fresh joint prior on d08c86a, not a change to 527f9b8, db29e27, 4330c75 or 0788667. Reproduce existing steps 1 to 5 in order only after new joint intake. Confirm each stage's owner, compare sources to 05fd4c7, require identical inventory produced once, then compare the mechanical move with 4330c75. No changes to previously approved Decisions. This layout does not implement or establish production planner or verdict calls. Those remain mandatory in workspace-owed-reconciliation-d08c86a.",
+  "paths": [
+    "crates/cockpit-cli/src/local_repository_gates.rs",
+    "crates/cockpit-cli/src/local_repository_gates/owed_workspace.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/required_checks_proofs.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "verus_proof",
+      "reason": "Verify original owedChecks pure model and designated negative phases with the actual moved observation bound as a source input. Confirm the complete proof inventory and phase order, with the child as the sole new input. No production caller claimed at layout.",
+      "evidence": []
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Reconstruct the exact original bytes of the parent and both registrations. Check all callers, the existing observation projection and no change in gate choice, launches, prior result ownership, command, deadline, status or report.",
+      "evidence": [
+        "crates/cockpit-cli/src/local_repository_gates.rs",
+        "crates/cockpit-cli/src/native_gate_execution.rs",
+        "crates/cockpit-cli/src/workspace_package_runner.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Run existing actual observation and task/merge exit tests on applicable Unix hosts including Linux. Check final revalidation, original failure and recovery behavior, and the platform pending case only where compiled. Distinguish ordinary local evidence from required hosted, native and release checks.",
+      "evidence": [
+        "crates/cockpit-cli/tests/workspace_package_runner.rs",
+        "crates/cockpit-cli/src/local_repository_gates/admitted_phase_tests.rs",
+        "crates/cockpit-cli/tests/native_local_gate_dispatch.rs"
+      ]
+    }
+  ]
+}
