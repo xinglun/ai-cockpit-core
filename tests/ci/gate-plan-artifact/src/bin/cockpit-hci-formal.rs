@@ -95,12 +95,9 @@ const PREPARED_START: ProofRegistration = ProofRegistration {
     negative: "governance_reachability::a_blocked_preflight_can_start_implementation",
     assertion: "assert(route is Checkpoint)",
 };
-const ACTIVATION_PUBLICATION_PREFIX: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-repository/tests/formal/activation_publication_prefix.rs",
-    positive: "activation_publication_prefix::select_next_write",
-    negative: "activation_publication_prefix::summary_written_before_contract_can_resume",
-    assertion: "assert(step.is_some())",
-};
+#[path = "cockpit_hci_formal/activation_publication_registration.rs"]
+mod activation_publication_registration;
+use activation_publication_registration::ACTIVATION_PUBLICATION_PREFIX;
 const WORKSPACE_TIMEOUT: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-cli/tests/formal/workspace_test_timeout.rs",
     positive: "workspace_test_timeout::select_timeout",

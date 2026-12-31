@@ -83,6 +83,7 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "tests/ci/hci_formal_budget.rs",
     "crates/cockpit-protocol/src/verification_timeout_rule.rs",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/required_activation_publication_prefix_regression.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/activation_publication_registration.rs",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_reopen_proofs.rs",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/proof_assertion_span.rs",
     "crates/cockpit-repository/src/contract_amendment/activation_custody.rs",
