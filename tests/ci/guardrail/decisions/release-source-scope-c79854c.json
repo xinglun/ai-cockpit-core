@@ -1,0 +1,29 @@
+{
+  "id": "release-source-scope-c79854c",
+  "baseline": "ed0c96b77c1d708230f31100aaf607f669b6c247",
+  "requirement": "Plan only on c79854cf29d70c3833f936920f363d16088a65bb, tree f8d3dce72a40eecde305d44ea6b37b8f5c1c5bc3. Independent release review must accept the carrier and its limits before edits. Codex owns only the declaration in cockpit-release/src/manifest.rs (72e1d79df6f6c559057c1bdb3c845d35a8600632) and its new source_scope module including tests. No existing source change between formal baseline and this parent in these paths. No new Gate, registry, sidecar, historical report list, external operation, production filesystem access, grant or release action.\n\nAdd an opt-in, pure comparison of the version 4 release-manifest.json representation. Use the full release identity, ordered platform artifacts, SBOM, provenance and lock data of an already validated full v2 manifest, preserving all original validation. Version 4 adds one sourceScope in the same canonical manifest. Existing v1/v2/v3 parsing, builders, canonical bytes, staged and provider validators and selected-target semantics remain unchanged. Legacy entrypoints must continue refusing unsupported versions, including v4. Do not infer source coverage from an earlier or single-platform release. No default emission, activation, fallback or reinterpretation of legacy data.\n\nBind sourceScope to the same commit, exact Git tree and delivered source archive byte length and SHA-256. Compare the complete sorted source member projection by exact relative path, byte length and SHA-256, not just counts. Commit the full projection by a deterministic, unambiguous digest. Within this same scope bind the independently reviewed engineering documentation and required structural evidence subsets by member identity. Generate from reviewed inputs, never a manually maintained exception list. Include all engineering pages, including any outside docs, and required evidence. Allow overlapping duties without dropping either. Use positive roles only. Do not infer pure history by omission. Unknown, mixed or conflicting duties never release an editorial obligation. Missing expected members, changed bytes or identities, duplicate or ambiguous names, invalid bounds, missing required pages, mismatched roles or noncanonical representations must not match. Preserve original publication requirements, archive exclusions and independent guardrail checks. No exclusion or removal, even for historical material, in this stage.\n\nCompare borrowed, independently supplied expectations and observations. The reviewed release owner must establish the candidate commit, tree, complete engineering and evidence scope, and exact release bytes independently of the package. Git observations come from that committed tree and approved export projection. Cold observations must be bound to the actual delivered archive and its inspected members in the same verified release context. Never use a package's own manifest, Git author, path, header, report pointer, hash or success boolean as proof of independent review. Compare canonical bytes against recomputed expected bytes. No public constructor of a trusted role, no approval token, no Reader exemption. This stage returns data correspondence or mismatch only. Existing provider, handoff and archive checks remain mandatory and separate. No change to their trust model. A real producer, trusted caller and Reader wiring both require separately reviewed source ownership and real evidence, not a claim from this comparison. Without verified context both Reader routes retain the entire old check and four findings.\n\nOn one fixed tree run cargo test -p cockpit-release --lib manifest::source_scope::tests:: with exact discovered names and no ignored cases. Require normal full-release correspondence, unchanged legacy bytes and rejection behavior, membership and role correspondence including mixed and unclassified input, identity and ordering checks. Include a read-only actual clean Git commit versus git archive of that exact commit, without worktree attributes or extraction, comparing committed projected bytes with the tar observed in memory and the same synthetic scope in both views. Retain existing source_archive_policy real and synthetic witnesses, original formula compatibility tests, package strict Clippy, fmt, diff, budgets, SSOT, dependencies and guardrail. No release, provider call, actual review credential, CI claim or fake cold receipt. Native, actual independent publication, cold Reader execution and final CI remain not_run until actually observed. Preserve all 328 gates and 161 prePush obligations.",
+  "paths": [
+    "crates/cockpit-release/src/manifest.rs",
+    "crates/cockpit-release/src/manifest/source_scope.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Preserve the existing closed release validators and trusted identity sources. This opt-in representation compares data only. Independent review must verify source correspondence, isolation and absence of any new release or Reader decision.",
+      "evidence": [
+        "crates/cockpit-release/src/manifest.rs",
+        "crates/cockpit-release/src/provider.rs",
+        "crates/cockpit-release/src/handoff.rs",
+        "crates/cockpit-verification/src/guardrail.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Preserve Git and archive correspondence and verify the new comparison on the implementation tree. Existing paths establish the original duty only. New test evidence and actual delivery remain pending.",
+      "evidence": [
+        "crates/cockpit-release/tests/source_archive_policy.rs",
+        "crates/cockpit-release/src/archive.rs"
+      ]
+    }
+  ]
+}
