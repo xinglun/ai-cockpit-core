@@ -139,10 +139,16 @@ pub fn check(root: &Path, mode: BudgetMode) -> Result<String> {
     })
 }
 
-pub fn check_exported_source(root: &Path, source: &Path, commit: &str) -> Result<String> {
+pub fn check_exported_source(
+    root: &Path,
+    source: &Path,
+    commit: &str,
+    deadline: Instant,
+) -> Result<String> {
     let mode = BudgetMode::ColdCompatibility;
-    let pinned = PinnedSource::open(root, source, commit)?;
+    let pinned = PinnedSource::open(root, source, commit, deadline)?;
     let policy = mode.policy(root)?;
+    pinned.remaining()?;
     check_clean_measurement(&policy)?;
     pinned.confirm_budget_inputs(&policy)?;
     let report = check_measured(root, mode, &policy, |relative| {
@@ -167,7 +173,7 @@ struct PinnedGit {
 }
 
 impl<'a> PinnedSource<'a> {
-    fn open(root: &'a Path, source: &'a Path, commit: &'a str) -> Result<Self> {
+    fn open(root: &'a Path, source: &'a Path, commit: &'a str, deadline: Instant) -> Result<Self> {
         if commit.len() != 40
             || !commit
                 .bytes()
@@ -181,8 +187,12 @@ impl<'a> PinnedSource<'a> {
             root,
             source,
             commit,
-            deadline: Instant::now() + Duration::from_secs(crate::DEFAULT_EXECUTION_SECONDS),
+            deadline: effective_deadline(
+                deadline,
+                Instant::now() + Duration::from_secs(crate::DEFAULT_EXECUTION_SECONDS),
+            ),
         };
+        pinned.remaining()?;
         let export = canonical_directory(root)?;
         let checkout = canonical_directory(source)?;
         if export.starts_with(&checkout) || checkout.starts_with(&export) {
@@ -213,6 +223,14 @@ impl<'a> PinnedSource<'a> {
         }
         pinned.confirm_head()?;
         Ok(pinned)
+    }
+
+    fn remaining(&self) -> Result<Duration> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(failure("exported source observation deadline has expired"));
+        }
+        Ok(remaining)
     }
 
     fn confirm_head(&self) -> Result<()> {
@@ -412,7 +430,7 @@ impl<'a> PinnedSource<'a> {
         .with_current_dir(directory)
         .with_cleared_environment()
         .with_environment(environment)
-        .with_nonreusable_timeout(self.deadline.saturating_duration_since(Instant::now()))
+        .with_nonreusable_timeout(self.remaining()?)
         .map_err(failure)?;
         let receipt = crate::execute_bounded(vec![command], 1)
             .map_err(|error| failure(format!("exported source Git observation: {error}")))?;
@@ -432,6 +450,10 @@ impl<'a> PinnedSource<'a> {
             stderr: decode_hex(&record.stderr_hex).ok_or_else(incomplete)?,
         })
     }
+}
+
+fn effective_deadline(requested: Instant, local: Instant) -> Instant {
+    requested.min(local)
 }
 
 fn decode_hex(text: &str) -> Option<Vec<u8>> {
@@ -846,4 +868,17 @@ fn check_clean_measurement(policy: &DocumentationBudgetPolicy) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::{Duration, Instant, effective_deadline};
+
+    #[test]
+    fn exported_source_deadline_takes_the_earlier_limit() {
+        let early = Instant::now();
+        let late = early + Duration::from_secs(1);
+        assert_eq!(effective_deadline(early, late), early);
+        assert_eq!(effective_deadline(late, early), early);
+    }
 }
