@@ -649,3 +649,129 @@ fn a_gate_covers_only_what_it_really_runs() {
         &["cargo", "run", "--", "b"]
     ));
 }
+
+fn example_table() -> RequiredTable {
+    let data = serde_json::json!({
+    "source":{"revision":"source","tree":"tree","blobs":[]},
+    "duties":[{"gate":"fixture","category":"ci","command":["cargo","test","-p","p","--lib"],"dependsOn":[],"candidatePreflight":null,"prePush":false,"hciBound":true,"releaseHosts":["linux"],"excludedSelectors":[]}],
+    "rows":[{"gate":"fixture","target":"p/lib","name":"sample","platforms":[{"context":"formal","target":"linux"},{"context":"release","target":"linux"}],"impactInputs":["a","b"]}]
+    });
+    decode_rows(&serde_json::to_vec(&data).unwrap()).unwrap()
+}
+
+#[test]
+fn required_test_rows_accept_complete_fixed_duties() {
+    let mut t = example_table();
+    compare_fixed(&example_table(), &t).unwrap();
+    for args in [
+        "cargo test -p p --lib",
+        "cargo test --package p --lib sample",
+        "cargo test -p p --lib -- --exact sample",
+    ] {
+        let cmd: Vec<_> = args.split_whitespace().map(String::from).collect();
+        verify_command(&cmd, "p/lib", &["sample".into()]).unwrap();
+        assert!(verify_command(&cmd, "p/test/other", &["sample".into()]).is_err());
+    }
+    let module = "cargo test --package p --lib documentation_reader::"
+        .split_whitespace()
+        .map(String::from)
+        .collect::<Vec<_>>();
+    let mut names = vec![
+        "documentation_reader::first".into(),
+        "documentation_reader::second".into(),
+    ];
+    verify_command(&module, "p/lib", &names).unwrap();
+    names.push("other::third".into());
+    assert!(verify_command(&module, "p/lib", &names).is_err());
+    let partial = "cargo test --package p --lib sam"
+        .split_whitespace()
+        .map(String::from)
+        .collect::<Vec<_>>();
+    assert!(verify_command(&partial, "p/lib", &["sample".into()]).is_err());
+    t.rows[0].impact_inputs.push("extra".into());
+    carry_rows(&example_table(), &t, &BTreeSet::new()).unwrap();
+}
+
+#[test]
+fn required_test_rows_reject_source_or_role_drift() {
+    let mut t = example_table();
+    t.source.tree = "other".into();
+    assert!(compare_fixed(&example_table(), &t).is_err());
+    let mut t = example_table();
+    t.duties[0].hci_bound = false;
+    assert!(compare_fixed(&example_table(), &t).is_err());
+    let mut tree = Tree::new();
+    tree.insert(NAME_PLAN.into(), "plan".into());
+    let missing = |_: &[&str]| Err("missing object".into());
+    assert!(check_required_rows(&missing, "head", &Tree::new(), &tree, &[]).is_err());
+    assert!(expected_table(&missing, &t.rows).is_err());
+    assert!(decode_rows(b"{}").is_err());
+}
+
+#[test]
+fn required_test_rows_reject_missing_renamed_and_duplicate_names() {
+    let mut t = example_table();
+    let repeated = example_table().rows.remove(0);
+    t.rows.push(repeated);
+    assert!(carry_rows(&example_table(), &t, &BTreeSet::new()).is_err());
+    t.rows.pop();
+    t.rows[0].name.push('x');
+    assert!(compare_fixed(&example_table(), &t).is_err());
+    t.rows.clear();
+    assert!(compare_fixed(&example_table(), &t).is_err());
+    let mut wrong = Vec::new();
+    for i in 0..24 {
+        for j in 0..if i < 10 { 4 } else { 3 } {
+            let mut row = example_table().rows.remove(0);
+            row.gate = format!("gate{i}");
+            row.target = format!("p/test/t{}", i % 20);
+            row.name = format!("test{j}");
+            wrong.push(row);
+        }
+    }
+    assert_eq!(wrong.len(), 82);
+    assert_eq!(
+        expected_names(&wrong).unwrap_err(),
+        "fixed test identities differ"
+    );
+}
+
+#[test]
+fn required_test_rows_preserve_each_host_and_impact() {
+    for i in 0..2 {
+        let mut t = example_table();
+        t.rows[0].platforms.remove(i);
+        assert!(carry_rows(&example_table(), &t, &BTreeSet::new()).is_err());
+        let mut t = example_table();
+        t.rows[0].impact_inputs.remove(i);
+        assert!(carry_rows(&example_table(), &t, &BTreeSet::new()).is_err());
+    }
+}
+
+#[test]
+fn required_test_rows_check_every_accepted_table() {
+    let mut first = example_table();
+    first.rows[0].impact_inputs.push("earlier".into());
+    let current = example_table();
+    let outcomes = [first, example_table()]
+        .iter()
+        .map(|old| carry_rows(old, &current, &BTreeSet::new()).is_ok())
+        .collect::<Vec<_>>();
+    assert_eq!(outcomes, [false, true]);
+}
+
+#[test]
+fn required_test_rows_require_exact_prior_review() {
+    let mut new = example_table();
+    new.rows.clear();
+    for id in ["fixture", "sample", "fixture\tp/lib\tsample2"] {
+        assert!(carry_rows(&example_table(), &new, &BTreeSet::from([id.to_owned()])).is_err());
+    }
+    carry_rows(
+        &example_table(),
+        &new,
+        &BTreeSet::from(["fixture\tp/lib\tsample".into()]),
+    )
+    .unwrap();
+    assert!(compare_fixed(&example_table(), &new).is_err());
+}
