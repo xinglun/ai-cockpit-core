@@ -5,7 +5,7 @@ use std::{
     process::{Command, Output},
 };
 
-use cockpit_release::archive::inspect_source_archive;
+use cockpit_release::archive::{inspect_source_archive, inspect_source_archive_with_guide};
 use tar::{Builder, EntryType, Header};
 
 fn source_root() -> PathBuf {
@@ -90,17 +90,33 @@ fn synthetic_git_source() -> tempfile::TempDir {
 
 fn write_git_archive(repo: &Path, archive_path: &Path) -> String {
     let head = String::from_utf8(run_git(repo, &["rev-parse", "HEAD"]).stdout).unwrap();
-    let output = run_git(
-        repo,
-        &[
-            "archive",
-            "--worktree-attributes",
-            "--format=tar",
-            head.trim(),
-        ],
-    );
+    let output = run_git(repo, &["archive", "--format=tar", head.trim()]);
     fs::write(archive_path, output.stdout).unwrap();
     head
+}
+
+fn pinned_members(repo: &Path, archive: &Path, head: &str) -> Vec<String> {
+    let listing = run_git(repo, &["ls-tree", head.trim(), "--", ".ai/README.md"]).stdout;
+    let line = std::str::from_utf8(&listing).unwrap();
+    let blob = line
+        .strip_prefix("100644 blob ")
+        .unwrap()
+        .strip_suffix("\t.ai/README.md\n")
+        .unwrap();
+    let guide = run_git(repo, &["cat-file", "blob", blob]).stdout;
+    assert!(!guide.is_empty());
+    assert!(inspect_source_archive(archive).is_err());
+    let inspected = inspect_source_archive_with_guide(archive, &guide).unwrap();
+    assert_eq!(
+        inspected
+            .members
+            .iter()
+            .filter(|p| p.starts_with(".ai/") || *p == ".ai")
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [".ai/README.md"]
+    );
+    inspected.members
 }
 
 // Compare the inspected export with the pinned tree, without extracting the tar.
@@ -119,7 +135,9 @@ fn assert_source_projection(repo: &Path, archive: &Path, head: &str, members: &[
         .split_terminator('\0')
     {
         let (info, name) = item.split_once('\t').unwrap();
-        if matches!(
+        if name == ".ai/README.md" {
+            assert!(info.starts_with("100644 blob "));
+        } else if matches!(
             name.split('/').next(),
             Some(".ai" | ".worktrees" | "dist" | "target")
         ) {
@@ -229,7 +247,8 @@ fn source_archive_policy_keeps_required_source_and_excludes_root_generated_conte
     assert!(!attributes.file_type().is_symlink());
     let attribute_text = fs::read_to_string(source_root().join(".gitattributes")).unwrap();
     for line in [
-        "/.ai export-ignore",
+        "/.ai/** export-ignore",
+        "/.ai/README.md -export-ignore",
         "/.worktrees export-ignore",
         "/dist export-ignore",
         "/target export-ignore",
@@ -247,8 +266,8 @@ fn source_archive_policy_keeps_required_source_and_excludes_root_generated_conte
     let head = write_git_archive(repo.path(), &archive_path);
     let status_after = run_git(repo.path(), &["status", "--porcelain"]).stdout;
     assert_eq!(status_after, status_before);
-    let inspection = inspect_source_archive(&archive_path).unwrap();
-    assert_source_projection(repo.path(), &archive_path, &head, &inspection.members);
+    let members = pinned_members(repo.path(), &archive_path, &head);
+    assert_source_projection(repo.path(), &archive_path, &head, &members);
     for required in [
         "Cargo.toml",
         "Cargo.lock",
@@ -260,12 +279,11 @@ fn source_archive_policy_keeps_required_source_and_excludes_root_generated_conte
         "config/example.toml",
         "tests/fixtures/reference.json",
     ] {
-        assert!(inspection.members.iter().any(|member| member == required));
+        assert!(members.iter().any(|member| member == required));
     }
-    for excluded in [".ai", ".git", ".worktrees", "dist", "target"] {
+    for excluded in [".git", ".worktrees", "dist", "target"] {
         assert!(
-            !inspection
-                .members
+            !members
                 .iter()
                 .any(|member| member == excluded || member.starts_with(&format!("{excluded}/")))
         );
@@ -425,20 +443,19 @@ fn actual_repository_archive_preserves_source_archive_shell_assertions() {
     let archive_dir = tempfile::tempdir().unwrap();
     let archive_path = archive_dir.path().join("source.tar");
     let head = write_git_archive(&repository, &archive_path);
-    let inspection = inspect_source_archive(&archive_path).unwrap();
-    assert_source_projection(&repository, &archive_path, &head, &inspection.members);
+    let members = pinned_members(&repository, &archive_path, &head);
+    assert_source_projection(&repository, &archive_path, &head, &members);
     for required in [
         "Cargo.toml",
         "Cargo.lock",
         "LICENSE",
         "crates/cockpit-cli/Cargo.toml",
     ] {
-        assert!(inspection.members.iter().any(|member| member == required));
+        assert!(members.iter().any(|member| member == required));
     }
-    for excluded in [".ai", ".worktrees", "dist", "target"] {
+    for excluded in [".worktrees", "dist", "target"] {
         assert!(
-            !inspection
-                .members
+            !members
                 .iter()
                 .any(|member| member == excluded || member.starts_with(&format!("{excluded}/")))
         );

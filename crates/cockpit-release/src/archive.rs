@@ -236,6 +236,23 @@ pub fn inspect_archive(
 }
 
 pub fn inspect_source_archive(path: &Path) -> Result<ArchiveInspection, ReleaseError> {
+    inspect_source_members(path, None)
+}
+
+/// Compare the navigation file against bytes supplied from the independently
+/// pinned source commit. This does not authenticate the commit or the caller.
+pub fn inspect_source_archive_with_guide(
+    path: &Path,
+    expected_guide: &[u8],
+) -> Result<ArchiveInspection, ReleaseError> {
+    inspect_source_members(path, Some(expected_guide))
+}
+
+fn inspect_source_members(
+    path: &Path,
+    expected_guide: Option<&[u8]>,
+) -> Result<ArchiveInspection, ReleaseError> {
+    const GUIDE: &str = ".ai/README.md";
     let file = File::open(path)?;
     let mut archive = Archive::new(file);
     let mut members = Vec::new();
@@ -259,7 +276,9 @@ pub fn inspect_source_archive(path: &Path) -> Result<ArchiveInspection, ReleaseE
             })?,
             kind.is_dir(),
         )?;
-        if forbidden_source_member(&name) {
+        let guide = expected_guide.filter(|_| kind.is_file() && name == GUIDE);
+        let container = expected_guide.is_some() && kind.is_dir() && name == ".ai";
+        if !container && guide.is_none() && forbidden_source_member(&name) {
             return Err(ReleaseError::Invalid(
                 "source archive contains excluded content".into(),
             ));
@@ -269,10 +288,31 @@ pub fn inspect_source_archive(path: &Path) -> Result<ArchiveInspection, ReleaseE
                 "source archive contains a duplicate member".into(),
             ));
         }
-        if kind.is_file() {
+        if let Some(expected) = guide {
+            let mismatch =
+                || ReleaseError::Invalid("source navigation differs from pinned guide".into());
+            if entry.size() != expected.len() as u64 {
+                return Err(mismatch());
+            }
+            let mut buffer = [0_u8; 8192];
+            for chunk in expected.chunks(buffer.len()) {
+                let actual = &mut buffer[..chunk.len()];
+                entry.read_exact(actual)?;
+                if actual != chunk {
+                    return Err(mismatch());
+                }
+            }
+        } else if kind.is_file() {
             io::copy(&mut entry, &mut io::sink())?;
+        }
+        if kind.is_file() {
             members.push(name);
         }
+    }
+    if expected_guide.is_some() && !seen.contains(GUIDE) {
+        return Err(ReleaseError::Invalid(
+            "source navigation guide is missing".into(),
+        ));
     }
     Ok(ArchiveInspection { members })
 }

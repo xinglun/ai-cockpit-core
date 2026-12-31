@@ -35,8 +35,8 @@ capabilityClaims:
 
 登録済みのゲート manifest を基準とします。開発 CI は候補の実差分から影響を受ける検査を実行し、影響が不明なら保守的に範囲を広げます。Release はすべての必須検査を新たに実行し、CI 結果を再利用しません。どちらも検証したソースと順序付きゲート ID に証拠を結び付けます。詳細は [CI と Release の証拠](../reference/ci-release-evidence.ja.md) を参照してください。
 
-`.gitattributes` は source archive から `.ai` と generated roots を除外し、
-Cargo sources と lockfile を保持します。
+ソースアーカイブには Cargo のソース、ロックファイル、リポジトリのガイド `.ai/README.md` が含まれます。
+`.gitattributes` は `.ai` のその他の内容と生成ディレクトリを除外します。
 
 `cockpit-runtime-shadow-policy --execute` のレシートは、ルートジョブで検証した Runtime と
 `verify --command git --args version` による実行確認の結果を示します。選択された

@@ -98,7 +98,9 @@ fn git_records(root: &Path, commit: &str) -> Vec<FileRecord> {
         .split_terminator('\0')
     {
         let (meta, path) = line.split_once('\t').unwrap();
-        if matches!(
+        if path == ".ai/README.md" {
+            assert!(meta.starts_with("100644 blob "));
+        } else if matches!(
             path.split('/').next(),
             Some(".ai" | ".worktrees" | "dist" | "target")
         ) {
@@ -153,7 +155,7 @@ fn committed_projection_matches_in_memory_source_archive() {
     observed.sort_by(|a, b| a.filename.cmp(&b.filename));
     let find = |path: &str| members.iter().find(|r| r.filename == path).unwrap();
     let release = release(&root, commit, &find("Cargo.lock").sha256);
-    let sample_documents = [find("Cargo.toml").clone()];
+    let sample_documents = [find(".ai/README.md").clone(), find("Cargo.toml").clone()];
     let sample_evidence = [find("Cargo.lock").clone()];
     let projection = SourceProjection {
         commit,

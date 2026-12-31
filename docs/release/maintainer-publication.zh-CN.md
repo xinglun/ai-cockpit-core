@@ -35,8 +35,8 @@ capabilityClaims:
 
 以已登记的门禁清单为准。开发 CI 按候选的真实差异运行受影响检查；影响无法确认时保守扩大。Release 重新执行所有必需检查，不复用 CI 结果。两条路径的回执都绑定被测源码和有序的门禁 ID。详见 [CI 与 Release 证据](../reference/ci-release-evidence.zh-CN.md)。
 
-`.gitattributes` 从 source
-archive 排除 `.ai` 与生成目录，同时保留 Cargo 源码和 lockfile。
+源码归档保留 Cargo 源码、锁文件和仓库指南 `.ai/README.md`。
+`.gitattributes` 排除 `.ai` 的其他内容及生成目录。
 
 `cockpit-runtime-shadow-policy --execute` 的回执标明同一次路线作业已验证的 Runtime 及
 `verify --command git --args version` 的冒烟结果，不证明所选仓库 profile、Work Item

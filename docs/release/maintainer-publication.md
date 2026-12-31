@@ -43,8 +43,8 @@ If the provider reports `immutable: false`, verify the tag, peeled commit, manif
 
 ### CI quality and Runtime shadow boundary
 
-The registered gate manifest is authoritative. Development CI runs only the checks affected by the actual candidate diff, with a conservative fallback if impact is uncertain. Release runs its complete required plan anew and does not reuse CI results. Both routes bind their receipts to the tested source and ordered gate IDs. See [CI and Release evidence](../reference/ci-release-evidence.md). `.gitattributes` excludes `.ai` and generated roots from the
-source archive while retaining Cargo sources and lockfile.
+The registered gate manifest is authoritative. Development CI runs only the checks affected by the actual candidate diff, with a conservative fallback if impact is uncertain. Release runs its complete required plan anew and does not reuse CI results. Both routes bind their receipts to the tested source and ordered gate IDs. See [CI and Release evidence](../reference/ci-release-evidence.md). The source archive retains Cargo sources, the lockfile and the repository guide at
+`.ai/README.md`. `.gitattributes` excludes all other contents of `.ai` and the generated directories.
 
 The `cockpit-runtime-shadow-policy --execute` receipt identifies the pinned
 route build Runtime and its `verify --command git --args version` smoke result.
