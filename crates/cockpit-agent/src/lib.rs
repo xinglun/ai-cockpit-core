@@ -25,6 +25,7 @@ pub use outcome_host_io::{
 mod first_start_text;
 mod outcome_host_io_rule;
 mod outcome_receipt_route_rule;
+pub mod published_pages;
 
 const MAX_AGENT_METADATA_BYTES: u64 = 1024 * 1024;
 const ADAPTER_BEGIN_MARKER: &str = "<!-- AI_COCKPIT_ADAPTER_BEGIN";
