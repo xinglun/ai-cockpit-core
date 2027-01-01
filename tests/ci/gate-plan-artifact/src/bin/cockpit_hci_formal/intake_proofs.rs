@@ -596,21 +596,6 @@ const OUTCOME_DISPATCH_JOURNAL_INPUTS: &[&str] = &[
     "crates/cockpit-mcp/src/lib.rs",
 ];
 
-const LOCAL_GATE_STOP: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-cli/tests/formal/local_gate_stop.rs",
-    positive: "local_gate_stop::clean_exit_requires_reap_and_bound_clean_record",
-    negative: "local_gate_stop::wrapper_exit_without_a_bound_record_cannot_authorize_replay",
-    assertion: "assert(!unknown)",
-};
-
-const LOCAL_GATE_STOP_INPUTS: &[&str] = &[
-    "crates/cockpit-cli/src/development_impact.rs",
-    "crates/cockpit-cli/src/local_repository_gates.rs",
-    "crates/cockpit-cli/src/local_repository_gates/gate_stop_rule.rs",
-    "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
-    "crates/cockpit-cli/tests/native_local_gate_dispatch.rs",
-];
-
 const OUTCOME_RECEIPT_ROUTE: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-agent/tests/formal/outcome_receipt_route.rs",
     positive: "outcome_receipt_route::select_outcome_receipt_route",
@@ -1532,6 +1517,10 @@ pub(super) const VERIFICATION_ADMISSION_INPUTS: &[&str] = &[
     "crates/cockpit-mcp/src/lib.rs",
 ];
 
+#[path = "required_checks_proofs.rs"]
+mod required_checks_proofs;
+use required_checks_proofs::{LOCAL_GATE_STOP, LOCAL_GATE_STOP_INPUTS};
+
 pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
     (
         "verificationAdmission",
@@ -2435,6 +2424,47 @@ pub(super) const PROOF_IMPACT: &[(&str, &ProofRegistration, &[&str])] = &[
         "verificationAttemptAdvisory",
         &ATTEMPT_ADVISORY,
         ATTEMPT_ADVISORY_PRODUCERS,
+    ),
+    (
+        "requiredTestInventory",
+        &required_checks_proofs::REQUIRED_TEST_INVENTORY,
+        required_checks_proofs::REQUIRED_TEST_INVENTORY_INPUTS,
+    ),
+    (
+        "requiredTestRows",
+        &required_checks_proofs::REQUIRED_TEST_ROWS,
+        required_checks_proofs::REQUIRED_TEST_ROWS_INPUTS,
+    ),
+    (
+        "owedChecks",
+        &required_checks_proofs::OWED_CHECKS,
+        required_checks_proofs::OWED_CHECKS_INPUTS,
+    ),
+    (
+        "linuxDiagnosticBudget",
+        &ProofRegistration {
+            path: "crates/cockpit-verification/tests/formal/linux_diagnostic_budget.rs",
+            positive: "linux_diagnostic_budget::linux_diagnostic_budget_preserves_step_and_cleanup",
+            negative: "linux_diagnostic_budget::linux_diagnostic_budget_cannot_omit_cleanup_margin",
+            assertion: "assert(job < step + 95)",
+        },
+        &[
+            "crates/cockpit-verification/src/workflow_structure/deadlines.rs",
+            "crates/cockpit-verification/src/workflow_structure/deadlines/linux_diagnostic_budget_rule.rs",
+        ],
+    ),
+    (
+        "diagnosticFirstStop",
+        &ProofRegistration {
+            path: "crates/cockpit-cli/tests/formal/diagnostic_first_stop.rs",
+            positive: "diagnostic_first_stop::diagnostic_first_stop_preserves_priority",
+            negative: "diagnostic_first_stop::diagnostic_first_stop_cannot_lose_signal_priority",
+            assertion: "assert(matches!(result, Some(CaptureStop::Drain)))",
+        },
+        &[
+            "crates/cockpit-cli/src/local_repository_gates/hosted/session.rs",
+            "crates/cockpit-cli/src/local_repository_gates/hosted/first_stop_rule.rs",
+        ],
     ),
 ];
 

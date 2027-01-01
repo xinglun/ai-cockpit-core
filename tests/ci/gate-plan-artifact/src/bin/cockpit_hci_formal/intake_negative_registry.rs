@@ -2828,4 +2828,19 @@ pub(in super::super) const ADDITIONAL_NEGATIVES: &[(&str, &str, &ProofRegistrati
             assertion: "assert(weakened_kept)",
         },
     ),
+    (
+        "cockpit_verus_negative_required_test_absent_target",
+        "negativeRequiredTestAbsentTarget",
+        &required_checks_proofs::REQUIRED_TEST_ABSENT_TARGET_NEGATIVE,
+    ),
+    (
+        "cockpit_verus_negative_owed_prerequisite",
+        "negativeOwedPrerequisite",
+        &required_checks_proofs::OWED_PREREQUISITE_NEGATIVE,
+    ),
+    (
+        "cockpit_verus_negative_owed_absent_target",
+        "negativeOwedAbsentTarget",
+        &required_checks_proofs::OWED_ABSENT_TARGET_NEGATIVE,
+    ),
 ];
