@@ -303,6 +303,13 @@ mod tests {
     }
 
     #[test]
+    fn checked_in_knowledge_docs_match_the_projection_boundary() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let result = validate(&root, Boundary::Knowledge);
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
     fn rejects_missing_localized_commands_and_write_free_overclaims() {
         assert!(inspect_docs("`work-item inspect`", "work-item inspect --repo .").is_ok());
         assert!(inspect_docs("", "work-item inspect --repo .").is_err());
