@@ -22,5 +22,11 @@
     "crates/cockpit-cli/tests/workspace_coverage_ordinary.rs": "100644 fff3f9f94551e6ba6bc2cf9ffd695e7cfc42abcb",
     "crates/cockpit-cli/src/workspace_package_runner/progress.rs": "100644 4fdecf935c16bed3b8feeec96bda57dbfd68f694",
     "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs": "100644 0fe2fcf1c73cf9cc5f851f930739f8f30de00d9e"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "9f30632a0682c083ae323236b410a342417465bf3767617e60c55b11324bf80f",
+    "report": "tests/ci/guardrail/reviews/workspace-profile-labels-independent-plan-7a0236eb.md"
   }
 }
