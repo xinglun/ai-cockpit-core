@@ -33,5 +33,11 @@
         "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/hosted_component_join_tests.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T10:21:49+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "f6190ac8467cf13dc7c9d3d26646db60f94221085376b929ab8fb8fb75d45ecc",
+    "report": "tests/ci/guardrail/reviews/ci-registered-base-first-error-independent-plan-0b111f5.md"
+  }
 }
