@@ -17,5 +17,11 @@
   ],
   "contents": {
     "crates/cockpit-repository/src/composition_egress_tests.rs": "100644 12891608c70e345108149a904afeccbe0a2bed41"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "b7ad1c5e52dbdb0bd875983d5ea502a50a411d2bda9673986f87c8d191ba7479",
+    "report": "tests/ci/guardrail/reviews/profile-line-nine-rebind-independent-plan-dc468818.md"
   }
 }
