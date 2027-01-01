@@ -63,5 +63,11 @@
         "crates/cockpit-repository/tests/formal/authorization_inheritance.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T12:55:06+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "0ad060aa0177179c2169bd5f975a0397c8e9f296d766d6fec5fd509951976b03",
+    "report": "tests/ci/guardrail/reviews/fixture-documentation-scope-independent-plan-65d0c93e.md"
+  }
 }
