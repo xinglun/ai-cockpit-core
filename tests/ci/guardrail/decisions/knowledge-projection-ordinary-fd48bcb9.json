@@ -22,5 +22,6 @@
     "independentOfImplementer": true,
     "contentDigest": "ff948e3a5c5a1b4551c6bef36d3df991eae29b05d273e4e5382e00500d104e11",
     "report": "tests/ci/guardrail/reviews/profile-line-nine-rebind-independent-plan-dc468818.md"
-  }
+  },
+  "planRevision": "e3b1a835045d9c13ea5511c7573ec4f5eb0db402"
 }

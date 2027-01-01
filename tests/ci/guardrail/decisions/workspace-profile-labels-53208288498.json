@@ -28,5 +28,6 @@
     "independentOfImplementer": true,
     "contentDigest": "9f30632a0682c083ae323236b410a342417465bf3767617e60c55b11324bf80f",
     "report": "tests/ci/guardrail/reviews/workspace-profile-labels-independent-plan-7a0236eb.md"
-  }
+  },
+  "planRevision": "af40575ea436d76ec49a097ec2d28165d83d5090"
 }
