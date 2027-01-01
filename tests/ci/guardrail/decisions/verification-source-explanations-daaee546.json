@@ -1,0 +1,44 @@
+{
+  "id": "verification-source-explanations-daaee546",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prepared against daaee5465db8fa673da66298d875cd6335fa8db8 tree 7f44462148cfbe9d477e1b2c9187022c214c6938. Verify all nine targets still unchanged at actual reviewed parent. Exact scope in original line numbers, leading LF after removal only where noted.\ncrates/cockpit-verification/src/bin/cockpit-guardrail.rs [1, 2, 3] leading LF removed=1 66c72b3efb773c65e3730aafe28dffdf310cca64 -> 1e3693968405509d462a284655e5fa2fdd07a399\ncrates/cockpit-verification/src/bin/projection_boundary/proof_spec_guard.rs [1] leading LF removed=0 981b8c9f1cd5024b776c26457dacfbda50af5a10 -> 0dc670aeb3d19198a465e7c672fdf0b14ccdf9eb\ncrates/cockpit-verification/src/gate_admission.rs [1, 8, 9, 21, 32] leading LF removed=1 9b805ae0424f9636feb336f81493c4d094da2cf6 -> 5602b4af881ca2ce57f530e522a8fdaa34be6a1f\ncrates/cockpit-verification/src/gate_admission/rule.rs [1, 2, 3, 17, 26, 27, 88, 89, 96, 97] leading LF removed=0 fa90156aec8d6aa8b6e7b40b00737615f0b28638 -> 51453695b623d8730745b0bad78df6663656fed7\ncrates/cockpit-verification/src/guardrail.rs [1, 2, 3, 4, 5, 6, 7, 21, 23, 26, 53, 64, 109, 114, 115, 132, 142, 178, 181, 189, 207, 208, 230, 248, 249, 255, 259, 269, 302, 303, 304, 321, 322, 323, 382, 383, 392, 406, 428, 429, 435, 464, 489, 509, 519, 533, 539, 544, 546, 570, 571, 572, 584, 636, 639, 643, 712, 734, 772, 774, 776, 799, 813, 843, 844, 870, 883, 884, 931, 952, 967, 986, 1054, 1108, 1215, 1229, 1230, 1265] leading LF removed=1 08f5cb92fe2a5927224cf1f9935d49b7989b66cc -> b370d4e6da87850462f56abc3edc53d835ba4cb1\ncrates/cockpit-verification/src/guardrail/tests.rs [63, 112, 148, 155, 186, 222, 228, 292, 319, 462, 515, 544, 551, 594, 613, 643] leading LF removed=0 ea52e0c319900251869aebb2899e0f05cbe962b5 -> 2719eaae828a95d72de61b763402ed46261d4faa\ndocs/reference/ci-release-evidence.md existing change and proof review section 836f93e83504a0fd46dd7d8bbab5673c1e222d3f -> 4fee4b02f1a8c618859f5a514b3d65ff5c657b47\ndocs/reference/ci-release-evidence.zh-CN.md existing change and proof review section d3d765d0bdfeea1bdb125f4bfe62bec8c0582632 -> d4a79de3676953391b91364e45a6e016803ffb67\ndocs/reference/ci-release-evidence.ja.md existing change and proof review section 654d84daed122e416fa1a872a049d7f9d6019b3e -> 69d1b4259d9a635358cd22b9849d5583b23c5ec8\nCodex only after independent prior acceptance. Keep all existing constraints including successor baseline verification against its named predecessor, exactly one ledger entry per frozen gate, and separate command selection and obligation ID uniqueness for new gates. Preserve existing policy, authority, rules, process_only review, chain and all refusals. Place explanations first in the existing three review sections, then remove only 81 non-executable documentation and 32 ordinary comment lines with three leading LF cleanups. No executable, notice, example, test, selection or configuration change. No code dependency on prose. No changed records, inventory, bound digests, verification algorithm, authorization, release or CI. Do not use changed checker to authorize itself. Keep prior failures, original eight open obligations and all actual host requirements. Stop on any conflict. All future results not_run. Three translated review sections and source-only patch SHA-256 42f8d3216425380d157ebfe129ba979aadfa9c2cdd4f36693239e2b7eb18b5c7.",
+  "paths": [
+    "crates/cockpit-verification/src/bin/cockpit-guardrail.rs",
+    "crates/cockpit-verification/src/bin/projection_boundary/proof_spec_guard.rs",
+    "crates/cockpit-verification/src/gate_admission.rs",
+    "crates/cockpit-verification/src/gate_admission/rule.rs",
+    "crates/cockpit-verification/src/guardrail.rs",
+    "crates/cockpit-verification/src/guardrail/tests.rs",
+    "docs/reference/ci-release-evidence.md",
+    "docs/reference/ci-release-evidence.zh-CN.md",
+    "docs/reference/ci-release-evidence.ja.md"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Verify exact before and after bytes, all existing guardrail and gate ledger regressions, original rejection cases and admitted examples. Compare doctest inventory and run existing rustdoc. Verify trilingual parity, frontmatter, checkout and cold Reader, docs acceptance and unchanged read budget. Check effective source policy and green budgets against the exact existing 252 diagnostics, expect only 113 removals. Run fmt and strict Clippy. Real CI, Release and native hosts remain distinct.",
+      "evidence": [
+        "crates/cockpit-verification/src/guardrail/tests.rs",
+        "crates/cockpit-verification/tests/gate_ledger_readback.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Independent review under unchanged original checker first. Check committed parent and ancestry, original checker and candidate outcomes, executable token and attribute equivalence except removed prose doc comments, LF, frozen manifest and ledger, 328/161, SSOT, dependencies, HCI registered source bindings, proof specification guard and formal source impact. Preserve all refusals, first errors, prior red and open content. Stop on digest mismatch.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/cockpit-guardrail.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/proof_spec_guard.rs",
+        "crates/cockpit-verification/src/gate_admission.rs",
+        "crates/cockpit-verification/src/gate_admission/rule.rs",
+        "crates/cockpit-verification/src/guardrail.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Recheck gateAdmission on this tree with actual compiled rule and registered shared sources, every original positive and designated negative at the registered location and assertion. No spec, assumption or obligation changes.",
+      "evidence": [
+        "crates/cockpit-verification/tests/formal/gate_admission.rs"
+      ]
+    }
+  ]
+}
