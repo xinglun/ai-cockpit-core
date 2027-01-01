@@ -839,8 +839,6 @@ pub fn plan_repository_verification(
             "1".into(),
         ]
     };
-    // Every partitioned request runs the source program, so one pinned identity
-    // gives the manifest the same command environment that execution uses.
     let manifest_identity = resolved_executable_identity(&root, &request.program);
     let coverage_manifest = cockpit_verification::VerificationCoverageManifest {
         schema_version: cockpit_verification::VERIFICATION_COVERAGE_MANIFEST_SCHEMA_VERSION,

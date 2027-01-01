@@ -119,8 +119,6 @@ fn pinned_members(repo: &Path, archive: &Path, head: &str) -> Vec<String> {
     inspected.members
 }
 
-// Compare the inspected export with the pinned tree, without extracting the tar.
-// Root export exclusions say nothing about the editorial role of a document.
 fn assert_source_projection(repo: &Path, archive: &Path, head: &str, members: &[String]) {
     use std::{
         collections::BTreeMap,
@@ -154,7 +152,6 @@ fn assert_source_projection(repo: &Path, archive: &Path, head: &str, members: &[
             .all(|path| expected.contains_key(path.as_str()))
     );
 
-    // One request at a time keeps both pipes bounded even for large trees.
     let mut git = Command::new("git")
         .current_dir(repo)
         .args(["cat-file", "--batch"])

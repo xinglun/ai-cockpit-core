@@ -44,6 +44,8 @@ Receipt 分离；每个 Work Item 必须获得自己的 identity-bound receipt�
 
 ## 单个与并行 Work Item
 
+各分区请求都运行源程序。固定同一程序身份，使 `VerificationCoverageManifest` 的命令环境与实际执行一致。
+
 观测同时支持单个 Work Item 和独立并行节点。`maxConcurrentProcesses` 表示实际
 观测到的并发度，不是承诺，也不是性能目标。资源预算和依赖就绪条件仍约束执行；
 即使成本估计不完整，受保护节点仍必须执行。

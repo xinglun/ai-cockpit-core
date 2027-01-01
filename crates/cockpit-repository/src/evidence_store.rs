@@ -33,14 +33,10 @@ struct ReceiptStoreIndex {
     receipts: BTreeMap<String, String>,
 }
 
-/// Releases the receipt index lock when it goes out of scope. Closing the file
-/// is not enough on Unix: a child that another thread has forked but not yet
-/// replaced holds a duplicate of the handle, and the lock stays with it.
 struct ReceiptIndexLock(fs::File);
 
 impl Drop for ReceiptIndexLock {
     fn drop(&mut self) {
-        // A failed release still ends when the last handle closes.
         let _ = self.0.unlock();
     }
 }
