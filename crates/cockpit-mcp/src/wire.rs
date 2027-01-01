@@ -22,6 +22,7 @@ pub(super) enum ToolCall<'a> {
     ProjectRuleSubmit(&'a str),
     WorkItemPublishBranch(&'a str),
     GitlabMergeObserve(std::num::NonZeroU64),
+    CapabilityDocument(&'a str),
     CapabilityShow {
         surface: Option<&'a str>,
         format: &'a str,
@@ -104,7 +105,7 @@ impl ToolCall<'_> {
             Self::ProjectRuleSubmit(_) => ToolName::ProjectRuleSubmit,
             Self::WorkItemPublishBranch(_) => ToolName::WorkItemPublishBranch,
             Self::GitlabMergeObserve(..) => ToolName::GitlabMergeObserve,
-            Self::CapabilityShow { .. } => ToolName::CapabilityShow,
+            Self::CapabilityDocument(_) | Self::CapabilityShow { .. } => ToolName::CapabilityShow,
             Self::KnowledgeQuery(..) => ToolName::KnowledgeQuery,
             Self::Blockers(..) => ToolName::Blockers,
             Self::SafeActions(..) => ToolName::SafeActions,
@@ -1026,6 +1027,28 @@ pub(super) fn decode_tool_arguments(
             })
         }
         ToolName::CapabilityShow => {
+            if let Some(document) = object.get("document") {
+                if object.len() != 1 {
+                    return Err(
+                        "invalid arguments for capability_show: pass document alone".to_owned()
+                    );
+                }
+                let spec =
+                    cockpit_interface::interface_description::capability_show_parameter_spec(
+                        "document",
+                    )
+                    .expect("capability_show document spec");
+                let document = document
+                    .as_str()
+                    .filter(|value| spec.enum_values.contains(value))
+                    .ok_or_else(|| {
+                        "invalid arguments for capability_show: unsupported document".to_owned()
+                    })?;
+                return Ok(DecodedTool {
+                    caller,
+                    call: ToolCall::CapabilityDocument(document),
+                });
+            }
             let surface = if let Some(surface) = object.get("surface") {
                 let surface = surface.as_str().ok_or_else(|| {
                     "invalid arguments for capability_show: surface must be a string".to_owned()
