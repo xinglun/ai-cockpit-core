@@ -1,0 +1,24 @@
+{
+  "id": "docs-interface-reference-ordinary-756ad565",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective single-path plan on 1223c243a433d17c5a37e942db11a9d4047bd248, tree d3b75cc8e5108bd27ee4935370cf7f49bad8c1ac. Preserve original parent 756ad565b180b72713291101bd3fd0fe0d8d1f94 and tree c3a422a198de5e7283c45a47d51ca86e49870f8f as prior evidence only. Receive both prospective reviews before applying either test. Carry the interface reference test first, then the knowledge projection test. Bind each result independently on the combined tree. Require an independent signed prior position on this line before applying the reviewed diff, and independent exact-content review after implementation. Change only the existing ordinary Rust integration test target crates/cockpit-cli/tests/interface_reference_generator.rs, from 100644 blob 254da017967772005056108cf9b1b5ad10df6a32 to 100644 blob 1513d90d89d3e98909c3e16d3938cfc9ba602882, using reviewed patch SHA-256 ff9c342b535ce95d4791d07e1769fc96312a8b5906536ce5591ddfd5d6bde528. Add exactly checked_in_command_references_match_the_built_interface to reuse the ordinary generator helper with --check rooted at the actual Core source and with CARGO_BIN_EXE_ai-cockpit from the same Cargo build. Require the original generated inventory and all registered generated interface regions for the English, Japanese and Simplified Chinese command pages. Keep the existing generator, original docs_interface_reference_generation Gate, manifest, independent validation inventory, physical observation and platform scope, and all existing passing, drift and error fixtures. Reuse the pinned Rust toolchain. Run cargo test --locked --offline -p cockpit-cli --test interface_reference_generator, observe the added exact name once and all applicable original fixtures, and record exact command, source, host, exit and before/after byte identities of docs/reference/commands.md, docs/reference/commands.ja.md and docs/reference/commands.zh-CN.md. Retain original Gate results and keep any independent or unrun host evidence distinct. Stop on preimage, implementation-parent, input, or expected output drift. Keep the three published reference source files unchanged. No change to runtime logic, authorization, shared registration, remote refs, or CI. This proposal claims no implementation, acceptance or test result.",
+  "paths": [
+    "crates/cockpit-cli/tests/interface_reference_generator.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Reuse the original read-only generator on the three actual checked-in command pages using the same-build Runtime. Observe every generated region and the existing ordinary drift and error fixtures; close the per-run byte comparison on the actual host.",
+      "evidence": [
+        "crates/cockpit-cli/tests/interface_reference_generator.rs",
+        "crates/cockpit-cli/src/interface_reference_generator.rs",
+        "docs/reference/commands.md",
+        "docs/reference/commands.ja.md",
+        "docs/reference/commands.zh-CN.md"
+      ]
+    }
+  ],
+  "contents": {
+    "crates/cockpit-cli/tests/interface_reference_generator.rs": "100644 1513d90d89d3e98909c3e16d3938cfc9ba602882"
+  }
+}
