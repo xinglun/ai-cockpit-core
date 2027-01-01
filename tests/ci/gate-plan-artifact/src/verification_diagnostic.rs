@@ -160,11 +160,22 @@ pub(super) fn without_workflow_credentials(command: &mut Command) {
 pub(super) struct NativeEvidence(Mutex<Vec<Value>>);
 
 impl NativeEvidence {
-    fn push(&self, record: Value) {
-        self.0
-            .lock()
-            .expect("native diagnostics recorder poisoned")
-            .push(record);
+    fn push(&self, record: Value, stderr: &mut impl Write) {
+        let mut rows = self.0.lock().expect("native diagnostics recorder poisoned");
+        let first = record["state"] == "failed" && !rows.iter().any(|row| row["state"] == "failed");
+        let notice = first.then(|| {
+            json!({
+                "kind":record["kind"], "gateId":record["gateId"], "role":record["role"],
+                "check":record["check"], "part":record["part"], "state":record["state"],
+                "exitCode":record["exitCode"]
+            })
+        });
+        rows.push(record);
+        drop(rows);
+        if let Some(row) = notice {
+            let line = format!("Windows first failed native check {row}\n");
+            let _ = stderr.write_all(line.as_bytes());
+        }
     }
 
     pub(super) fn command(
@@ -182,6 +193,7 @@ impl NativeEvidence {
         self.push(
             json!({"kind":"native_command", "role":role, "check":check, "part":part,
             "state":state, "exitCode":code}),
+            &mut std::io::stderr(),
         );
     }
 
@@ -189,13 +201,17 @@ impl NativeEvidence {
         self.push(
             json!({"kind":"native_gate","gateId":"ci_windows_native_git_path",
             "state":if result.is_ok() {"passed"} else {"failed"}}),
+            &mut std::io::stderr(),
         );
     }
 
     pub(super) fn roster(&self, role: &str, check: &str, baseline: &str, count: usize) {
-        self.push(json!({"kind":"native_roster", "role":role, "check":check,
+        self.push(
+            json!({"kind":"native_roster", "role":role, "check":check,
             "state":"exact_disjoint_complete", "fullCount":count, "exclusiveCount":1,
-            "complementCount":count-1, "libtestRecords":baseline.lines().collect::<Vec<_>>() }));
+            "complementCount":count-1, "libtestRecords":baseline.lines().collect::<Vec<_>>() }),
+            &mut std::io::stderr(),
+        );
     }
 
     pub(super) fn verify_complete<'a>(
@@ -364,6 +380,94 @@ pub(super) fn load_windows_boundaries(provider_temp: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn first_failure_is_visible_before_join_and_later_rows_survive() {
+        let evidence = NativeEvidence::default();
+        let mut out = Vec::new();
+        let pass = json!({"state":"passed"});
+        let failed = json!({"kind":"native_command","role":"boundaries","part":0,
+            "check":"suite","state":"failed","exitCode":101,"stderr":"private"});
+        let other = json!({"state":"failed","role":"repository-library-lifecycle"});
+        evidence.push(pass.clone(), &mut out);
+        assert!(out.is_empty());
+        evidence.push(failed.clone(), &mut out);
+        let first = String::from_utf8(out.clone()).unwrap();
+        let line = first
+            .strip_prefix("Windows first failed native check ")
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(line).unwrap(),
+            json!({
+                "kind":"native_command","role":"boundaries","part":0,"check":"suite",
+                "state":"failed","exitCode":101,"gateId":null
+            })
+        );
+        evidence.push(other.clone(), &mut out);
+        evidence.push(pass.clone(), &mut out);
+        assert_eq!(out, first.as_bytes());
+        assert_eq!(
+            evidence.phase_rows(),
+            vec![pass.clone(), failed, other, pass]
+        );
+    }
+
+    #[test]
+    fn short_writes_preserve_the_complete_first_failure_line() {
+        #[derive(Default)]
+        struct Short(Vec<u8>);
+        impl Write for Short {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                let count = bytes.len().min(3);
+                self.0.extend_from_slice(&bytes[..count]);
+                Ok(count)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut short = Short::default();
+        let row = json!({"kind":"native_command","role":"boundaries","part":0,
+            "check":"suite","state":"failed","exitCode":101});
+        NativeEvidence::default().push(row.clone(), &mut short);
+        let mut expected = row;
+        expected["gateId"] = Value::Null;
+        assert_eq!(
+            short.0,
+            format!("Windows first failed native check {expected}\n").as_bytes()
+        );
+    }
+
+    #[test]
+    fn missing_exit_and_unwritable_diagnostics_do_not_change_observations() {
+        let gate = json!({"kind":"native_gate","gateId":"ci_windows_native_git_path",
+            "state":"failed"});
+        let evidence = NativeEvidence::default();
+        let mut out = Vec::new();
+        evidence.push(json!({"state":"not_started"}), &mut out);
+        assert!(out.is_empty());
+        evidence.push(gate.clone(), &mut out);
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("\"exitCode\":null")
+        );
+        let broken = NativeEvidence::default();
+        struct Closed;
+        impl Write for Closed {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                unreachable!()
+            }
+        }
+        broken.push(gate.clone(), &mut Closed);
+        let mut next = Vec::new();
+        broken.push(gate.clone(), &mut next);
+        assert!(next.is_empty());
+        assert_eq!(broken.phase_rows(), vec![gate.clone(), gate]);
+    }
+
     #[test]
     fn phase_checkpoint_requires_complete_matching_context_and_scope() {
         let context = Context {

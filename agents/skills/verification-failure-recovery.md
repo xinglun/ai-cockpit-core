@@ -12,54 +12,42 @@ verificationGate: docs_acceptance
 
 ## Applicability
 
-Load this guide only when a declared verification fails, times out, becomes
-stale, or its evidence is invalidated. It covers diagnosis and governed
-recovery, not ordinary implementation or release acceptance.
+Use only for failed, timed-out, stale or invalidated verification.
 
 ## Authoritative inputs
 
-Use the exact failed verification command and output, Runtime `status`,
-`inspect`, and `doctor` projection, the affected Contract and snapshot
-digests, and the evidence freshness/invalidity reason. Preserve the Runtime
-identity that produced the receipt. Do not infer a cause from a guide or
-silently retry with a different executor.
+Read Runtime `status`, `inspect` and `doctor` for the blocker, category,
+freshness, safe action and human decision. Match the Contract, snapshot,
+repository and original Runtime identities.
 
 ## Operations
 
-1. Preserve the failure receipt, logs, exit status, timestamps, and repository
-   identity before diagnosing.
-2. Ask the Runtime for the current blocker, issue category, safe action, and
-   human decision requirement.
-3. Classify the result as missing, unknown, malformed, unsupported, stale, or
-   contradictory according to the Runtime projection; keep compatibility
-   problems distinct from fabricated failure.
-4. Apply only an admitted recovery action. Re-run the smallest declared check
-   that can distinguish the suspected cause, then re-query before any next
-   boundary.
-5. Deliver a blocked or recovered Outcome; never report recovery as complete
-   merely because a retry started.
+Preserve evidence first. Use the Runtime classification. Keep missing,
+unknown, malformed, unsupported, stale and contradictory results distinct.
+An incompatible historical format is unsupported. Distinguish compatibility
+problems from fabricated failure. Never infer a cause or silently switch
+executors. Run only the smallest admitted declared check
+that distinguishes the cause. Re-query before proceeding.
 
 ## Success conditions
 
-The failure and recovery evidence remain bound to the same authorized
-identity, the Runtime accepts the resulting evidence as current, and a fresh
-projection admits continuation. The Outcome states what failed, what was
-recovered, what remains unknown, and the next action.
+Keep failure and recovery evidence bound to the same authorized identity.
+Return to ordinary work only when Runtime accepts the resulting evidence as
+current and a fresh successful verification projection admits continuation.
+Report failure, recovery,
+unknowns and next action even if blocked. Starting a retry proves no recovery.
 
 ## Failure evidence
 
-Retain the original failure and every retry receipt, including timeout or
-process-start evidence. Keep incompatible historical formats as unsupported
-compatibility issues, not as contradictions. A retry that is rejected must
-retain the changed admission digest and rejection reason.
+Keep the exact command, output, logs, timestamps, exit status, original and
+retry receipts, timeout or launch evidence, invalidation reason and any
+changed admission digest and rejection reason.
 
 ## Continue or stop
 
-Continue only when the Runtime provides a current admitted recovery action and
-the Contract still covers it. Stop for changed scope, missing authority,
-contradictory evidence, a required human decision, or a recovery that would
-overwrite the original evidence. Return to the ordinary guide only after the
-Runtime shows a fresh, successful verification state.
+Require current Contract coverage and Runtime admission. Stop on scope
+change, missing authority, contradictions, required human decisions or
+risk of overwriting original evidence.
 
 ## Reference
 

@@ -10,18 +10,13 @@ verificationGate: docs_acceptance
 
 # Repository agent guide
 
-Discover the public CLI with `ai-cockpit help --format json`.
+Discover via `ai-cockpit help --format json`. On [first start](../docs/reference/agent-first-start.md), follow the linked guide.
 
-Run `ai-cockpit inspect --repo <path>`, `ai-cockpit status --repo <path>`, and
-`ai-cockpit doctor --repo <path>` to establish current repository facts. For the
-first session, follow [Agent first start](../docs/reference/agent-first-start.md).
+Check this repository with `ai-cockpit inspect --repo <path>`,
+`ai-cockpit status --repo <path>` and `ai-cockpit doctor --repo <path>`.
 
-Use the [ordinary Work Item guide](../agents/skills/ordinary-work-item.md) for
-routine work and the [task guide index](../agents/skills/README.md) for other
-tasks. Consult the [Agent workflow](../docs/reference/agent-workflow.md) for the
-complete procedure.
-
-Use the Runtime's current admission decision and the bound Work Item Contract
-to determine what actions are authorized. This guide provides navigation and
-does not grant authority. See the
-[documentation authority boundary](../docs/reference/documentation-authority-boundary.md).
+Use the [ordinary guide](../agents/skills/ordinary-work-item.md) or
+[task index](../agents/skills/README.md). Consult the
+[workflow](../docs/reference/agent-workflow.md) as needed.
+Only the bound Contract and current Runtime admission govern actions.
+See [authority](../docs/reference/documentation-authority-boundary.md).
