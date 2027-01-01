@@ -41,5 +41,11 @@
         "crates/cockpit-repository/tests/formal/delegated_scope_protected_paths.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T12:36:43+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "a28dfc3cb1a488edf3d8d854978d07ff938fff6e54f8aa692d5cb43ec749fb43",
+    "report": "tests/ci/guardrail/reviews/execution-context-source-binding-independent-plan-fce00d95.md"
+  }
 }
