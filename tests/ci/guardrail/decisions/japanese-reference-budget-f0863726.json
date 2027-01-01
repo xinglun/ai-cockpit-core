@@ -17,9 +17,13 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T10:48:09+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T11:10:47+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "d13fa48dc5431fc64636ffe6c4cd0a6824fa210376486250684e476a61966a7b",
-    "report": "tests/ci/guardrail/reviews/japanese-reference-budget-independent-plan-5195477.md"
+    "contentDigest": "ca669d9646b12f485e2d4cee213fc9d8f00046b3f21470263b725c4aa8f4dea6",
+    "report": "tests/ci/guardrail/reviews/japanese-reference-budget-independent-content-9ce7ed11.md"
+  },
+  "planRevision": "bb41dd43db4ddd3e142fc5e122362f26a6d3bd17",
+  "contents": {
+    "docs/reference/commands.ja.md": "100644 807782c5511c9268780b04d50325d2b47870d659"
   }
 }
