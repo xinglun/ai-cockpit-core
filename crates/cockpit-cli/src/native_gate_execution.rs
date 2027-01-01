@@ -26,6 +26,19 @@ pub(crate) mod mixed_governance_paired_gate;
 pub(crate) mod observer_gate;
 pub(crate) mod registered_test_environment;
 
+/// Check the whole logical argv before binding the caller's trusted base.
+/// The preflight caller keeps its separately verified Cargo executable.
+pub(crate) fn retirement_base<'a, 'b>(
+    command: impl Iterator<Item = &'a std::ffi::OsStr>,
+    base: &'b str,
+) -> Option<[&'b str; 2]> {
+    command
+        .eq(cockpit_verification::retirement_policy::GATE_COMMAND
+            .iter()
+            .map(std::ffi::OsStr::new))
+        .then_some(["--base", base])
+}
+
 struct Request {
     repository: PathBuf,
     manifest: PathBuf,
@@ -646,15 +659,12 @@ fn execute(arguments: impl IntoIterator<Item = OsString>) -> Result<i32> {
     };
     let execute_command = |mut command: Vec<String>, timeout: Duration| {
         if gate.id == cockpit_verification::retirement_policy::GATE_ID {
-            ensure!(
-                gate.command.iter().map(String::as_str).eq(
-                    cockpit_verification::retirement_policy::GATE_COMMAND
-                        .iter()
-                        .copied()
-                ),
-                "retirement gate command differs from its registered authority"
-            );
-            command.extend(["--base".into(), route.base_revision.clone()]);
+            let pair = crate::native_gate_execution::retirement_base(
+                gate.command.iter().map(std::ffi::OsStr::new),
+                &route.base_revision,
+            )
+            .context("retirement gate command differs from its registered authority")?;
+            command.extend(pair.map(String::from));
         }
         let program = command.first().context("gate command is empty")?.clone();
         let command = VerificationCommand::new(
@@ -1166,6 +1176,25 @@ fn write_result(directory: &Path, result: &NativeGateResult<'_>) -> Result<()> {
 #[cfg(test)]
 mod unconfirmed_gate_result_tests {
     use super::*;
+
+    #[test]
+    fn retirement_binding_requires_the_whole_unbound_command() {
+        use cockpit_verification::retirement_policy::GATE_COMMAND;
+        use std::ffi::OsStr;
+        let args = GATE_COMMAND.iter().map(OsStr::new);
+        assert_eq!(
+            retirement_base(args.clone(), "base"),
+            Some(["--base", "base"])
+        );
+        assert!(retirement_base(args.clone().skip(1), "base").is_none());
+        assert!(
+            retirement_base(
+                args.chain([OsStr::new("--base"), OsStr::new("base")]),
+                "base"
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn workflow_convergence_execution_preserves_every_release_host_plan() {

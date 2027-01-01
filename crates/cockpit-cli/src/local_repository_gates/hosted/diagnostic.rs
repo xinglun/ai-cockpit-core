@@ -196,6 +196,37 @@ fn write_row(row: serde_json::Value) -> Result<()> {
     Ok(())
 }
 
+// Report only a committed observation. Never echo child output or let a
+// diagnostic write error affect the result or scratch custody.
+fn report_first_failure(
+    stderr: &mut impl Write,
+    host: &str,
+    state: GateState,
+    prior: &[GateState],
+    row: &serde_json::Value,
+) {
+    if state != GateState::Failed || prior.contains(&GateState::Failed) {
+        return;
+    }
+    let id = row["id"]
+        .as_str()
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 128
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        })
+        .unwrap_or("unconfirmed");
+    let exit = row["exitCode"]
+        .as_i64()
+        .map_or_else(|| "unknown".to_owned(), |v| v.to_string());
+    let line = format!(
+        "first failed gate target={host} run={} attempt={} id={id} reason={} exit={exit} elapsedMs={}\n",
+        row["run"], row["attempt"], row["reason"], row["elapsedMs"]
+    );
+    let _ = stderr.write(line.as_bytes());
+}
+
 fn write_component(temp: &Path, row: &serde_json::Value) -> Result<()> {
     let directory = temp.canonicalize()?.join("cockpit-linux-native-diagnostic");
     std::fs::create_dir(&directory)?;
@@ -389,6 +420,7 @@ fn run_plan() -> Result<i32> {
             observation["coverageClaimed"] = json!(false);
         }
         write_row(observation.clone())?;
+        report_first_failure(&mut io::stderr(), host, state, &states, &observation);
         rows.push(observation);
         previous.insert(id.clone(), dependency_fact(state, reason));
         states.push(state);
@@ -669,15 +701,12 @@ fn execute_gate(
             super::registered_source_command(program, args, gate)
         };
         if gate.id == cockpit_verification::retirement_policy::GATE_ID {
-            ensure!(
-                gate.command.iter().map(String::as_str).eq(
-                    cockpit_verification::retirement_policy::GATE_COMMAND
-                        .iter()
-                        .copied()
-                ),
-                "retirement gate command differs from registration"
-            );
-            command.arg("--base").arg(base);
+            let pair = crate::native_gate_execution::retirement_base(
+                gate.command.iter().map(std::ffi::OsStr::new),
+                base,
+            )
+            .context("retirement gate command differs from registration")?;
+            command.args(pair);
         }
         if gate.id == cockpit_cli::cross_wi_acceptance::GATE_ID {
             let arguments =
@@ -989,4 +1018,45 @@ fn diagnostic_profile_environment_preserves_only_explicit_zero_settings() {
         OsStr::new("CARGO_PROFILE_TEST_OPT_LEVEL"),
         OsStr::new("0")
     ));
+}
+
+#[test]
+fn first_failure_preserves_unknown_exit_and_never_retries_stderr() {
+    let row = json!({"id":"sample", "run":3, "attempt":2, "reason":"native_gate_timeout",
+        "exitCode":null, "elapsedMs":17, "stdout":"private"});
+    let mut out = Vec::new();
+    for state in [GateState::Passed, GateState::Blocked, GateState::NotRun] {
+        report_first_failure(&mut out, "host", state, &[], &row);
+    }
+    report_first_failure(
+        &mut out,
+        "host",
+        GateState::Failed,
+        &[GateState::Blocked],
+        &row,
+    );
+    report_first_failure(
+        &mut out,
+        "host",
+        GateState::Failed,
+        &[GateState::Failed],
+        &row,
+    );
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "first failed gate target=host run=3 attempt=2 id=sample reason=\"native_gate_timeout\" exit=unknown elapsedMs=17\n"
+    );
+    struct Broken(usize);
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            self.0 += 1;
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            unreachable!()
+        }
+    }
+    let mut broken = Broken(0);
+    report_first_failure(&mut broken, "host", GateState::Failed, &[], &row);
+    assert_eq!(broken.0, 1);
 }
