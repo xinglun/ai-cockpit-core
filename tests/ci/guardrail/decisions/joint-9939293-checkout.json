@@ -41,7 +41,6 @@
       "kind": "tcb_structure",
       "reason": "Use original workflow_execution_digests only. Match each original job step to its actual command context, preserve lane and evidence assignment by identity. Review the three additional entries and 31 changed positions against the actual source. All other entries must be byte identical. Do not replace the inventory comparison or suppress findings. Require the original candidate preflight, profile projection and execution inventory checks.",
       "evidence": [
-        "tests/ci/workflow-execution-inventory.json",
         "crates/cockpit-verification/src/workflow_structure/execution_inventory.rs",
         "crates/cockpit-verification/src/bin/projection_boundary/workflow_projection.rs"
       ]
@@ -57,10 +56,5 @@
       ]
     }
   ],
-  "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T17:09:00+09:00",
-    "independentOfImplementer": true,
-    "contentDigest": "e583812e7125d5c194b94afe900f0ae2c3275ed98e85321ac97dbae5ae298751",
-    "report": "tests/ci/guardrail/reviews/joint-9939293-correction-independent-plan-b7d2ce0d.md"
-  }
+  "planRevision": "e3d2aca592776409e1c2fddef31a58a5cdf62946"
 }
