@@ -56,5 +56,11 @@
       ]
     }
   ],
-  "planRevision": "e3d2aca592776409e1c2fddef31a58a5cdf62946"
+  "planRevision": "e3d2aca592776409e1c2fddef31a58a5cdf62946",
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI evidence reference review), 2027-01-01T17:29:04+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "dcf7cb3a18d8310c298a4bc1e55bd0f23809e15da068ee13fcddc199cdd01880",
+    "report": "tests/ci/guardrail/reviews/joint-9939293-checkout-evidence-independent-3a63b7d9.md"
+  }
 }
