@@ -1,6 +1,3 @@
-// Which repository gates may exist. Only a physical fact or the structure of a
-// trusted boundary justifies one. A frozen legacy gate may run while it is being
-// migrated, but never into a release or past an accepted replacement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Answer {
     Yes,
@@ -14,7 +11,6 @@ pub enum Territory {
     TcbStructure,
 }
 
-/// Where the judged input really comes from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputEvidence {
     ConstructedDomainState,
@@ -23,8 +19,6 @@ pub enum InputEvidence {
     ObservedTcbSourceStructure,
 }
 
-/// The six questions: pure rule, call route, already proven, physical
-/// fact, trusted boundary structure, neither of the last two.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Assessment {
     pub pure_rule: Answer,
@@ -85,16 +79,12 @@ macro_rules! gate_removal_admitted {
     };
 }
 
-// A changed source belongs to an accepted decision that states what proves it.
-// A pure rule additionally needs a proof of that exact file.
 macro_rules! change_reconciled {
     ($named:expr, $accepted:expr, $obliged:expr, $pure_rule:expr, $proven:expr $(,)?) => {
         $named && $accepted && $obliged && (!$pure_rule || $proven)
     };
 }
 
-// A frozen gate may follow moved sources: nothing else changes, every dropped
-// input is gone, and the correction is accepted.
 macro_rules! scope_correction_kept {
     ($only_inputs:expr, $dropped_are_gone:expr, $accepted:expr $(,)?) => {
         $only_inputs && $dropped_are_gone && $accepted

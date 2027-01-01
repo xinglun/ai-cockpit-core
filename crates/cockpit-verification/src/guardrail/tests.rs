@@ -60,7 +60,6 @@ impl Fixture {
 
     fn manifest(&self, gates: &[Value]) {
         self.write(MANIFEST, &json!({ "gates": gates }).to_string());
-        // Every frozen gate is in the ledger.
         let entries: Vec<_> = gates
             .iter()
             .filter(|row| row["responsibility"].is_null())
@@ -109,7 +108,6 @@ impl Fixture {
         );
     }
 
-    /// A repository whose first commit is an accepted baseline.
     fn new() -> Self {
         let mut fixture = Self {
             directory: tempfile::tempdir().unwrap(),
@@ -145,14 +143,12 @@ impl Fixture {
         decision
     }
 
-    /// Commit the accepted plan while its paths are still unchanged.
     fn plan(&self, decision: Decision) -> Decision {
         let mut decision = self.accept(decision);
         decision.plan_revision = Some(self.commit());
         decision
     }
 
-    /// Accept the content the working tree now holds for every planned path.
     fn record(&self, mut decision: Decision) -> Decision {
         let head = self.commit();
         decision.contents = decision
@@ -183,7 +179,6 @@ impl Fixture {
         );
     }
 
-    /// Plan, apply the change, then accept it.
     fn change(&self, paths: &[&str], extra: Value, apply: impl FnOnce(&Self)) -> Decision {
         let planned = self.plan(self.decision(paths, extra));
         apply(self);
@@ -219,13 +214,11 @@ fn only_content_that_was_planned_first_and_accepted_is_admitted() {
         f.write("src/new.rs", "new");
     });
     assert_eq!(fixture.judge(), Vec::<String>::new());
-    // A later rewrite of an accepted file needs a new acceptance.
     fixture.write("src/a.rs", "three");
     refused(&fixture.judge(), "accepted this content");
     fixture.write("src/other.rs", "unplanned");
     refused(&fixture.judge(), "src/other.rs: changed without");
 
-    // A decision written after the implementation is not a plan.
     let late = Fixture::new();
     late.write("src/a.rs", "two");
     let planned = late.plan(late.decision(&["src/a.rs"], json!({})));
@@ -289,7 +282,6 @@ fn renaming_a_proven_rule_away_needs_the_proof_of_its_successor() {
         "#[path = \"../../src/pay.rs\"]\nmod rule;",
     );
     fixture.baseline = fixture.commit();
-    // Start a fresh chain that already holds the proven file.
     fs::remove_dir_all(fixture.directory.path().join(".git")).unwrap();
     fs::remove_file(fixture.directory.path().join(BASELINE)).unwrap();
     run(fixture.directory.path(), &["init", "-q"]).unwrap();
@@ -316,7 +308,6 @@ fn admission(row: &Value) -> Vec<String> {
         json!({"gates":[{"id":row["id"],"registrationDigest":registration_digest(row)}]}),
         |f| f.manifest(&[legacy_gate(), row.clone()]),
     );
-    // The ledger is unchanged, so only the manifest is in the plan.
     fixture.judge()
 }
 
@@ -459,7 +450,6 @@ fn a_baseline_cannot_be_rerooted_and_must_chain_to_the_one_before_it() {
             .contains("did not pass")
     );
 
-    // Deleting the record does not start a new chain.
     let rerooted = Fixture::new();
     rerooted.write("src/a.rs", "unreviewed");
     fs::remove_file(rerooted.directory.path().join(BASELINE)).unwrap();
@@ -512,7 +502,6 @@ fn earlier_decisions_are_append_only_and_retired_ids_stay_retired() {
 #[test]
 fn a_second_chain_root_is_refused_wherever_it_comes_from() {
     let fixture = Fixture::new();
-    // A commit without parents that carries changed code.
     fixture.write("src/a.rs", "unreviewed");
     fs::remove_file(fixture.directory.path().join(BASELINE)).unwrap();
     let head = fixture.commit();
@@ -541,14 +530,12 @@ fn a_second_chain_root_is_refused_wherever_it_comes_from() {
 #[test]
 fn a_plan_must_precede_every_commit_that_touches_its_paths() {
     let fixture = Fixture::new();
-    // Implement, revert, plan, then restore.
     fixture.write("src/a.rs", "two");
     fixture.commit();
     fixture.write("src/a.rs", "one");
     fixture.change(&["src/a.rs"], json!({}), |f| f.write("src/a.rs", "two"));
     refused(&fixture.judge(), "planned first");
 
-    // A wrapped include still compiles the document in.
     let wrapped = Fixture::new();
     wrapped.write("src/a.rs", "include_str!(\n    \"../docs/table.md\"\n)");
     wrapped.write("docs/table.md", "rows");
@@ -591,7 +578,6 @@ fn a_conditional_or_commented_proof_does_not_count_and_an_unrelated_gate_replace
             "gates":[{"id":"native","registrationDigest":registration_digest(&row)}]}),
         |f| f.manifest(std::slice::from_ref(&row)),
     );
-    // The legacy entry is outside the legal domain: its rule needs a proof.
     refused(&fixture.judge(), "removed without");
 }
 
@@ -610,7 +596,6 @@ fn a_gate_covers_only_what_it_really_runs() {
         ],
         &case
     ));
-    // One case, a skipping run or another harness mode is not the suite.
     assert!(!covers(&case, &suite));
     assert!(!covers(
         &[
@@ -640,7 +625,6 @@ fn a_gate_covers_only_what_it_really_runs() {
             "--lifecycle-regression"
         ]
     ));
-    // Harness modes keep gates apart; reporting flags do not.
     let mode = |name: &str| Selection::of(&json!(["cargo", "test", "-p", "x", "--", name]));
     assert!(mode("--first") != mode("--second"));
     assert!(mode("--color=never") == Selection::of(&json!(["cargo", "test", "-p", "x"])));
