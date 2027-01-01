@@ -12,5 +12,10 @@
       "evidence": []
     }
   ],
-  "acceptance": null
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "d0c266a15a921dea7a52c6c3754b83eceb14aa0581f6651438b2b1b8b0694e74",
+    "report": "tests/ci/guardrail/reviews/joint-forward-guide-mcp-independent-plan-a5778762.md"
+  }
 }
