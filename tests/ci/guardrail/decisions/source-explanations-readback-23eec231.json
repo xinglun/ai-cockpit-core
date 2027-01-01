@@ -55,5 +55,11 @@
         "crates/cockpit-repository/tests/formal/dependency_cycle_projection.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T13:55:37+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "43b406f67a450983377f02025874301429032f6da0b240f3f1be89ee1c4da26a",
+    "report": "tests/ci/guardrail/reviews/source-explanations-three-batches-independent-plan-d86dca0e.md"
+  }
 }

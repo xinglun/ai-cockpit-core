@@ -64,5 +64,11 @@
         "crates/cockpit-repository/tests/formal/verification_attempt_advisory.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T13:55:37+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "5ea71028b024565d20a02fb3d7fe66018a343ec7c2cb5df4d0617fe1b402ba3d",
+    "report": "tests/ci/guardrail/reviews/source-explanations-three-batches-independent-plan-d86dca0e.md"
+  }
 }
