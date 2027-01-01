@@ -1,0 +1,42 @@
+{
+  "id": "windows-mirror-parent-b9239d7f",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Joint plan on b9239d7f7b37179de20d59f633a1a5f95129d6f0 tree 21dcdd3108284100a366f6af866eaa49985a26b5. Preserve the full duties of 719a8e19b3016b117ec8b837ffedf3240fa72380:tests/ci/guardrail/decisions/windows-mirror-parent-ba534833.json. Reference only. All five plans require fresh joint independent intake before any edits. One linear chain: held enumeration, corrected private interface, independent source review, Claude consumer, mirror, generated inventory. Separate exact scopes at joint final review. No sibling merge, earlier credit or change to baseline, rules or permissions. Retain all failures. New results not_run. Stop on drift.\n\nCodex alone. Preserve the joint history, projection, import and consumer obligations and their complete physical and proof requirements. Retain the strict MSVC library and test exit 101 for mirrored_parent on historical ba534833. Prior reviewed reference 7f1c148a4baff61b11f53299ca4fee81f2525edc is a byte comparison only. No sibling merge, approval transfer, source change before independent intake or separate early credit. Recheck the combined tree including strict repository test compilation, original 25 selections, 44 samples, original roots and designated negatives, physical and platform duties. No overlap with Runtime Reader or Linux fixture edits. Require independent intake before editing and independent content review. Preserve the Windows CLI strict cross-check exit 101 on cceddd78 at execution_context.rs:856, distinct from the earlier Windows diagnostic. Limit the executable code change to the existing mirrored_parent statement in stage_pinned_executable at mode 100644 blob 4ea76e71c824a5ee5dd6d87804130cdcb8de944e. Select mirror_source with the identical prefix == install_prefix predicate, logical_relative.as_path() for true and target_relative otherwise. Before component_root, use #[cfg(unix)] let mirrored_parent = mirror_source.parent()?; and #[cfg(not(unix))] mirror_source.parent()?; so both branches still validate exactly once and return None at the original point. From reference 5cd5331e78e55bb30eedda87c29c722ea5b80ba8 also remove only private Rustdoc lines 658,660,662,697-698,725-726,1182, yielding 28ac3455fe04063b4616d0fad6325c5ec84ab078. Confirm locate_executable keeps declared entry, canonical parent and actual target distinct. Check executable_link_unconfirmed, installed_outside_repository and docs/reference/verification-execution-policy.md lines 41-51 preserve link identity, refusal, external PATH and retarget semantics. No public docs, examples, attributes on examples or tests change. Compare rustdoc case identities and modes if any example is implicated. No other byte, use site, call order, staging selection, permissions, identity, guard, proof, timeout, assertion, workflow or inventory change. No lint exemptions or dummy calls.\n\nRequire strict locked offline checks of cockpit-repository lib and cockpit-cli ai-cockpit bin for x86_64-pc-windows-msvc and native Unix, fmt, strict Clippy, diff, source binding, SSOT, budget, dependencies and original checker. Verify original installed-tool identity and external-prefix identity tests on applicable Unix, all original registered duties, five platforms and exact proof inputs on the actual combined candidate. Retain 328 Gates and 161 prePush entries. Cross-checks cannot establish Windows execution. Native Windows build, original Windows gate, formal CI and Release remain separate. Stop for drift or additional changes. No new credit or baseline move. All new results not_run.",
+  "paths": [
+    "crates/cockpit-repository/src/execution_context.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "permit_type",
+      "reason": "Preserve the existing pinned file input and caller scope, no acquisition or execution change. Verify the original guarded call and return types.",
+      "evidence": [
+        "crates/cockpit-repository/src/execution_context.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify the sole caller, both early returns before staging, unchanged Unix mirror call and non-Unix staging selection, original executable identity anchors and no new authority.",
+      "evidence": [
+        "crates/cockpit-repository/src/execution_context.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/business_rule_source_binding/next_wave.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Preserve the original installed executable and external prefix observations, actual host suites and Windows strict build. Test references are obligations, not run results.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/environment_identity_tests.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Keep all four registered source associations, original positives and designated negatives, separate from host observations.",
+      "evidence": [
+        "crates/cockpit-core/tests/formal/executable_link.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_execution_outcome_custody.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_route_metadata_custody.rs",
+        "crates/cockpit-repository/tests/formal/delegated_scope_protected_paths.rs"
+      ]
+    }
+  ]
+}

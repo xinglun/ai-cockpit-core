@@ -1,0 +1,46 @@
+{
+  "id": "windows-projection-import-b9239d7f",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Joint plan on b9239d7f7b37179de20d59f633a1a5f95129d6f0 tree 21dcdd3108284100a366f6af866eaa49985a26b5. Preserve the full duties of 719a8e19b3016b117ec8b837ffedf3240fa72380:tests/ci/guardrail/decisions/windows-projection-import-c3b78b1d.json. Reference only. All five plans require fresh joint independent intake before any edits. One linear chain: held enumeration, corrected private interface, independent source review, Claude consumer, mirror, generated inventory. Separate exact scopes at joint final review. No sibling merge, earlier credit or change to baseline, rules or permissions. Retain all failures. New results not_run. Stop on drift.\n\nCompanion to capstd-documentation-status-query-b9239d7f, one child implementation only.\nDuring original private interface creation only, Codex separates cap_fs_ext::MetadataExt into a #[cfg(any(unix, test))] import. Keep FollowSymlinks and OpenOptionsFollowExt unconditional. Expected mode 100644 blob 08ed6950d8a30fada562b40310b82809abd94ae3. Reversing just this import delta in memory must reproduce a7bd67deb28a549748bc65154899e9f6dc73da1e from 5863a738d8c47954c7eaedb36a485e5a8377d9c2. No logic, tests, warnings policy, permissions or platform behavior changes. Original parent module and consumer stay exclusively under the joint plan, respectively a603b233a9f2e0758676103b07193168b098fef4 and 553ca67fdf0b6537d40a93f867c62408d9d767a5. Independent review of both interface sources and actual evidence bindings before Claude alone connects the original consumer. No sibling merge. Preserve Windows file_identity and Unix and test-only metadata identity checks, all errors, budgets, zero/one open, 44 samples and separate physical obligations. Keep the previous strict failures and archived history. Stop on drift.\n\nOn the complete fixed tree run original strict Windows MSVC library and CLI checks plus applicable test compilation, original 25 ordinary selectors and 44 samples, seven roots and designated negatives, original checker, fmt, strict Clippy, source budgets, SSOT and dependencies. Keep Linux x64/ARM64, macOS x64/ARM64 and Windows x64 physical evidence and diagnostic, formal CI and Release results separate. Cross checks cannot stand in for native results. All new evidence not_run.",
+  "paths": [
+    "crates/cockpit-repository/src/registered_worktree_evidence/projection_read.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Independent inspection of root acquisition, lifetime, confinement, relative inputs, raw byte and error fidelity. Parent declaration only. Compare original consumer requirements against the full new child at content review. Existing anchors only; not_run. Only the two legacy projection readers change how they reach repository files, through the accepted read only root borrowed from one query. The cited source holds the current path checks and reads that must be preserved.",
+      "evidence": [
+        "crates/cockpit-repository/src/registered_worktree_evidence.rs",
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/documentation_status.rs"
+      ]
+    },
+    {
+      "kind": "permit_type",
+      "reason": "Existing PinnedRoot and caller evidence only at planning. Require actual private ProjectionRoot, acquisition, scoped borrowing and lifetime in crates/cockpit-repository/src/registered_worktree_evidence/projection_read.rs on the implementation tree at source review and final content acceptance. Record that actual path and object in final evidence. No prior type proof or execution permission.",
+      "evidence": [
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/registered_worktree_evidence.rs",
+        "crates/cockpit-repository/src/documentation_status.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Retain the original evidenceObservation and materialReviewRecord obligations on the bound parent, including existing positive and negative selections. No new business rule. Neither model proves native directory handling. Independent fixed-tree evidence required, not_run.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/evidence_observation.rs",
+        "crates/cockpit-repository/tests/formal/material_review_record.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "On isolated synthetic temporary data only, cockpit-repository --lib registered_worktree_evidence::projection_read::tests:: exact suffixes root_display_and_relative_read, metadata_missing_and_present, bounded_bytes_exact_and_excess, unbounded_bytes_preserve_content, directory_names_and_missing, entry_error_is_preserved, observations_leave_fixture_unchanged. Use inert in-memory errors for error projection. Record exact discovery, no missing or ignored case, platform and logs. Existing promotion_evidence_input synthetic legacy matrix stays separate. Linux, macOS, Windows native identity and entry semantics independently pending; no simulated result counts as native. All not_run. Ordinary synthetic inputs and unchanged tree on applicable native platforms, original matrix retained. No new results yet. Require actual single-query zero and one open observations on the new complete tree, as specified above. No native credit.",
+      "evidence": [
+        "crates/cockpit-repository/tests/promotion_evidence_input.rs",
+        "crates/cockpit-repository/src/registered_worktree_evidence.rs",
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/documentation_status.rs"
+      ]
+    }
+  ]
+}

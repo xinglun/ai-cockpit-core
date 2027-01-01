@@ -1,0 +1,56 @@
+{
+  "id": "held-attempt-enumeration-b9239d7f",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Joint plan on b9239d7f7b37179de20d59f633a1a5f95129d6f0 tree 21dcdd3108284100a366f6af866eaa49985a26b5. Preserve the full duties of 719a8e19b3016b117ec8b837ffedf3240fa72380:tests/ci/guardrail/decisions/held-attempt-enumeration-9939293.json. Reference only. All five plans require fresh joint independent intake before any edits. One linear chain: held enumeration, corrected private interface, independent source review, Claude consumer, mirror, generated inventory. Separate exact scopes at joint final review. No sibling merge, earlier credit or change to baseline, rules or permissions. Retain all failures. New results not_run. Stop on drift.\n\nCodex alone. Both targets have unchanged entries and no intervening changes from the formal baseline. If formal or integration parent changes, recheck ancestry, source and obligations before any implementation. No baseline, CI, registry, manifest, workflow or consumer outside the two listed paths is part of this decision. verification_evidence.rs original blob 2d95b4b795e101b11a789febc1e11b4b8c7dbeb1 identical to baseline. No branch combination. Only the five listed scopes may share this chain. Require independent plan intake and verification of the actual source scope before implementation. The five C02/C03 roots and 84 ordered input references (34 distinct paths) must be checked against this parent and final candidate. No renewed author attestations or historical report collection required. Stop on any actual conflict or unknown mapping. No edits to their registrations or rule sources. No Knowledge, Contract history, diagnostic or CI implementation changes.\n\nOnly replace ordinary directory enumeration in historical_attempt_binds_input for supported Unix hosts. The existing amendment_invalidated_verification_input_ready strict root_dir -> ai -> evidence_dir handles are the sole origin. Borrow these existing handles for the two local historical attempt readers and use evidence_dir.entries() on exactly the same directory as the existing bounded content reader. Carry the original pairing privately within this call only. Reconfirm the held chain from the same existing root with the existing strict helpers before and after each scan including errors and early returns. No fresh root, no path-based reacquisition or fallback, no caching or new caller-selectable flag. Keep the existing outer API. Keep non-Unix behavior unchanged and uncredited. Reject unconfirmed relationships rather than reporting no matches or a successful observation. Any need to change policy, root source, protected inputs outside scope or ordering stops work for review.\n\nKeep original first-error and early-match streaming order, fresh enumeration for each pre-existing pass, raw names and original non-UTF8 handling, prefix/suffix and Digest parsing, path attribution and IO errors, 4 MiB bounded no-follow reads, duplicate-key rejection, record matching, prior state, original CompleteProof and FreshExecutionRequired return branches, all digest, command, and receipt requirements. No new pass, approval, reissue, retry, execution, writes or effect. Do not infer actual execution or settlement from a filename. No change to initial ambient bootstrap, other path readers, locks or archive behavior. Those remain separate. This is one reader only. The private cfg(test) child must use an explicit relative module path consistent with lib.rs's existing path-based parent.\n\nOne complete read-only module. Reference only: 008ada48ee6b08f7e5cd85cc565ac2453e5fc5d8, production blob 7481dc5d011dc4fb4c9b04b03c66dd7f7b7b9d78 (62948 bytes), private Unix test child 19b015192915045054ad2446b4553a70294ae517 (4264 bytes). Omit only the redundant standalone comment at reference line 452. Eager self.confirm() and scan_error_precedes_postcheck_error preserve the postcheck and first error, with no example or attribute change. Require exact remaining bytes (62872 production bytes) after intake, including the first-error correction and all eight original tests. Preserve the 59770-byte parent source outside this precise diff. No edits to original assertions or thresholds. Stop for separate review on any drift or unresolved ownership. The two entries are the existing complete-receipt and fresh-input history reads within amendment_invalidated_verification_input_ready. Check both directions from the existing root and back from each enumeration and bounded read. The path label is diagnostic only for the scoped Unix scan. Keep the existing bootstrap and unsupported host behavior outside this migration claim. No unconfirmed access or fallback.\n\nOn successful precheck, always complete the postcheck even for iterator errors or early match. If scanning failed, preserve its first error even when postcheck also fails. Otherwise a failed postcheck returns its own error, never a match or confirmed absence. Only a confirmed scan can return its original boolean. Preserve existing early return, identity, ordering, error context and per-pass visibility. No change to the underlying business judgment.\n\nBefore content acceptance verify the original five bound-source roles, proof selection, production call sites, all existing Gate and prePush associations, raw same-tree ordinary results, original checker, SSOT, dependency direction, exact diff, sizes, format and scoped strict lint. Use existing isolated fixtures only. The test child is absent at planning time and must be included in the actual physical witness references at content review. Require independent review of the actual early stop and original read-error attribution. Retain exact five-root mathematical and negative duties on the new tree. Old local results cannot discharge them. Require native Linux and macOS identity, names, ordering, two-pass and first-error evidence separately. Non-Unix, formal Linux, supported hosts and release duties remain open until evidenced. No migration or operational credit from a static plan or isolated fixture. All new evidence not_run.\nAfter intake first verify the isolated two-path implementation and ordinary tests, scope and structural checks. Reverify all five roots, original positive and designated negative stages, native observations and applicable original duties together on the final frozen combination before content acceptance. No prior run is transferred. Do not change any rule, registration, other source or approval.\nRequired final production blob 85c7f2fe635e28b8e7bb7f6083114f0fa93fdd5d and unchanged test child.",
+  "paths": [
+    "crates/cockpit-repository/src/repository_facade/verification_evidence.rs",
+    "crates/cockpit-repository/src/repository_facade/verification_evidence/held_attempt_tests.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Trace both existing callers in both directions with original held-directory lifetime and no additional authority. Preserve full repository_facade extracted selection, real bound inputs, existing manifest, 328 Gate and 161 prePush, all architecture and native obligations. No new registry input unless separately approved. Stop on unresolved source mapping.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/verification_evidence.rs",
+        "crates/cockpit-repository/src/lib.rs",
+        "crates/cockpit-repository/src/evidence_store.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/declared_verification_binding_proof.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/ordinary_execution_outcome_proof.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/ordinary_route_metadata_proof.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/verification_input_observation_proof.rs"
+      ]
+    },
+    {
+      "kind": "permit_type",
+      "reason": "Directory borrow, not execution authority. Only already-held handles for the originating call. Confirm original parent and object correspondence on all returns. No new permission, issuer or external effect.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/verification_evidence.rs",
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/evidence_store.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Keep evidenceClassRecord, declaredVerificationBinding, ordinaryExecutionOutcomeCustody, ordinaryRouteMetadataCustody and verificationInputObservation including every exact positive, negative and source input. These roots cover existing rules, not physical enumeration. Require independent unchanged rule correspondence and normal selection on a future fixed tree. No new pure decision. Not run.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/evidence_class_record.rs",
+        "crates/cockpit-repository/tests/formal/declared_verification_binding.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_execution_outcome_custody.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_route_metadata_custody.rs",
+        "crates/cockpit-repository/tests/formal/verification_input_observation.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Proposed cockpit-repository --lib verification_evidence::held_attempt_tests:: exact suffixes empty_scan_has_no_match, names_and_bytes_preserved, two_scans_start_at_first_entry, first_match_stops_stream, entry_error_keeps_directory, uncertain_chain_overrides_match, scan_error_precedes_postcheck_error, confirmed_scan_preserves_both_results. Isolated harmless temporary entries and inert injected errors at the real private iterator only. No actual receipt or transaction, no lifecycle or authority invocation. Eight distinct hits with zero ignored required. Independently confirm Unix identity and native iteration semantics including two complete scans and unchanged first error before release. Keep non-Unix and all existing effect-dependent obligations open, no execution of them here.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/verification_evidence.rs",
+        "crates/cockpit-repository/src/contract_amendment/tests.rs",
+        "crates/cockpit-repository/src/evidence_store.rs"
+      ]
+    }
+  ]
+}
