@@ -1,8 +1,11 @@
+#[path = "first_stop_rule.rs"]
+mod first_stop_rule;
 use anyhow::{Context, Result};
 use cockpit_verification::composition::{
     OwnerInterruptionGuard, initialize_composition_supervisor_backend,
     reap_composition_supervisor_descendants,
 };
+use first_stop_rule::diagnostic_first_stop;
 use rustix::io::ioctl_fionbio;
 use rustix::process::{Pid, Signal, getpgrp, getpid, getsid, kill_process_group, setsid};
 use std::io::{self, Read};
@@ -44,21 +47,7 @@ fn first_stop(
     local: Option<Instant>,
     completed: bool,
 ) -> Option<CaptureStop> {
-    if signal {
-        return Some(CaptureStop::Interrupted);
-    }
-    let owner = owner.filter(|at| now >= *at);
-    let local = local.filter(|at| now >= *at);
-    if completed && (owner.is_some() || local.is_some()) {
-        return Some(CaptureStop::Drain);
-    }
-    match (owner, local) {
-        (Some(a), Some(b)) if a == b => Some(CaptureStop::Both),
-        (Some(a), Some(b)) if b < a => Some(CaptureStop::Local),
-        (Some(_), _) => Some(CaptureStop::Owner),
-        (None, Some(_)) => Some(CaptureStop::Local),
-        (None, None) => None,
-    }
+    diagnostic_first_stop!(now, signal, owner, local, completed)
 }
 
 #[test]
