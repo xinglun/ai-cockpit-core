@@ -38,6 +38,18 @@ The CLI cannot force a host application to open or expand a conversation UI;
 hosts must surface the returned body or stderr, and a person can replay the durable handoff with
 `ai-cockpit work-item outcome --repo <repository> --id <work-item>`.
 
+## Display lifecycle times in a chosen time zone
+
+For a read-only Outcome, add `--display-timezone Asia/Tokyo` to the CLI command
+above, or pass `displayTimezone: "Asia/Tokyo"` to MCP `work_item_outcome`.
+The IANA time zone affects the human handoff only. Recorded UTC facts stay
+unchanged, and missing transitions or unconfirmed elapsed times stay unknown.
+
+With CLI `--json` and a time zone, read `humanHandoff` and `displayTimezone`
+alongside the Outcome fields. In MCP `structuredContent`, read
+`humanHandoff` for the display and `outcome` for the facts. Omit the time
+zone for immutable archive delivery with `--delivery` or `delivery: true`.
+
 ## Archive delivery boundary
 
 `archive` and supported historical-archive paths always prepare the complete
