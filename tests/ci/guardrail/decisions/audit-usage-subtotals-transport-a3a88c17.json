@@ -1,0 +1,21 @@
+{
+  "id": "audit-usage-subtotals-transport-a3a88c17",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective sequential carryover on adcb9971663c6abd5d2a537837e39254fa7f6a2b, tree 7a3330c77cb241a39f9d74ed4311d4e5dd41e006. The original prospective decision 8bed01146e85d899a3faefe958c8fade389ba3bb follows below unchanged as historical scope and order. This shared intake precedes every listed target's first change. Apply the original source steps in their recorded order. Keep past approvals and results tied to their original sources and mark previously unverified duties open. No changes to command selection, protections or verification requirements.\n\nProspective single-test-file plan on a3a88c17499089f6603ad9b158f123c46c9ccbd5, tree b2924044dc7c94aa48a2002f96bb93e188e6e136. Obtain independent committed prior review before source changes and independent exact-content acceptance after verification. Change only crates/cockpit-cli/tests/audit_query.rs from 100644 df7d3031163b85c4558aadb3afb18d0eaef95200 to 100644 7c3a7b663f1da3feca5782353e5bf21d4e4e70ad; preformatted reviewed diff SHA-256 08d9fae06b8590f8965d6900f31fc3478489dc9e9de8b22505b4591a1e198aae. Extend cli_and_mcp_share_combined_filters_and_bound_cursor_pages using its existing normal isolated fixture and its two existing usage records. Keep the existing two cursor-page results and all original assertions. Use the same page arguments for CLI query, MCP audit_query and stdout-only filtered CLI export; assert identical source-bound items and pageUsageSubtotals where applicable. Assert one reported-model group, the declared configured model, record count one and input tokens four then five on the two pages. No new repository, no new fixture setup, no new Work Item or approval outside the existing fixture, no file export, no production source or authority changes, no Gate changes and no hosted or native credit. After independent prior review, run only the named existing ordinary integration fixture and cargo fmt --all --check in the permitted isolated test environment. If the existing fixture's setup is outside the authorized scope, retain not_run and do not substitute real or fabricated records. Retain historical Knowledge transport evidence and the original G1 deferral; this only proposes ordinary data coverage and claims no result.",
+  "paths": [
+    "crates/cockpit-cli/tests/audit_query.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Ordinary report data assertion in the existing fixture. Production access, safety behavior, read-only routes and independent evidence remain unchanged.",
+      "evidence": [
+        "crates/cockpit-cli/tests/audit_query.rs",
+        "crates/cockpit-repository/src/audit_query.rs"
+      ]
+    }
+  ],
+  "contents": {
+    "crates/cockpit-cli/tests/audit_query.rs": "100644 7c3a7b663f1da3feca5782353e5bf21d4e4e70ad"
+  }
+}
