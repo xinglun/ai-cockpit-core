@@ -282,8 +282,6 @@ fn collect(root: &Path, dir: &Path, output: &mut Vec<Reference>) -> Result<(), S
         }
         let kind = entry.file_type().map_err(|e| e.to_string())?;
         if kind.is_dir() {
-            // Another checkout nested in this one is not this repository's
-            // source. A commit cannot carry a `.git` entry to hide one.
             if path.join(".git").symlink_metadata().is_ok() {
                 continue;
             }
