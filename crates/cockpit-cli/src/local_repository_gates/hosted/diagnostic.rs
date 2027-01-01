@@ -867,6 +867,9 @@ fn execute_gate(
         };
         let (output, stop, overflow) = match capture {
             Ok(value) => value,
+            Err(error) if error.is::<session::StoppedBeforeLaunch>() => {
+                return Ok((GateState::NotRun, "owner_stopped_or_deadline", None));
+            }
             Err(error) => {
                 observe_workspace(None, "custody_unconfirmed", false);
                 return Err(error.context("diagnostic process custody unconfirmed"));
