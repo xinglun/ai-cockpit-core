@@ -104,9 +104,16 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T19:31:49+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T16:02:45+00:00",
     "independentOfImplementer": true,
-    "contentDigest": "35331e06c71af806a24b9c1590477e180fab094a4ecb7dce681147d971afb2dc",
-    "report": "tests/ci/guardrail/reviews/ordinary-workspace-joint-independent-plan-88b2328b.md"
+    "contentDigest": "dd56c83c96a2c443946d0be1080004e911e61dc234af32a9050ca3088c59bf70",
+    "report": "tests/ci/guardrail/reviews/integrated-hci-ordinary-independent-content-3cb9f20c.md"
+  },
+  "planRevision": "403ccd53795d077fb2eff2821d76cf9f2247b502",
+  "contents": {
+    "crates/cockpit-verification/tests/formal/composition_launch_custody.rs": "100644 79deb85638b96a420da3e0094407dffda3569f53",
+    "crates/cockpit-repository/src/evidence_store.rs": "100644 35aadb6424cd91be76919711a305d7e9a4ba7920",
+    "crates/cockpit-repository/src/lib.rs": "100644 e03d81a76b089ff6a6e7ebec9e32ddfca58d2312",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs": "100644 c17d68f9c3531550fa2a3385f29c2f00343fe1fc"
   }
 }

@@ -15,9 +15,13 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T20:13:01+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T15:42:58+00:00",
     "independentOfImplementer": true,
-    "contentDigest": "5b5db2dd2283981f9032021dec59e09a441b2e4fdcca6b895a3ef833627bc412",
-    "report": "tests/ci/guardrail/reviews/decision-source-object-ssot-independent-plan-c0252677.md"
+    "contentDigest": "93e3d175295c88f0c61972bc5101f0883d9a5e57af5a24e98be409ecfeadaa65",
+    "report": "tests/ci/guardrail/reviews/integrated-content-independent-review-846c4df6.md"
+  },
+  "planRevision": "4eb9023296486d584881f5b50b6d4d94473d0c37",
+  "contents": {
+    "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs": "100644 5270a8f35f3157d51abce51e8d44effdab1124e9"
   }
 }

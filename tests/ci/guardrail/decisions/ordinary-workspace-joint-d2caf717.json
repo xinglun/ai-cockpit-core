@@ -66,9 +66,24 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T19:31:49+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T16:02:45+00:00",
     "independentOfImplementer": true,
-    "contentDigest": "43e3620d24cf62c60790eeeb938ca0d6b46c0f3c5f8b5ccb4423895b83742a68",
-    "report": "tests/ci/guardrail/reviews/ordinary-workspace-joint-independent-plan-88b2328b.md"
+    "contentDigest": "1e0ec456675281d61fe5314c0424463dd1aed97810286cac17194fd389903743",
+    "report": "tests/ci/guardrail/reviews/integrated-hci-ordinary-independent-content-3cb9f20c.md"
+  },
+  "planRevision": "403ccd53795d077fb2eff2821d76cf9f2247b502",
+  "contents": {
+    "crates/cockpit-cli/src/workspace_package_runner/owed_checks_rule.rs": "100644 816c6424c19c88e7a3c80e82c7acbf698226fd93",
+    "crates/cockpit-cli/src/workspace_package_runner/required_tests.rs": "100644 91773448e0b2f36b7b27fbc27c5aea853deb5675",
+    "crates/cockpit-cli/src/workspace_package_runner/required_tests_rule.rs": "100644 2f79600f5299f5f04522d89fdbcb16e685f99c25",
+    "crates/cockpit-cli/tests/formal/owed_checks.rs": "100644 2298af09939caf347c3c2e56858ec813e6e6f09c",
+    "crates/cockpit-cli/tests/formal/required_test_inventory.rs": "100644 c5c7694d7b91e854f5a38ffc15e73b46b7041baf",
+    "crates/cockpit-verification/src/guardrail/required_test_rows_rule.rs": "100644 637d1a9ccdb00641cb10779f691410816ec2be36",
+    "crates/cockpit-verification/tests/formal/required_test_rows.rs": "100644 8efe1c07115b5efec424ab8088055bdad27f3387",
+    "tests/ci/workspace_required_tests.json": "100644 776e89f7a850ee3acbde9ac466fcaa36e2a2663b",
+    "crates/cockpit-cli/tests/prerequisite_observation_exit.rs": "100644 35180b1a8915ca0be30d7040f123f2f2f2e88870",
+    "crates/cockpit-cli/tests/workspace_package_runner.rs": "100644 a9285999a42f6838c0ce858ae91ad0afe9f56b10",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs": "100644 1934c79d824b17f36628cef6d9530012694336de",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/required_checks_proofs.rs": "100644 ee1b0a606eaa8da454f432e1c35d164405494275"
   }
 }
