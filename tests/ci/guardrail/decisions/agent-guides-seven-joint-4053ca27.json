@@ -27,5 +27,11 @@
     "agents/skills/provider-resource-finalization.md": "100644 69ed9ff8e178fee394ae8ba6bfd0af69b2ba899d",
     "agents/skills/release-upgrade-acceptance.md": "100644 9f284abee33638003b5852984da9cc9137768638",
     "agents/skills/verification-failure-recovery.md": "100644 7c085b55ee699d158422f2ad25e76bc90529a184"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T16:42:31+00:00",
+    "independentOfImplementer": true,
+    "contentDigest": "4039e910f4336d705d96f742a45ef7434c1bbeaaf081942755918c2c77921299",
+    "report": "tests/ci/guardrail/reviews/linear-content-independent-review-972d9c45.md"
   }
 }

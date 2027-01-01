@@ -97,5 +97,11 @@
   "contents": {
     "crates/cockpit-cli/src/workspace_package_runner/amendment_partition.rs": "100644 9102f4f4d2620aac108b6df4a5cdb0ade2278229",
     "crates/cockpit-cli/src/workspace_package_runner/owned_failure.rs": "100644 29b51961eaab585032582981d4dd9ebe25fb9a0d"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T16:42:31+00:00",
+    "independentOfImplementer": true,
+    "contentDigest": "a56621fa612869b90830924ca57a84f96d86c1571fde00942b6e6655f115ffbd",
+    "report": "tests/ci/guardrail/reviews/linear-content-independent-review-972d9c45.md"
   }
 }

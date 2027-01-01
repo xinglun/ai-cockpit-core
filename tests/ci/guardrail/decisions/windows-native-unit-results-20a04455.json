@@ -20,5 +20,11 @@
   "planRevision": "bc96c0819d38275fb0521935664b80bd510bec5a",
   "contents": {
     "tests/ci/gate-plan-artifact/src/windows_native_runner.rs": "100644 49a420b08d8cada3d52f38777f35eebf52d49280"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T16:42:31+00:00",
+    "independentOfImplementer": true,
+    "contentDigest": "fbcca4f221bc4ca4bb910971bcd10108ea3dfa09b77f295f40df105ba5246c0e",
+    "report": "tests/ci/guardrail/reviews/linear-content-independent-review-972d9c45.md"
   }
 }

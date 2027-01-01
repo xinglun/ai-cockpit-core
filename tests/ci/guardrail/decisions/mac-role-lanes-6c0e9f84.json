@@ -20,5 +20,11 @@
   "planRevision": "bc96c0819d38275fb0521935664b80bd510bec5a",
   "contents": {
     "tests/ci/workflow-tools/mac_parallel.rs": "100644 f6824ae3b370126c544716f31fc473ca8da21efe"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T16:42:31+00:00",
+    "independentOfImplementer": true,
+    "contentDigest": "deb6b2b5128530907e8ba994acf5684c7c21f5468f774b6c6481f998dca3637e",
+    "report": "tests/ci/guardrail/reviews/linear-content-independent-review-972d9c45.md"
   }
 }

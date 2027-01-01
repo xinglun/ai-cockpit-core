@@ -90,5 +90,11 @@
     "crates/cockpit-verification/src/workflow_structure/deadlines.rs": "100644 dba536c20a166f11e04c2aca36edebf652131e51",
     "crates/cockpit-verification/src/workflow_structure/deadlines/linux_diagnostic_budget_rule.rs": "100644 2829db1baf7efafb26b20a6ea3e28e3eaa164ea3",
     "crates/cockpit-verification/tests/formal/linux_diagnostic_budget.rs": "100644 8fc6045d4c7ebfbf54ebbf213ecbf493084f5398"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T16:42:31+00:00",
+    "independentOfImplementer": true,
+    "contentDigest": "9a845fc3f92523ad50b69db4ea5e0b49290b6dc9ea2f31937c3d1035d04d51b8",
+    "report": "tests/ci/guardrail/reviews/linear-content-independent-review-972d9c45.md"
   }
 }

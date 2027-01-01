@@ -19,5 +19,11 @@
   "planRevision": "6e527114568b366a3b2be4bf908f51c56e43de62",
   "contents": {
     "tests/ci/gate-plan-artifact/src/verification_diagnostic.rs": "100644 9d26c28273e01160b80abd728346687b5bb4c84f"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T16:42:31+00:00",
+    "independentOfImplementer": true,
+    "contentDigest": "ce6df9e278c1d5175f1bb0123d3663e887df9a58ad08e30ac24dc5d6813b7f4c",
+    "report": "tests/ci/guardrail/reviews/linear-content-independent-review-972d9c45.md"
   }
 }

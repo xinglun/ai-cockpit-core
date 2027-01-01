@@ -61,5 +61,11 @@
     "crates/cockpit-cli/src/repository_precheck.rs": "100644 3b59e31e9b9af7ceb21ed236afa15748e2ec16cc",
     "crates/cockpit-cli/src/repository_precheck/runtime_budget.rs": "100644 13d5dc4094f4167f0050d095645213951b873952",
     "crates/cockpit-verification/src/documentation_budget.rs": "100644 7021b8cb41e0dd44fb18336837aa0e675aa28822"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T16:42:31+00:00",
+    "independentOfImplementer": true,
+    "contentDigest": "cbabb8ba3acc534117fdc9694b20000a86db0d79ae822dc60d84d8488b53ec4f",
+    "report": "tests/ci/guardrail/reviews/linear-content-independent-review-972d9c45.md"
   }
 }

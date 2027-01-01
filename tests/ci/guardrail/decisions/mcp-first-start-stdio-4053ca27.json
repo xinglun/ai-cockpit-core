@@ -17,5 +17,11 @@
   "planRevision": "6e527114568b366a3b2be4bf908f51c56e43de62",
   "contents": {
     "crates/cockpit-cli/tests/mcp.rs": "100644 5db935ce30ba2e61e7c08da7a2bb2751abda860d"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T16:42:31+00:00",
+    "independentOfImplementer": true,
+    "contentDigest": "31508f713fb7b832d31c6b7a2ccb50898b65bbe23d931c318cbc2420f5f667cc",
+    "report": "tests/ci/guardrail/reviews/linear-content-independent-review-972d9c45.md"
   }
 }
