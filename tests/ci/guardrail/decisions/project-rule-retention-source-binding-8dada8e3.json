@@ -1,0 +1,43 @@
+{
+  "id": "project-rule-retention-source-binding-8dada8e3",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Parent 8dada8e3e0e094e249dba677183e1f129cd2fcf8 tree e04b991f5a78b5d21cdf5101edfe70386042ccab. Only after independent plan acceptance, Codex as sole writer removes exactly the single non-executable Rustdoc line 214 above is_retained_by. The existing trilingual project-rule-draft pages and the production selector already express retention of unchanged or tightened restrictions. Preserve the function, all executable tokens, examples, tests, mode and LF. Recompute the original SHA-256 of the entire final raw draft source, independently check that exact diff and replace only the DRAFT digest in the existing producer binding, from 8e3baf217c4e7c1373855a2053fd51c2f57f1cb5282d7a442493bdb0b50ccb06 to f99d9b87944dceacc0ce3cd497c709508646210791680c62f8804203fb2484ac. Stop on any mismatch.\n100644 crates/cockpit-core/src/governance/project_rule_draft.rs 40694a550322e2c27ddd8a412ba137f2da972b04 -> b1bc035232e4b2f5d1c87fb9950825cac44e7c27\n100644 crates/cockpit-verification/src/bin/projection_boundary/object_selector_binding.rs 3dc23f757fd792b199b9e62e700f225f9904d9b5 -> 3eeaa3b5ed86e125a709d6da525540a497219944\nNo other edit. Preserve every other digest, producer, source check, rejection, algorithm, assertion, specification, assumption, proof phase, gate (328/161), trust boundary and permission. Do not change inventory, other source diagnostics, baseline, prior receipts or open obligations. No business dependency on documentation. Keep earlier failures. All checks must use the same fixed candidate. No prior results transferred.",
+  "paths": [
+    "crates/cockpit-core/src/governance/project_rule_draft.rs",
+    "crates/cockpit-verification/src/bin/projection_boundary/object_selector_binding.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify the exact two blobs, raw producer digest and all original binding refusals including the three object_selector_binding tests, full dependency direction, SSOT, source and green budget diagnostics (only this one line removed), fmt, strict Clippy, staged diff, old and current guardrails, HCI inventory and source bindings. No approval implied by remaining diagnostics. All not_run.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/projection_boundary/object_selector_binding.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs",
+        "crates/cockpit-verification/tests/ssot_projection_boundary.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Run original rule retention, governance rule change, draft and documentation tests including tightening, exact change decisions and rejection behavior in existing isolated fixtures only. Check rustdoc inventory and unchanged executable examples. No external publication or real decisions. Preserve distinct native, formal CI and Release duties and the eight pending targets. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/src/governance/project_rule_draft.rs",
+        "crates/cockpit-core/tests/governance_rule_change.rs",
+        "crates/cockpit-repository/tests/project_rule_draft.rs",
+        "crates/cockpit-cli/tests/rule_review_execution/rule_retention.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Recheck all seven registered affected roots and all original phases on the fixed tree. Require every positive and each designated negative at its registered theorem, cfg, assertion and location. Preserve all original source correspondence. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/tests/formal/object_execution.rs",
+        "crates/cockpit-core/tests/formal/object_scope_policy.rs",
+        "crates/cockpit-repository/tests/formal/rule_publication.rs",
+        "crates/cockpit-repository/tests/formal/rule_publication_candidate.rs",
+        "crates/cockpit-core/tests/formal/project_rule_draft.rs",
+        "crates/cockpit-core/tests/formal/project_rule_candidate_certificate.rs",
+        "crates/cockpit-core/tests/formal/project_rule_acceptance_cases.rs"
+      ]
+    }
+  ]
+}
