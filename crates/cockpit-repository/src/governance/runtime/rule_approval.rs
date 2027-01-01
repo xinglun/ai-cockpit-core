@@ -1,12 +1,3 @@
-//! Waiting state for a project rule change.
-//!
-//! A submission records exactly what would change in the Work Item's decision
-//! records and stops; status then reports that a human decision is required.
-//! Publication needs a [`RuleChangePermit`], which exists only once a
-//! [`HumanDecision`] approves that exact request. The decision is self-declared:
-//! it keeps an Agent's own judgement from counting as approval, but it does not
-//! prove who recorded it.
-
 use cockpit_core::{Digest, governance::governance_rule_change::rule_change_permitted};
 use cockpit_protocol::HumanDecision;
 use serde::{Deserialize, Serialize};
@@ -17,8 +8,6 @@ const REJECT: &str = "reject_rule_change";
 const ASSURANCE: &str = "self_declared";
 pub(crate) const AWAITING_BLOCKER: &str = "rule_change_awaits_approval";
 
-/// What the responsible person is asked to decide. The request identifier is
-/// the digest of this whole body, so a changed display is a different request.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuleChangeRequest {
@@ -32,8 +21,6 @@ pub struct RuleChangeRequest {
     pub current_rules: Vec<DisplayedRule>,
     pub proposed_rules: Vec<DisplayedRule>,
     pub removes_or_weakens: bool,
-    /// The development base lost the rules file outside this entry, so
-    /// `current_rules` shows its last recorded version.
     pub rules_removed_outside_approval: bool,
     pub publication_budget: BudgetChange,
 }
@@ -64,7 +51,6 @@ pub enum BudgetChange {
     Added,
     Changed,
     Removed,
-    /// This clone enrolled a budget that the current rules no longer carry.
     EnrollmentDisappeared,
 }
 
@@ -76,8 +62,6 @@ pub enum RuleChangeState {
     Rejected,
 }
 
-/// Kept beside the Work Item's other decision records, one per Work Item: only
-/// the change submitted last can be waiting.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuleChangeRecord {
@@ -92,7 +76,6 @@ pub struct RuleChangeRecord {
     pub structured_decision: Option<HumanDecision>,
 }
 
-/// Proof that the exact change was approved. Only this module can create one.
 #[derive(Debug)]
 pub struct RuleChangePermit {
     change: RuleChangeRequest,
@@ -112,7 +95,6 @@ impl RuleChangePermit {
             && self.change.candidate == candidate.as_str()
     }
 
-    /// A later rejection withdraws a permit that has not been used yet.
     pub(crate) fn is_current(&self, root: &Path) -> bool {
         matches!(permit_for(root, &self.change), Ok(Some(_)))
     }
@@ -142,7 +124,6 @@ fn request_digest(change: &RuleChangeRequest) -> Result<Digest, RuleApprovalErro
         .map_err(|_| RuleApprovalError::Unavailable)
 }
 
-/// The current record, or `None` when this Work Item never asked for a change.
 pub fn rule_change_record(
     root: &Path,
     work_item: &str,
@@ -178,8 +159,6 @@ fn write_record(root: &Path, record: &RuleChangeRecord) -> Result<(), RuleApprov
     write_decision_record(root, &record_path(&record.work_item_id), record)
 }
 
-/// Reads one decision record; `None` when it was never written. `root` must be
-/// canonical.
 pub(super) fn read_decision_record(
     root: &Path,
     relative: &Path,
@@ -209,7 +188,6 @@ pub(super) fn write_decision_record(
     crate::atomic_write(&path, &bytes).map_err(|_| Unavailable)
 }
 
-/// Fills the decision time and rejects a decision nobody is named for.
 pub(super) fn complete_decision(decision: &mut HumanDecision) -> Result<(), RuleApprovalError> {
     if [
         &decision.actor,
@@ -233,7 +211,6 @@ fn approves(record: &RuleChangeRecord) -> bool {
     })
 }
 
-/// The permit for this change, or `None` while it is undecided or rejected.
 pub(crate) fn permit_for(
     root: &Path,
     change: &RuleChangeRequest,
@@ -254,8 +231,6 @@ pub(crate) fn permit_for(
     }))
 }
 
-/// Puts the Work Item into the waiting state for this change. A decision
-/// already recorded for the same change is kept.
 pub(crate) fn await_approval(
     root: &Path,
     change: &RuleChangeRequest,
@@ -286,8 +261,6 @@ pub(crate) fn await_approval(
     Ok(record)
 }
 
-/// Records the responsible person's decision for the exact waiting request.
-/// This is not offered to Agent tool surfaces.
 pub fn decide_rule_change(
     root: &Path,
     work_item: &str,
@@ -309,7 +282,6 @@ pub fn decide_rule_change(
     let mut record = rule_change_record(root, work_item)?
         .filter(|record| record.request == request)
         .ok_or(RuleApprovalError::UnknownRequest)?;
-    // A rejected request is never revived, and a rejection can withdraw an approval.
     if record.state == RuleChangeState::Rejected && state != RuleChangeState::Rejected {
         return Err(RuleApprovalError::AlreadyDecided);
     }

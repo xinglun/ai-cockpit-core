@@ -69,9 +69,6 @@ impl RuleChangeBinding {
     }
 }
 
-/// Removing or relaxing a rule or its budget needs a recorded approval of
-/// that exact change. Adding or tightening does not. A rejection always wins.
-/// The submitting Agent's own assessment is not an input.
 pub fn rule_change_permitted(
     removes_or_weakens: bool,
     relaxes_budget: bool,

@@ -64,7 +64,6 @@ fn unavailable_report_preserves_reason_without_finding_claims() {
 
 #[test]
 fn advisory_totals_survive_a_bounded_visible_list() {
-    // Ten warnings are visible. Two more contribute to the supplied total only.
     let mut report = RepositoryFileSizeReport {
         warnings: 12,
         advisory_red: 6,

@@ -1,4 +1,3 @@
-//! Synthetic observations only. Nothing opens a journal or sends a change.
 #[path = "../src/governance/runtime/ordinary_git/readback_rule.rs"]
 mod readback_rule;
 
@@ -13,7 +12,6 @@ fn fresh_rule_observation_requires_all_five_identities() {
     let endpoint = Digest::sha256_bytes(b"endpoint");
     let repository = Digest::sha256_bytes(b"repository");
     let reference = Digest::sha256_bytes(b"refs/heads/fixture");
-    // Only the five comparison operands, independent of the private receipt format.
     let expected = (&tip, &rule, &endpoint, &repository, &reference);
     let original = serde_json::to_vec(&expected).unwrap();
     let other = Digest::sha256_bytes(b"other");

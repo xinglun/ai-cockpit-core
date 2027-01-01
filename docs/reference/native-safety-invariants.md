@@ -44,5 +44,8 @@ Review these invariants when changing native process and filesystem calls.
   bounds each write to the supplied buffer.
 - The evidence store borrows a live file or directory handle for metadata
   lookup. The caller retains ownership and the output buffer is writable.
+- Release the receipt index lock explicitly on scope exit. On Unix, a child
+  forked by another thread before exec may still hold a duplicate descriptor.
+  If unlocking fails, the lock lasts until the last descriptor closes.
 - The Windows resource lifecycle adapter passes NUL-terminated input during
   path conversion and advertises the exact capacity of the writable output.

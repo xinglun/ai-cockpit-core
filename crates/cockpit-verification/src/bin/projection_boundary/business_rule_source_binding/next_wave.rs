@@ -37,7 +37,7 @@ pub(super) const BINDINGS: &[Binding] = &[
             "struct:ResolvedExecutableIdentity",
             "struct:ExecutableComponent",
         ],
-        digest: "442ceee80f6addda00f0a430b785ec52f297eb024ab85aa2b2a9afbfc41b98ef",
+        digest: "8faf0e12c3bcc42bd8fdb6c45354c353cef060280f563f1cc62ac4a70d856344",
     },
     Binding {
         path: "crates/cockpit-verification/src/execution/policy_planning.rs",

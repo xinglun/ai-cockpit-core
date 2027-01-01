@@ -1,8 +1,3 @@
-//! One leased, fast-forward publication of an existing commit to one branch.
-//!
-//! The send runs in a private repository that only borrows the source object
-//! store, so the source repository's configuration and hooks never take part.
-
 use super::{local_send::private_send_config, private_git, private_git_command};
 use crate::{
     CanonicalSshTarget, GitError, GitRepository, READ_ONLY_OBSERVATION, RemoteBranchObservation,
@@ -31,13 +26,9 @@ pub enum BranchPublishRefusal {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BranchPublish {
-    /// Nothing was sent.
     Refused(BranchPublishRefusal),
-    /// The remote branch already holds the commit; nothing was sent.
     AlreadyAtCommit,
-    /// The send ran once and the remote branch reads back as the commit.
     Confirmed,
-    /// The send ran but its result is not established. Read back; do not resend.
     Unconfirmed,
 }
 
@@ -99,7 +90,6 @@ impl GitRepository {
             RemoteBranchObservation::Unknown(_) => return Refused(Why::RemoteUnobservable),
         };
         if let Some(tip) = &tip {
-            // A remote tip that is unknown locally is not a proven ancestor.
             let ancestor = with_observation_deadline(deadline, || {
                 self.is_ancestor_bounded(tip, commit, PUBLISH_OUTPUT_LIMIT)
             });
@@ -171,7 +161,6 @@ impl GitRepository {
         } else {
             ObservationTransport::Local(operand.into()).constrain_local(&mut send);
         }
-        // Last checks before the only send.
         if !with_observation_deadline(deadline, authority_is_current) {
             return Refused(Why::AuthorityChanged);
         }
@@ -195,7 +184,6 @@ impl GitRepository {
 }
 
 impl GitRepository {
-    /// The full ref HEAD points at, or `None` when detached.
     pub fn current_branch_ref_bounded(&self) -> Result<Option<String>, GitError> {
         let output = self.output_bounded(["symbolic-ref", "--quiet", "HEAD"], 4 * 1024)?;
         if !output.success {
@@ -207,8 +195,6 @@ impl GitRepository {
         Ok(name.starts_with("refs/heads/").then(|| name.to_owned()))
     }
 
-    /// Whether any commit reachable from `commit` changed `path`. A shallow
-    /// history that shows no such commit proves nothing and is an error.
     pub fn path_in_history_bounded(
         &self,
         commit: &str,
@@ -240,8 +226,6 @@ impl GitRepository {
         Ok(found)
     }
 
-    /// The content `path` had the last time a commit reachable from `commit`
-    /// added or changed it.
     pub fn last_file_version_bounded(
         &self,
         commit: &str,
@@ -280,7 +264,6 @@ impl GitRepository {
         Ok(Some(content.stdout))
     }
 
-    /// Every path that differs between two commits, deletions included.
     pub fn all_changed_paths_bounded(
         &self,
         previous: &str,

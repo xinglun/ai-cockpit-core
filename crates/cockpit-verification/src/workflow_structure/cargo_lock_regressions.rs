@@ -12,7 +12,12 @@ fn workflow_cargo_test_requires_lock_before_test_arguments() {
         .trim_matches('"');
     let workflows = ["cargo test --locked -p cockpit-core --test conformance -- --test-threads=1"];
     assert_eq!(
-        validate_workflow_structure(CI, WorkflowFile::Workflow, Some(channel)),
+        validate_named_workflow_structure(
+            CI,
+            WorkflowFile::Workflow,
+            Some(channel),
+            Some(b".github/workflows/ci.yml")
+        ),
         Ok(())
     );
     for canonical in workflows {
@@ -25,8 +30,12 @@ fn workflow_cargo_test_requires_lock_before_test_arguments() {
         };
         for unlocked in [missing, after_separator] {
             let mutant = CI.replace(canonical, &unlocked);
-            let result =
-                validate_workflow_structure(&mutant, WorkflowFile::Workflow, Some(channel));
+            let result = validate_named_workflow_structure(
+                &mutant,
+                WorkflowFile::Workflow,
+                Some(channel),
+                Some(b".github/workflows/ci.yml"),
+            );
             assert!(
                 result.is_err_and(|error| error.contains("--locked")),
                 "the actual Cargo launch must reject an unlocked dependency graph: {unlocked}"

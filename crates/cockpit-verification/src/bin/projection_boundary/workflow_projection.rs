@@ -163,6 +163,10 @@ fn project(
     let mut job = "";
     let mut current_target = None;
     let mut step = "";
+    let diagnostic = relative == ".github/workflows/verification-native-components.yml";
+    let mut times = std::collections::BTreeMap::from(
+        cockpit_verification::workflow_structure::linux_diagnostic_timeouts(profile),
+    );
     for line in source.lines() {
         let trim = line.trim_start();
         let indent = &line[..line.len() - trim.len()];
@@ -172,6 +176,17 @@ fn project(
         }
         if indent == "      " && trim.starts_with("- ") {
             step = trim.strip_prefix("- name: ").unwrap_or("");
+        }
+        if diagnostic
+            && job == "run-component"
+            && trim.starts_with("timeout-minutes:")
+            && matches!(indent.len(), 4 | 8)
+        {
+            let key = if indent.len() == 4 { "" } else { step };
+            if let Some(value) = times.remove(key) {
+                output.push_str(&format!("{indent}timeout-minutes: {value}\n"));
+                continue;
+            }
         }
         let projected = if let Some(reference) = trim
             .strip_prefix("uses: ")
@@ -323,6 +338,12 @@ fn project(
         };
         output.push_str(&projected);
         output.push('\n');
+    }
+    if diagnostic && !times.is_empty() {
+        return Err(format!(
+            "missing Linux timeout projections: {:?}",
+            times.keys()
+        ));
     }
     Ok(output)
 }
