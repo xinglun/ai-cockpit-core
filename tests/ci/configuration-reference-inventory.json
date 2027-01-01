@@ -522,6 +522,7 @@
   {"path":"tests/ci/gate-plan-artifact/tests/select_route.rs","family":"Git and temporary environment","occurrences":3,"sha256":"1217f3b36171037f85c1d2b7b06631153960e8b00380b2ede440f005874c59b9"},
   {"path":"tests/ci/gate-plan-artifact/tests/warning_runner.rs","family":"Git and temporary environment","occurrences":1,"sha256":"18ef0971279be8d61622b474673ce4d3748a31168f6d883b0435a83f076d504a"},
   {"path":"tests/ci/guardrail/decisions/reader-checkout-and-archive-4536da3.json","family":"time budget","occurrences":1,"sha256":"abf607ee90ba9833ba279a99e6799bba3bece01797e1c5e3fa9017241d0b44de"},
+  {"path":"tests/ci/guardrail/decisions/windows-mirror-parent-b9239d7f.json","family":"platform target","occurrences":1,"sha256":"ebbae48f1bb33eb13d0c48bc473a3aa13411775bef3aea406d893711afc31b76"},
   {"path":"tests/ci/guardrail/ledger.json","family":"time budget","occurrences":1,"sha256":"62cf59aa60cfb7dce5c02c3176cbb37e69c2869301ee305c4f0f2f6729fcdf64"},
   {"path":"tests/ci/hci_formal_budget.rs","family":"time budget","occurrences":8,"sha256":"d6b7bda5079077396e2f92303a50f8efa03cb46383b0511d5f7c5d4e5f62e86d"},
   {"path":"tests/ci/native_verification_dispatch.rs","family":"Git and temporary environment","occurrences":1,"sha256":"ef9851ed93af835688399cd2569d704ec7a04bf755e517389c591485f1888f8d"},
