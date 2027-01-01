@@ -165,8 +165,6 @@ fn cli_and_mcp_share_combined_filters_and_bound_cursor_pages() {
     let from = first.received_at;
     let query = |cursor: Option<&str>| {
         let mut args = vec![
-            "audit",
-            "query",
             "--repo",
             root.path().to_str().expect("repo"),
             "--work-item-id",
@@ -187,7 +185,11 @@ fn cli_and_mcp_share_combined_filters_and_bound_cursor_pages() {
         if let Some(cursor) = cursor {
             args.extend(["--cursor", cursor]);
         }
-        let cli = Command::new(binary).args(args).output().expect("CLI query");
+        let cli = Command::new(binary)
+            .args(["audit", "query"])
+            .args(&args)
+            .output()
+            .expect("CLI query");
         assert!(
             cli.status.success(),
             "{}",
@@ -220,17 +222,50 @@ fn cli_and_mcp_share_combined_filters_and_bound_cursor_pages() {
         assert_eq!(mcp["filters"], cli["filters"]);
         assert_eq!(mcp["coverage"], cli["coverage"]);
         assert_eq!(mcp["sourceSnapshotDigest"], cli["sourceSnapshotDigest"]);
+        assert_eq!(mcp["pageUsageSubtotals"], cli["pageUsageSubtotals"]);
+
+        let export = Command::new(binary)
+            .args(["audit", "export"])
+            .args(&args)
+            .output()
+            .expect("stdout-only filtered audit export");
+        assert!(
+            export.status.success(),
+            "{}",
+            String::from_utf8_lossy(&export.stderr)
+        );
+        let export: serde_json::Value =
+            serde_json::from_slice(&export.stdout).expect("filtered export page");
+        assert_eq!(export["items"], cli["items"]);
+        assert_eq!(export["sourceSnapshotDigest"], cli["sourceSnapshotDigest"]);
+        assert_eq!(export["pageUsageSubtotals"], cli["pageUsageSubtotals"]);
         (cli, mcp)
+    };
+    let assert_subtotal = |page: &serde_json::Value, tokens: u64| {
+        let subtotals = page["pageUsageSubtotals"]
+            .as_array()
+            .expect("subtotal array");
+        assert_eq!(subtotals.len(), 1);
+        let subtotal = &subtotals[0];
+        assert_eq!(subtotal["reportedModel"], "reported-model");
+        assert_eq!(
+            subtotal["configuredModels"],
+            serde_json::json!(["configured-model"])
+        );
+        assert_eq!(subtotal["recordCount"], 1);
+        assert_eq!(subtotal["counts"]["inputTokens"], tokens);
     };
     let (first_cli, _) = query(None);
     assert_eq!(first_cli["returnedCount"], 1);
     assert_eq!(first_cli["truncated"], true);
     assert_eq!(first_cli["pageUsageTotals"]["inputTokens"], 4);
+    assert_subtotal(&first_cli, 4);
     let cursor = first_cli["nextCursor"].as_str().expect("next cursor");
     let (second_cli, _) = query(Some(cursor));
     assert_eq!(second_cli["returnedCount"], 1);
     assert_eq!(second_cli["truncated"], false);
     assert_eq!(second_cli["pageUsageTotals"]["inputTokens"], 5);
+    assert_subtotal(&second_cli, 5);
 }
 
 #[test]
