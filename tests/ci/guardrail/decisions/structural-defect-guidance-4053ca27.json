@@ -12,5 +12,10 @@
       "evidence": []
     }
   ],
-  "acceptance": null
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "d53cfed60212ffe9c325827fbe6e3e37b4ee89efc2f67a62ae9841f5b95a3c48",
+    "report": "tests/ci/guardrail/reviews/profile-line-five-rebind-independent-plan-ca4bbeba.md"
+  }
 }
