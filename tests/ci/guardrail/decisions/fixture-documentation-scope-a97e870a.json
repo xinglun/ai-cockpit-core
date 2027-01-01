@@ -1,0 +1,67 @@
+{
+  "id": "fixture-documentation-scope-a97e870a",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Filing parent a97e870a85c19f3a5fc911f5d2e51338dc23f1b3 tree 40b1a5b4f57687a466f01626aa2202cbe50287b7. Only after independent prior acceptance of this exact plan, handle these thirteen whole test files and all three existing test architecture translations together. Remove exactly the 29 test-only Rustdoc and nine ordinary comment lines specified, preserving every other source byte and mode. Exclude changes to public Rustdoc, examples, doc attributes with behavior, licenses, literals, line dependencies or compiler effects. Stop for any mismatch or loss. Before removal carry the unique engineering rationale into the three test architecture pages with matching meaning, preserving all existing text, metadata, links, claims, budgets and roles. Explain that repository proof fixtures reject configured Git filters such as Git LFS, so the exact test runs in a child without system or global Git configuration instead of mutating the shared test process. The child continues the case once. Explain that recovery compares the start of publication after verification recorded processes in Summary, not the earlier pre-verification view. Only processCleanup and updatedAt in Summary may differ from that earlier view, with every other record unchanged. Retain the reasons for a finite single-read input and exact bytes including final newline, the two equality fields of the private recording and the five observation operands, and omission of the digest-only receipt key. Preserve read-only, synthetic and non-approval limits, branch scope, exact request and review behavior. No runtime dependency on prose or historical evidence. No authorization, selection, workflow, guardrail, inventory, registration, timeout, result or assertion change. Preserve 328 gates and 161 prePush entries, old failures and every affected original obligation. All new evidence not_run. Ordered source lines, original and required output blobs, then document inputs follow.\n[1, 39, 73] a2731298d64003ef37102a084298e6d5634bca83 -> 806a892007c850be967c93ed543bcba7a5820c44\n[14, 15, 87, 274] 7e5e3963d9aa64072578fba388442785a42dc8a0 -> 399be26f1ccbf99326c1011a74dd447f0c672a69\n[3, 4, 13, 14, 26, 185, 206] 7e8c12ce11ae06d7563563da98ed1d2787713437 -> 76b295cd6242c35317b226843f21fb6b45b00fae\n[1] b1e32fd10b2fd88424ec089d61d812d5fd68956f -> a6c58249a30e0391e7e42a4fee50efe64139d54b\n[271, 272] 5b5282c400a8052c53021b9c88469ea4d52e70c1 -> f607ec0abd7e4401406f7ce7b96d6d827fb7c252\n[2313, 2314, 2315, 2362, 2363] 7b60dd16c6bc0608158ea0a02aea9e3549d98d85 -> 65925cf96b21b93868a8a538d264bd8bceb86cb6\n[1] 6744751456b6bf6b4da0b9ab6f31bb0e3c69a36b -> 80d840dcc8be86aa6be6941fa58cc901930d53d6\n[1, 22, 23] 98eab5362ce0f36855c3828bc3621a4023fb97f5 -> a59463e71bba054455d5ce2b68e7a9f1d3903572\n[1, 16] e6f79396cc7529e1dd7f20308104c233f471a90b -> d660b0c5b70df8f01a885c0ca3402abbe5520381\n[1] 8dcc8ee87d068fa8d45d12af02d5dbb721fd75d8 -> 043af7ca65cf7ddddd17ed78a5bf9cffa19501bf\n[1, 59] e144189ba6a88007814a21befc7eaeae0442d221 -> 0720b999e9d27e742eec2dac24b35503b07375aa\n[3, 4, 5, 6, 7, 8] e571d76788f971e6dae6d1ba01ed1be14643e00a -> c9dfc78456e0a6228b61bc9bd61426bc94de74cf\n[1] f5591eb24d2185e10dfcc5e2211dbdcca885b30b -> 57264dd1fa2748d6920b8bd039d870cb50ab96a8\n100644 blob 7a67faf510d861e94d4c03c85bdf8b7408414f91\tdocs/reference/test-architecture.md -> 05ce9f5a47dc54cc4f1687bc0217406ba32ccd4a\n100644 blob 30d5e024a0a7c8afc20ab6ada840ca258e414613\tdocs/reference/test-architecture.zh-CN.md -> 78321ea82637c5ce50a505ac7ff7b5062db46b77\n100644 blob 293b7f209ff87982e77299f2eb1f0de750f2deea\tdocs/reference/test-architecture.ja.md -> 6d5f8fe5a98050782de1191560054793d61e6ae6\nRequire the exact filing parent and all input blobs. Reconcile every fixture and document byte and prior ownership. No change to a Rustdoc example, doctest attributes or modes is authorized. If executable examples are implicated stop and re-review before editing. Preserve identities, compile_fail, no_run, ignore, expected failures and the original Mac libraries-docs rustdoc lane. Compare before and after cases, modes and real outcomes on the final candidate. No loss of coverage or replacement of executable tests by documentation.\nBind all six actual proof roots, including batchAuthorityInheritance for capacity_native_tests.rs. Retain all positive and designated negative cases and current HCI registration. Recheck original Git and temporary environment inventory counts and exact digests for capacity_native_tests.rs (10) and host_git_config.rs (2). Neither edit removes a selected line. No inventory changes. Retain the entire production source custody and existing role and archive checks. Recheck independent technical sources and any unrelated pending red checks before acceptance. No source dependence on the explanatory pages.\nCodex alone edits these sixteen targets on this linear chain. Preserve the eight pending Windows, projection, history, inventory and source binding targets and every prior obligation for joint final review on one fixed tree. No sibling merge, transfer of approvals or separate early credit. The three pages also explain the macOS provider warm-up and exit 3, pinned export comparison with bounded pipes and independent editorial roles, and limited Git deadline retries. Those three additional fixture sources remain unchanged. Existing executable assertions remain authoritative. No test or build reads the pages as rules.",
+  "paths": [
+    "crates/cockpit-cli/tests/mcp_evidence_restart.rs",
+    "crates/cockpit-cli/tests/rule_review_execution/branch_publication.rs",
+    "crates/cockpit-cli/tests/rule_review_execution/rule_retention.rs",
+    "crates/cockpit-git/tests/committed_branch_publish.rs",
+    "crates/cockpit-repository/src/governance/runtime/qualified_local/capacity_native_tests.rs",
+    "crates/cockpit-repository/src/lifecycle/recovery_retry_consumption_tests.rs",
+    "crates/cockpit-repository/tests/ordinary_capture_readback.rs",
+    "crates/cockpit-repository/tests/ordinary_receipt_readback.rs",
+    "crates/cockpit-repository/tests/ordinary_rule_readback_observation.rs",
+    "crates/cockpit-repository/tests/ordinary_rule_record_reopen.rs",
+    "crates/cockpit-repository/tests/ordinary_verification_file_reopen.rs",
+    "crates/cockpit-repository/tests/support/host_git_config.rs",
+    "crates/cockpit-verification/tests/gate_ledger_readback.rs",
+    "docs/reference/test-architecture.md",
+    "docs/reference/test-architecture.zh-CN.md",
+    "docs/reference/test-architecture.ja.md"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Re-run original registered ordinary tests with actual exact hits on supported hosts. Include CLI MCP evidence and rule review targets, local bare Git publication, repository qualified local and recovery modules, five ordinary readback targets, status projection isolated child and gate ledger readback. Preserve Linux-only recovery and all other applicable platform duties. Use only safe existing fixtures. Retain missing witnesses as not_run.",
+      "evidence": [
+        "crates/cockpit-cli/tests/mcp_evidence_restart.rs",
+        "crates/cockpit-cli/tests/rule_review_execution/branch_publication.rs",
+        "crates/cockpit-cli/tests/rule_review_execution/rule_retention.rs",
+        "crates/cockpit-git/tests/committed_branch_publish.rs",
+        "crates/cockpit-repository/src/governance/runtime/qualified_local/capacity_native_tests.rs",
+        "crates/cockpit-repository/src/lifecycle/recovery_retry_consumption_tests.rs",
+        "crates/cockpit-repository/tests/ordinary_capture_readback.rs",
+        "crates/cockpit-repository/tests/ordinary_receipt_readback.rs",
+        "crates/cockpit-repository/tests/ordinary_rule_readback_observation.rs",
+        "crates/cockpit-repository/tests/ordinary_rule_record_reopen.rs",
+        "crates/cockpit-repository/tests/ordinary_verification_file_reopen.rs",
+        "crates/cockpit-repository/tests/support/host_git_config.rs",
+        "crates/cockpit-verification/tests/gate_ledger_readback.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Require original documentation acceptance, translation parity, budget, current Git and archive rules, applicable doctests and all real executable tests. Verify the exact input and output blobs against current source policy locations. Reconcile all source and HCI bindings on the same tree, old checker, SSOT, dependencies, diff, formatting and strict lint. No earlier content credit.",
+      "evidence": [
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_ci_proofs.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+        "crates/cockpit-verification/src/gate_plan.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Bind the affected registered inputs and run positive and designated negative stages on the fixed final tree.",
+      "evidence": [
+        "crates/cockpit-core/tests/formal/branch_publication.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_git_rule_publication.rs",
+        "crates/cockpit-repository/tests/formal/finish_report_protection.rs",
+        "crates/cockpit-repository/tests/formal/work_item_retry_summary.rs",
+        "crates/cockpit-repository/tests/formal/successor_projection_member.rs",
+        "crates/cockpit-repository/tests/formal/authorization_inheritance.rs"
+      ]
+    }
+  ]
+}
