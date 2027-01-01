@@ -196,5 +196,11 @@
         "crates/cockpit-repository/src/documentation_status.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T16:26:49+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "afe55a8eb9fdbd9e9c3afb6862cdd2f9a17c89c66ff736be913e99a506dea277",
+    "report": "tests/ci/guardrail/reviews/joint-9939293-independent-plan-3e69bafb.md"
+  }
 }

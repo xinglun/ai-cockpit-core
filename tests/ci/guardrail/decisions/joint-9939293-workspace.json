@@ -66,5 +66,11 @@
         "tests/ci/workflow-tools/mac_parallel.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T16:26:49+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "151004c0d5b3b6e8724f48af6bed493a9bf28358a584988f69e4c9ee5ff3a4cb",
+    "report": "tests/ci/guardrail/reviews/joint-9939293-independent-plan-3e69bafb.md"
+  }
 }

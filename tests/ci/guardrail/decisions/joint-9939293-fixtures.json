@@ -129,5 +129,11 @@
         "crates/cockpit-protocol/src/lib.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T16:26:49+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "3d220158af763af1e7ef738371b87000b1401a259f6ea4967e1c26ce8aaa4933",
+    "report": "tests/ci/guardrail/reviews/joint-9939293-independent-plan-3e69bafb.md"
+  }
 }

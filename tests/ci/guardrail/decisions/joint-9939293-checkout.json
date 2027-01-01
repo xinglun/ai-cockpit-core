@@ -25,5 +25,11 @@
         "crates/cockpit-verification/src/documentation_reader.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T16:26:49+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "0e78d6918a98f9db06c57ae1b7f3a3ab3e59d2ea1a6cbc049b729412108221e3",
+    "report": "tests/ci/guardrail/reviews/joint-9939293-independent-plan-3e69bafb.md"
+  }
 }
