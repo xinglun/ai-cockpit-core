@@ -1,0 +1,21 @@
+{
+  "id": "windows-native-unit-results-20a04455",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective rebind on current clean parent and tree 1b9b6cdbc7c21c4ca80964c61bd21592d95a5f9a 7e52d707c2d9b495447af2ead80ed45ba545e967. Preserve the exact scope and observations of the original aea1f28d decision below. Its original revision references identify historical source and evidence only. Frozen current preimage: 100644 blob 0d84698074cd6d6c46d7e3bac67ff959a12cfbbd\ttests/ci/gate-plan-artifact/src/windows_native_runner.rs. Frozen exact target from the original implementation: 100644 blob 49a420b08d8cada3d52f38777f35eebf52d49280\ttests/ci/gate-plan-artifact/src/windows_native_runner.rs. Both plans must receive independent prospective acceptance on this successor before either source changes. Then carry Windows first and Mac second, preserving each original scope, mode and byte identity. Runtime, scheduling, shared registration and inventory duties remain governed by their own decisions. Original acceptance and run results remain on their historical trees.\n\nIndependent diagnostic scope on 20a04455e54333b4f891e28e75a064d1e70e56a0 tree 9e8ff9b81944f923d8eaf66639d4e651dd31fa6b. Fix the actual parent again if the shared worktree advances before prior receipt. Only after independent prior acceptance, carry the exact reviewed 100644 blob 49a420b08d8cada3d52f38777f35eebf52d49280 from 5e11c1faa7ff14e36c4f07392f2bb2e6d2d4b9c4 with the authorized project Git identity. Preserve 4d35e76e33e8e5c2c5b075bffbe3686b832a4448 as the independent original receipt, with original execution identities and no sibling merge or transferred acceptance. Only tests/ci/gate-plan-artifact/src/windows_native_runner.rs at mode 100644 blob 0d84698074cd6d6c46d7e3bac67ff959a12cfbbd and its inline tests. For the existing Windows native diagnostic Some(evidence) path only, after each recorded Git gate, completed roster check and command outcome, immediately project one bounded Windows native unit result JSON line to job stderr using write_all best effort, before propagation or shard join. Select from the current NativeEvidence snapshot by unique exact kind and gate identity or role, check and command part as applicable. Never use last-row order. Reject missing or ambiguous projections. Reuse the recorded state and nullable exit, including failures after the first and not_started. Include only kind, gateId, role, check, part, state, exitCode and roster counts where applicable. No raw roster, streams or arbitrary errors. Keep the existing first-failure notice distinct. No new state, filesystem write, change to scheduling, limits, admission, selection, independent continuation, official path, completeness or final create-new receipt. Interrupted jobs may lack a component. Logs never qualify as acceptance. Exercise interleaved rows, partial and duplicate keys, roster redaction, failure and short or failed output through original aggregate tests. Check formatting, original configuration inventory, source archive and file budget. Preserve shard proof inputs. Native and proof results require their own execution. Stop on unexpected drift. Require independent prior review before source and separate review of exact content. Bind the existing first-failure recorder and unit projection independently on the integrated tree. Preserve the original unknown state when recording or delivery cannot be established. Keep any missing native job or final component receipt as unverified.",
+  "paths": [
+    "tests/ci/gate-plan-artifact/src/windows_native_runner.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Keep Windows shard receipt and original registration, completeness and final-only publication unchanged. Project existing observations to the job log.",
+      "evidence": [
+        "tests/ci/gate-plan-artifact/src/windows_native_runner.rs",
+        "tests/ci/gate-plan-artifact/src/verification_diagnostic.rs",
+        "tests/ci/gate-plan-artifact/src/windows_local_slots.rs",
+        "crates/cockpit-verification/tests/formal/windows_repository_shard_receipt.rs"
+      ]
+    }
+  ],
+  "acceptance": null
+}
