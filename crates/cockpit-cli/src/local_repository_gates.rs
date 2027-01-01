@@ -47,6 +47,7 @@ mod ordinary_diagnostics;
 mod ordinary_progress;
 #[cfg(target_os = "linux")]
 pub(crate) mod ordinary_workspace_lane;
+mod owed_workspace;
 #[cfg(any(target_os = "linux", test))]
 mod workspace_fallback_partition;
 #[cfg(any(target_os = "linux", all(test, target_os = "macos")))]
@@ -66,6 +67,7 @@ use gate_stop_rule::{
     native_gate_stop_unconfirmed,
 };
 use impact_handoff_rule::exact_native_eq;
+use owed_workspace::observe_prerequisites;
 use report_publication::{PublicationFailure, publish_report};
 pub(crate) mod release_session;
 pub(crate) mod source_policy_revision;
@@ -842,6 +844,7 @@ fn execute_admitted_with_coverage(
             verified,
         )
     })();
+    let mut owed = owed_workspace::Batch::default();
     let mut cleanup_stopped = false;
     let mut candidate_invalidated = false;
     for gate_id in execution_order {
@@ -1079,14 +1082,19 @@ fn execute_admitted_with_coverage(
                         "remediation": "resume from the partial report after repairing the interruption"
                     }));
                     }
-                    Ok(execution) => apply_execution_result(
-                        prepared,
-                        gate,
-                        result,
-                        execution,
-                        phase_report.as_deref(),
-                        &mut workspace_coverage,
-                    )?,
+                    Ok(mut execution) => {
+                        if phase.is_none() {
+                            owed.capture(prepared, gate, &results_by_id, &launched, &mut execution);
+                        }
+                        apply_execution_result(
+                            prepared,
+                            gate,
+                            result,
+                            execution,
+                            phase_report.as_deref(),
+                            &mut workspace_coverage,
+                        )?;
+                    }
                     Err(error) if error.is::<DevelopmentPrelaunchRefusal>() => {
                         launched.pop();
                         candidate_invalidated = true;
@@ -1149,6 +1157,21 @@ fn execute_admitted_with_coverage(
         } else {
             "running"
         };
+        if gate.id == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID {
+            let bound = if phase.is_some() {
+                Err("phase_run")
+            } else if prepared.development.is_none() {
+                Err("route_without_closure_check")
+            } else if !launched.contains(&gate.id) {
+                Err("runner_not_dispatched")
+            } else if !result["launchError"].is_null() {
+                Err("runner_launch_error")
+            } else {
+                Ok(())
+            };
+            result["prerequisiteObservations"] =
+                observe_prerequisites(&gates_by_id, &results_by_id, bound);
+        }
         results.push(result.clone());
         results_by_id.insert(gate.id.clone(), result.clone());
         if phase.is_none() {
@@ -1252,6 +1275,13 @@ fn execute_admitted_with_coverage(
             "remediation": remediation,
             "detail": format!("{error:#}")
         }));
+    }
+    if current.is_ok()
+        && let Some(row) = results
+            .iter_mut()
+            .find(|r| r["id"] == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID)
+    {
+        owed.reconcile(prepared, &results_by_id, &launched, row);
     }
     let request = json!({
         "operation": "final",
@@ -3409,6 +3439,21 @@ mod bounded_gate_stop_regression {
             .unwrap()
             .0;
         assert!(!node.contains(&["child", ".wait()"].concat()));
+    }
+
+    #[test]
+    fn prerequisite_observation_evidence() {
+        let manifest: GateManifest = serde_json::from_str(include_str!(
+            "../../../tests/ci/repository_gate_manifest.json"
+        ))
+        .unwrap();
+        let gates = manifest.gates.iter().map(|g| (g.id.as_str(), g)).collect();
+        let done = [("ci_repository_prechecks".into(), json!({"state":"failed"}))].into();
+        let seen = observe_prerequisites(&gates, &done, Ok(()));
+        assert_eq!(seen[0]["prerequisiteState"], "failed");
+        assert_eq!(seen[5]["reason"], "prerequisite_result_absent");
+        let unbound = observe_prerequisites(&gates, &done, Err("phase_run"));
+        assert_eq!(unbound[0]["prerequisiteState"], "unknown");
     }
 }
 
