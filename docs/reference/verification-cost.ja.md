@@ -46,6 +46,8 @@ identity-bound receipt を発行する。
 
 ## 単一 Work Item と並列実行
 
+各分割要求は元のプログラムを実行します。プログラムの同一性を固定することで、`VerificationCoverageManifest` のコマンド環境と実行時の環境を一致させます。
+
 単一 Work Item と独立した並列 node の双方を観測できる。`maxConcurrentProcesses` は
 実際に観測した並列度であり、保証や性能目標ではない。リソース予算と依存関係の準備
 状態が実行を制約し、コスト推定が不完全でも protected node は実行される。

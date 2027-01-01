@@ -50,6 +50,30 @@ pub(super) fn is_partition(id: &str) -> bool {
     partition_id(id).is_some()
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn diagnostic_partitions(id: &str) -> Option<Vec<(String, Vec<String>)>> {
+    if id != TARGET {
+        return None;
+    }
+    let mut parts = TARGET.split('/');
+    let package = parts.next()?.to_owned();
+    let kind = parts.next()?.to_owned();
+    let name = parts.next()?.to_owned();
+    let original = TestGroup {
+        id: id.to_owned(),
+        package,
+        kind,
+        args: vec!["--test".to_owned(), name.clone()],
+        name,
+    };
+    Some(
+        groups(original)
+            .into_iter()
+            .map(|g| (g.id, g.args))
+            .collect(),
+    )
+}
+
 pub(super) fn groups(group: TestGroup) -> Vec<TestGroup> {
     if group.id != TARGET
         || group.package != "cockpit-cli"

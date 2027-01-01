@@ -560,8 +560,6 @@ fn composition_rejects_duplicate_extra_and_unresolvable_check_identities() {
     );
 }
 
-// Composition reads Git under one fixed budget and refuses when a loaded host
-// exhausts it. Retry only that refusal so the asserted rule is still reached.
 fn refusal_within_git_budget<T, E: std::fmt::Display>(
     mut run: impl FnMut() -> Result<T, E>,
 ) -> Result<T, E> {

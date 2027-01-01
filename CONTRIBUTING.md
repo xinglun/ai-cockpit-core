@@ -160,6 +160,14 @@ its original tests and gates.
 - For a repository with task guides and agent documentation, run the standalone
   route check with `cargo run --locked --offline -p cockpit-verification --bin
   cockpit-task-guide-route -- <repository>`.
+- The configuration scan excludes nested checkouts. Committed trees cannot
+  contain a `.git` entry. The review tree only locates versions in the local
+  object store. Only a successful empty lookup establishes absence. The
+  Reader checks the independently reviewed ordered list of paths, lengths and
+  raw digests. An export cannot assign editorial roles. Keep the original
+  checks for unconfirmed or mixed roles and the engineering duties of README,
+  published guidance and Work Item inputs. Source quality verifies the complete
+  export before and after checking the budget and again after the Reader.
 - Run `ai-cockpit local-gates --repo <checkout> --manifest tests/ci/repository_gate_manifest.json --base <reviewed-ancestor>`
   for the local route. Local, hosted, and release source preflights scan every
   committed Rust source file in the candidate, including untouched files.

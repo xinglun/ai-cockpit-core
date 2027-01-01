@@ -1,11 +1,3 @@
-//! Reconciles a committed candidate with the last accepted baseline.
-//!
-//! Every changed source must be named by an accepted change decision that was
-//! planned before it was implemented and accepts the exact committed content.
-//! Every new or changed gate must pass the admission rule. The records, this
-//! judge and the CI step that calls it all come from the candidate itself, so
-//! this is a process constraint, not an enforced authority. Each report says so.
-
 use crate::gate_admission as rule;
 use crate::gate_scope_matching::wildcard_match;
 use serde::{Deserialize, Serialize};
@@ -18,12 +10,9 @@ const BASELINE: &str = "tests/ci/guardrail/baseline.json";
 const DECISIONS: &str = "tests/ci/guardrail/decisions/";
 const LEDGER: &str = "tests/ci/guardrail/ledger.json";
 const MANIFEST: &str = "tests/ci/repository_gate_manifest.json";
-/// A formal root is run by the hosted proof only when this registry names it.
 const PROOF_REGISTRY: &str = "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal";
-/// A chain longer than this is refused rather than walked.
 const MAX_CHAIN: usize = 64;
 
-/// Runs one read-only Git command in the judged repository.
 pub type Git<'a> = dyn Fn(&[&str]) -> Result<Vec<u8>, String> + 'a;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -50,7 +39,6 @@ pub enum InputEvidence {
     ObservedTcbSourceStructure,
 }
 
-/// What a new or changed gate claims about itself.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Responsibility {
@@ -61,7 +49,6 @@ pub struct Responsibility {
     pub q4_physical_fact: Answer,
     pub q5_trusted_structure: Answer,
     pub q6_neither: Answer,
-    /// The fact being witnessed. Two gates may not claim the same one.
     pub obligation_id: String,
     pub input_evidence: InputEvidence,
     pub subject: String,
@@ -106,13 +93,10 @@ pub struct Baseline {
     pub schema_version: u32,
     pub revision: String,
     pub tree: String,
-    /// The baseline this one was verified against; absent only for the first.
     pub previous: Option<String>,
     pub acceptance: Acceptance,
 }
 
-/// An independent review of exact content. It is a record, not an enforced
-/// authority.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Acceptance {
@@ -129,7 +113,6 @@ pub enum ObligationKind {
     PermitType,
     PhysicalWitness,
     TcbStructure,
-    /// The rule and its requirement are removed, so no proof follows it.
     RuleWithdrawn,
     NotRequired,
 }
@@ -139,7 +122,6 @@ pub enum ObligationKind {
 pub struct Obligation {
     pub kind: ObligationKind,
     pub reason: String,
-    /// Committed files that carry the proof, type boundary or witness.
     #[serde(default)]
     pub evidence: Vec<String>,
 }
@@ -175,10 +157,8 @@ pub struct Decision {
     pub retired_gates: Vec<Retirement>,
     #[serde(default)]
     pub scope_corrections: Vec<String>,
-    /// The commit that already held this accepted plan, before implementation.
     #[serde(default)]
     pub plan_revision: Option<String>,
-    /// The accepted result: each path's committed blob, or null once deleted.
     #[serde(default)]
     pub contents: BTreeMap<String, Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,7 +166,6 @@ pub struct Decision {
 }
 
 impl Decision {
-    /// What a reviewer accepts: everything except the acceptance itself.
     pub fn plan_digest(&self) -> Result<String, String> {
         let mut plan = self.clone();
         plan.acceptance = None;
@@ -204,8 +183,6 @@ impl Decision {
     }
 }
 
-/// What a frozen gate turned out to be. A record of the problem, never an
-/// admission.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LedgerClass {
@@ -227,7 +204,6 @@ pub struct LedgerEntry {
     pub replacement: String,
     pub retirement_condition: String,
     pub questions: BTreeMap<String, Answer>,
-    /// An accepted replacement exists, so the gate must now be retired.
     #[serde(default)]
     pub replacement_accepted: bool,
 }
@@ -245,18 +221,14 @@ pub struct Report {
     pub baseline: String,
     pub head: String,
     pub head_tree: String,
-    /// Digests of the gate manifest, the formal specifications and the pinned
-    /// toolchain of the judged commit.
     pub manifest_digest: String,
     pub specification_digest: String,
     pub toolchain_digest: Option<String>,
     pub changed_sources: usize,
     pub frozen_gates: usize,
-    /// Frozen gates still present, by ledger class.
     pub ledger: BTreeMap<LedgerClass, usize>,
     pub admitted_gates: Vec<String>,
     pub retired_gates: Vec<String>,
-    /// Always `process_only`: nothing stops the implementer editing records.
     pub enforcement: &'static str,
     pub violations: Vec<String>,
 }
@@ -266,7 +238,6 @@ pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-/// The digest of one gate row as the manifest spells it, key order aside.
 #[must_use]
 pub fn registration_digest(row: &Value) -> String {
     digest(row.to_string().as_bytes())
@@ -299,9 +270,6 @@ fn baseline_at(git: &Git<'_>, revision: &str) -> Result<Baseline, String> {
     Ok(baseline)
 }
 
-/// Every chain root any commit of this history recorded must be the same one,
-/// so deleting the record or merging an older branch cannot start a new chain.
-/// Rewritten history is not detected.
 fn single_root(git: &Git<'_>, head: &str, root: &str) -> Result<(), String> {
     let commits = text(git, &["rev-list", "--full-history", head, "--", BASELINE])?;
     for commit in commits.lines() {
@@ -318,9 +286,6 @@ fn single_root(git: &Git<'_>, head: &str, root: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The baseline must be an accepted ancestor. Each later one must name the one
-/// before it and still pass the difference check against it, so moving the
-/// baseline cannot absorb an unchecked change.
 fn verified_baseline(git: &Git<'_>, head: &str) -> Result<Baseline, String> {
     let current = baseline_at(git, head)?;
     let mut link = current.clone();
@@ -379,8 +344,6 @@ fn changed_paths(git: &Git<'_>, base: &str, head: &str) -> Result<BTreeSet<Strin
         .collect()
 }
 
-/// The guardrail's own append-only review records. The ledger is not one: it
-/// changes only through a decision.
 fn is_record(path: &str) -> bool {
     path.strip_prefix(ROOT).is_some_and(|name| {
         name == "baseline.json"
@@ -389,7 +352,6 @@ fn is_record(path: &str) -> bool {
     })
 }
 
-/// Whether Rust or Cargo compiles this file in, however the call is wrapped.
 fn compiled_in(git: &Git<'_>, head: &str, path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let listing = git(&[
@@ -403,7 +365,6 @@ fn compiled_in(git: &Git<'_>, head: &str, path: &str) -> bool {
         "*.rs",
         "*Cargo.toml",
     ]);
-    // Git reports no match as a failure.
     let Ok(listing) = listing else { return false };
     listing
         .split(|byte| *byte == 0)
@@ -425,14 +386,11 @@ fn compiled_in(git: &Git<'_>, head: &str, path: &str) -> bool {
         })
 }
 
-/// Records and user documents need no decision, unless they are compiled in or
-/// a source symlink points at them.
 fn is_source(git: &Git<'_>, head: &str, path: &str, linked: &BTreeSet<String>) -> bool {
     let document = path.ends_with(".md") && (path.starts_with("docs/") || !path.contains('/'));
     !(is_record(path) || document) || linked.contains(path) || compiled_in(git, head, path)
 }
 
-/// What the non-document symlinks of a commit point at.
 fn link_targets(git: &Git<'_>, head: &str) -> Result<BTreeSet<String>, String> {
     let listing = git(&["ls-tree", "-r", "-z", head])?;
     let mut targets = BTreeSet::new();
@@ -461,7 +419,6 @@ fn link_targets(git: &Git<'_>, head: &str) -> Result<BTreeSet<String>, String> {
     Ok(targets)
 }
 
-/// Mode and object of every committed path.
 type Tree = BTreeMap<String, String>;
 
 fn tree_of(git: &Git<'_>, revision: &str) -> Result<Tree, String> {
@@ -486,7 +443,6 @@ fn is_formal_root(path: &str) -> bool {
     path.starts_with("crates/") && path.contains("/tests/formal/") && path.ends_with(".rs")
 }
 
-/// A committed formal root that the hosted proof registry names.
 fn registered_proof(git: &Git<'_>, head: &str, path: &str) -> bool {
     is_formal_root(path)
         && exists(git, head, path)
@@ -506,7 +462,6 @@ fn registered_proof(git: &Git<'_>, head: &str, path: &str) -> bool {
         })
 }
 
-/// The production file a `#[path]` line of a formal root compiles.
 fn compiled_source(formal: &str, line: &str) -> Option<String> {
     let relative = line
         .trim()
@@ -516,7 +471,6 @@ fn compiled_source(formal: &str, line: &str) -> Option<String> {
     Some(format!("{krate}/src/{relative}"))
 }
 
-/// The production files a formal root compiles unconditionally.
 fn compiled_sources(git: &Git<'_>, head: &str, formal: &str) -> BTreeSet<String> {
     let Ok(bytes) = blob(git, head, formal) else {
         return BTreeSet::new();
@@ -530,20 +484,16 @@ fn compiled_sources(git: &Git<'_>, head: &str, formal: &str) -> BTreeSet<String>
         if !conditional && let Some(source) = compiled_source(formal, line) {
             sources.insert(source);
         }
-        // An attribute applies to the next item, so remember a condition.
         conditional = line.starts_with("#[cfg") || (conditional && line.starts_with("#["));
     }
     sources
 }
 
-/// A formal root proves a rule file only if it compiles that very file.
 fn proves(git: &Git<'_>, head: &str, formal: &str, rule_path: &str) -> bool {
     registered_proof(git, head, formal) && compiled_sources(git, head, formal).contains(rule_path)
 }
 
-/// Every production file some formal root of this commit compiles.
 fn proven_sources(git: &Git<'_>, revision: &str) -> BTreeSet<String> {
-    // Git reports no match as a failure.
     let Ok(output) = git(&[
         "grep",
         "-F",
@@ -567,9 +517,6 @@ fn is_pure_rule(path: &str) -> bool {
     path.ends_with("_rule.rs") || path.ends_with("/rule.rs")
 }
 
-/// Whether the plan was accepted and committed before anything it names
-/// changed: its paths still held their baseline content, and every commit since
-/// the baseline that touches them descends from it.
 fn planned_first(git: &Git<'_>, base: (&str, &Tree), head: &str, decision: &Decision) -> bool {
     let Some(revision) = decision.plan_revision.as_deref() else {
         return false;
@@ -581,7 +528,6 @@ fn planned_first(git: &Git<'_>, base: (&str, &Tree), head: &str, decision: &Deci
     let Ok(plan) = serde_json::from_slice::<Decision>(&bytes) else {
         return false;
     };
-    // Obligation evidence and gate digests may only be known afterwards.
     let shape = |decision: &Decision| {
         serde_json::json!([
             decision.id,
@@ -633,14 +579,11 @@ fn planned_first(git: &Git<'_>, base: (&str, &Tree), head: &str, decision: &Deci
     touching.lines().all(|commit| after.contains(commit))
 }
 
-/// What a gate command runs, with reporting flags left out.
 #[derive(Default, Eq, PartialEq)]
 struct Selection {
-    /// Program, package, target and features; for any other command, everything.
     target: BTreeSet<Vec<String>>,
     filters: BTreeSet<String>,
     skips: BTreeSet<String>,
-    /// Harness switches such as `--exact` or a mode of a custom harness.
     modes: BTreeSet<String>,
 }
 
@@ -709,7 +652,6 @@ impl Selection {
                 selection.target.insert(vec![argument.to_owned()]);
             }
         }
-        // Only `cargo test` has filters; elsewhere every argument is identity.
         if !test {
             let whole: Vec<String> = command
                 .as_array()
@@ -731,7 +673,6 @@ impl Selection {
         selection
     }
 
-    /// Whether everything `old` runs, this runs too.
     fn covers(&self, old: &Self) -> bool {
         if self == old {
             return true;
@@ -769,11 +710,8 @@ fn dense(bytes: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// What a retired gate guaranteed, and so what has to carry it on.
 struct Duty {
-    /// A physical fact or trusted structure: only a gate can carry it.
     witness: bool,
-    /// A rule or call route: a proof or a type boundary carries it.
     logic: bool,
 }
 
@@ -796,7 +734,6 @@ fn duty(row: &Value, entry: Option<&LedgerEntry>) -> Duty {
     }
 }
 
-/// Every part of the retired duty names something that can carry it.
 #[allow(clippy::too_many_arguments)]
 fn carried(
     git: &Git<'_>,
@@ -810,7 +747,6 @@ fn carried(
 ) -> bool {
     let (base, head) = trees;
     let (base_revision, head_revision) = revisions;
-    // A new admitted witness, or a gate that selects everything this one did.
     let witness = |item: &String| {
         after.get(item).is_some_and(|row| {
             (!row["responsibility"].is_null()
@@ -840,8 +776,6 @@ fn carried(
         && (!duty.logic || replacement.iter().any(|item| proof(item) || boundary(item)))
 }
 
-/// The declared input must be backed by something the manifest makes run: a
-/// native execution for a physical fact, watched sources for a structure.
 fn observes_input(row: &Value, claim: &Responsibility) -> bool {
     let listed = |key: &str| row[key].as_array().is_some_and(|items| !items.is_empty());
     !claim.subject.trim().is_empty()
@@ -867,7 +801,6 @@ fn gate_rows(git: &Git<'_>, revision: &str) -> Result<BTreeMap<String, Value>, S
     Ok(by_id)
 }
 
-/// Every recorded decision, including those of earlier baselines.
 fn all_decisions(git: &Git<'_>, head: &str) -> Result<Vec<Decision>, String> {
     let listing = git(&["ls-tree", "-r", "-z", "--name-only", head, "--", DECISIONS])?;
     let mut all = Vec::new();
@@ -880,8 +813,6 @@ fn all_decisions(git: &Git<'_>, head: &str) -> Result<Vec<Decision>, String> {
     Ok(all)
 }
 
-/// Judge `head` against the accepted baseline it records. A release accepts no
-/// frozen gate at all.
 pub fn evaluate(git: &Git<'_>, head: &str, releasing: bool) -> Result<Report, String> {
     if !full_revision(head) {
         return Err("the judged revision must be a full commit ID".into());
@@ -928,7 +859,6 @@ fn judge(
 
     let before_tree = tree_of(git, base)?;
     let after_tree = tree_of(git, head)?;
-    // Review records of the baseline are append-only.
     for (path, content) in &before_tree {
         if path.starts_with(DECISIONS) && after_tree.get(path) != Some(content) {
             violations.push(format!(
@@ -949,7 +879,6 @@ fn judge(
         .filter(|path| is_source(git, head, path, &linked))
         .collect();
     let proven_before = proven_sources(git, base);
-    // A rule proven at the baseline stays proven while its file exists.
     let proven_now = proven_sources(git, head);
     for path in &proven_before {
         if after_tree.contains_key(path) && !proven_now.contains(path) {
@@ -964,7 +893,6 @@ fn judge(
             .zip(&planned)
             .filter(|(decision, _)| decision.paths.contains(path))
             .collect();
-        // Only a decision that planned first and accepted this content counts.
         let current: Vec<_> = naming
             .iter()
             .filter(|(decision, ok)| **ok && decision.contents.get(path) == Some(&content))
@@ -983,7 +911,6 @@ fn judge(
             if content.is_some() {
                 return proofs(decision, path);
             }
-            // A removed rule is followed by the proof of its successor.
             (!adds_source
                 && decision
                     .obligations
@@ -1051,7 +978,6 @@ fn judge(
     let after = gate_rows(git, head)?;
     let mut frozen_gates = 0;
     let (entries, ledger) = ledger_of(git, head, &after, &history_retired, &mut violations)?;
-    // An accepted replacement cannot be withdrawn to keep the old gate.
     let base_ledger: Entries = match blob(git, base, LEDGER) {
         Ok(bytes) => serde_json::from_slice::<Ledger>(&bytes)
             .map_err(|error| format!("invalid migration ledger at {base}: {error}"))?
@@ -1105,7 +1031,6 @@ fn judge(
             }
             continue;
         }
-        // An unchanged gate that was admitted earlier stays admitted.
         if previous == Some(row) {
             frozen_gates += 1;
             continue;
@@ -1212,7 +1137,6 @@ fn judge(
     })
 }
 
-/// Every committed formal root with its content identity.
 fn specification_digest(git: &Git<'_>, head: &str) -> Result<String, String> {
     let listing = git(&["ls-tree", "-r", "-z", head, "--", "crates"])?;
     let formal: Vec<u8> = listing
@@ -1226,8 +1150,6 @@ fn specification_digest(git: &Git<'_>, head: &str) -> Result<String, String> {
 
 type Entries = BTreeMap<String, LedgerEntry>;
 
-/// The migration ledger must account for every gate that carries no admitted
-/// responsibility, exactly once, and name no gate that never existed.
 fn ledger_of(
     git: &Git<'_>,
     head: &str,
@@ -1262,7 +1184,6 @@ fn ledger_of(
     Ok((entries, counts))
 }
 
-/// Only the impact inputs differ, and every input dropped matches no file.
 fn scope_corrected(files: &[String], before: &Value, after: &Value) -> bool {
     let strip = |row: &Value| {
         let mut row = row.clone();

@@ -1,7 +1,3 @@
-//! `cockpit-guardrail <repository> [revision] [--release]` judges a committed
-//! candidate; `--release` also refuses every gate not yet migrated.
-//! `cockpit-guardrail plan-digest <decision.json>` prints what a reviewer accepts.
-
 use cockpit_verification::guardrail::{Decision, evaluate};
 use std::process::{Command, ExitCode};
 

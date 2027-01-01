@@ -1,10 +1,3 @@
-//! The managed entry that publishes a Work Item's current branch.
-//!
-//! It checks the Work Item, the effective project rules, the exact commit and
-//! the exact destination where the push happens. It governs only pushes made
-//! through it: it does not restrict `git push` or other remote access, and its
-//! reports say so.
-
 use super::effective_project_rule::{
     ConfiguredRuleReviewBase, ConfiguredRuleReviewError, ConfiguredRuleTransport,
     observe_configured_ordinary_rule_transport,
@@ -36,8 +29,6 @@ const APPROVE: &str = "approve_branch_publication";
 const REJECT: &str = "reject_branch_publication";
 const OUTPUT_LIMIT: usize = 1024 * 1024;
 
-/// What the responsible person is asked to decide. The subject is the digest
-/// of this body, so another commit, destination or rule set is another request.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchPublicationSubject {
@@ -73,25 +64,21 @@ pub struct BranchPublicationRecord {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum BranchPublicationOutcome {
-    /// Nothing was sent.
     Refused {
         reason: &'static str,
         paths: Vec<String>,
     },
-    /// The caller must stop here and wait for the responsible person.
     AwaitingApproval(Box<BranchPublicationRecord>),
     Published {
         subject: Box<BranchPublicationSubject>,
         already_present: bool,
     },
-    /// Sent once, result not established. Run again to read it back.
     Unconfirmed {
         subject: Box<BranchPublicationSubject>,
     },
 }
 
 impl BranchPublicationOutcome {
-    /// The one report shared by the CLI and MCP entries.
     pub fn report(&self) -> serde_json::Value {
         let mut report = match self {
             Self::Refused { reason, paths } => serde_json::json!({
@@ -147,7 +134,6 @@ fn subject_digest(subject: &BranchPublicationSubject) -> Option<Digest> {
         .map(|body| Digest::sha256_bytes(&body))
 }
 
-/// The current record, or `None` when this Work Item never had to wait.
 pub fn branch_publication_record(
     root: &Path,
     work_item: &str,
@@ -177,8 +163,6 @@ pub(crate) fn branch_publication_awaiting(root: &Path, work_item: &str) -> bool 
     )
 }
 
-/// The Contract being published under is the one that passed preflight and was
-/// checkpointed; an edited Contract needs both again.
 fn contract_is_checkpointed(root: &Path, work_item: &str) -> bool {
     let active = root.join(".ai/work-items/active");
     let summary = format!(".ai/work-items/active/{work_item}.summary.json");
@@ -196,8 +180,6 @@ fn contract_is_checkpointed(root: &Path, work_item: &str) -> bool {
     current.is_some() && checkpointed == current
 }
 
-/// What the rules in force say about publication, read from the configured
-/// development base. Contract review and the publication itself share this.
 pub(crate) struct CurrentPublicationRule {
     base: ConfiguredRuleReviewBase,
     transport: ConfiguredRuleTransport,
@@ -206,8 +188,6 @@ pub(crate) struct CurrentPublicationRule {
 }
 
 impl CurrentPublicationRule {
-    /// The refusal that already applies before any candidate exists. A required
-    /// review is not one: it is decided on the exact commit at publication.
     pub(crate) fn refuses_contract(&self) -> Option<&'static str> {
         if !self.rules_retained {
             return Some("project_rules_removed_outside_approval");
@@ -238,8 +218,6 @@ pub(crate) fn current_publication_rule(
         || !git
             .path_in_history_bounded(base_oid, PROJECT_RULE_DRAFT_PATH, OUTPUT_LIMIT)
             .map_err(|_| "rule_history_unavailable")?;
-    // Asked as a preflight so that a review requirement is reported; the
-    // execution-time form treats a required review as already done.
     let rule = evaluate_registered_scope_rule(
         Effect::Publish,
         &ProjectRuleSelector::configured_publication(),
@@ -286,7 +264,6 @@ fn observe(root: &Path, work_item: &str) -> Result<Observed, &'static str> {
         } => (oid, Some((rules, rules_digest.to_string()))),
         ConfiguredRuleReviewBase::NoProjectRules { oid } => (oid, None),
     };
-    // Both fail when the base tip is not available locally.
     let merge_base = git
         .unique_merge_base_bounded(base_oid, &commit, OUTPUT_LIMIT)
         .map_err(|_| "fetch_the_development_base_first")?
@@ -402,8 +379,6 @@ fn await_decision(
 
 pub(crate) const PUBLICATION_RECEIPTS: &str = ".ai/evidence/publications";
 
-/// What was about to be sent, written before sending, and what came of each
-/// attempt. An attempt without an outcome may or may not have reached the remote.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PublicationReceipt {
@@ -457,7 +432,6 @@ impl PublicationReceipt {
         Ok((receipt, path))
     }
 
-    /// A failure here leaves the attempt open, which reads as unsettled.
     fn settle(mut self, root: &Path, path: &Path, outcome: &str) {
         if let Some(attempt) = self.attempts.last_mut() {
             attempt.outcome = Some(outcome.to_owned());
@@ -467,7 +441,6 @@ impl PublicationReceipt {
     }
 }
 
-/// Publishes the current branch of this checkout for the Work Item.
 pub fn publish_work_item_branch(root: &Path, work_item: &str) -> BranchPublicationOutcome {
     let Ok(root) = root.canonicalize() else {
         return refused("repository_unavailable");
@@ -495,7 +468,6 @@ pub fn publish_work_item_branch(root: &Path, work_item: &str) -> BranchPublicati
     let Ok(git) = GitRepository::discover(&root) else {
         return refused("repository_unavailable");
     };
-    // Everything is observed and decided again immediately before the send.
     let still_permitted = || {
         observe(&root, work_item).is_ok_and(|current| {
             matches!(
@@ -549,8 +521,6 @@ pub fn publish_work_item_branch(root: &Path, work_item: &str) -> BranchPublicati
     }
 }
 
-/// Records the responsible person's decision for the exact waiting request.
-/// This is not offered to Agent tool surfaces.
 pub fn record_branch_publication_decision(
     root: &Path,
     work_item: &str,

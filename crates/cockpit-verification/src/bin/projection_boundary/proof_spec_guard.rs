@@ -1,4 +1,3 @@
-// Shared with the formal runner, which uses the rest of this file.
 #[allow(dead_code)]
 #[path = "../../formal_proof_inventory.rs"]
 mod formal_proof_inventory;

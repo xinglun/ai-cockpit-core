@@ -721,9 +721,6 @@ fn check_core_editorial_values(
     }
 }
 
-// Source governance review f59399d, structural-only determination 2026-12-31.
-// This commits to the entire ordered v4 projection, including exact paths,
-// lengths and raw digests. The selected archive cannot choose the commitment.
 const REVIEWED_STRUCTURAL_PROJECTION: &str =
     "fd5a5f9af11f90bdb5d43fe2e4b046475873b1a359df802c3592046fca5b36cb";
 
@@ -749,8 +746,6 @@ fn projection_digest(records: &[SourceRecord]) -> Result<String> {
 }
 
 fn structural_only(path: &Path, raw: &[u8], reviewed: &[SourceRecord]) -> bool {
-    // README, docs (including all published guidance), and WI inputs
-    // always keep their engineering duties even if a role overlaps.
     if path.starts_with("docs") || ROOT_READMES.iter().any(|p| path == Path::new(p)) {
         return false;
     }
@@ -1147,8 +1142,6 @@ pub fn check(root: &Path, mode: ReaderMode) -> Result<()> {
     Ok(())
 }
 
-/// Used by the source-quality owner between its two complete export checks.
-/// Unverified projections keep every original editorial obligation.
 pub fn check_exported_source(root: &Path, records: &[(String, Vec<u8>)]) -> Result<()> {
     let reviewed = if projection_digest(records)? == REVIEWED_STRUCTURAL_PROJECTION {
         records
