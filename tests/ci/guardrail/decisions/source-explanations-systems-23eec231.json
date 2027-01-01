@@ -1,0 +1,68 @@
+{
+  "id": "source-explanations-systems-23eec231",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Parent 23eec2315cd359e7bf86e4b59122283767b62015 tree 12d05adfca9efcdabbef55aeede5ec471cb51b14. Whole-file scope. Original line numbers and post-removal leading LF cleanup per target.\ncrates/cockpit-repository/src/evidence_store.rs [36, 37, 38, 43] leading LF removed=0 085daef458ecbd5aa896f85683f99f8e63301d20 -> 35aadb6424cd91be76919711a305d7e9a4ba7920\ncrates/cockpit-repository/src/lib.rs [842, 843] leading LF removed=0 c814416d5233990fb3e305fae068dc07d47ca64b -> e03d81a76b089ff6a6e7ebec9e32ddfca58d2312\ndocs/reference/native-safety-invariants.md existing engineering guidance ff805eceff55d2c0bf36df894a606baccbef94c7 -> 339427b565f241f64461e535b9f9b689e48b24d6\ndocs/reference/verification-cost.md existing engineering guidance 6d3e0296fbd7242937d441d0c77f333349016019 -> 57b9f7fa65cd525f28c878671bf8ae0dbd3a8008\ndocs/reference/verification-cost.zh-CN.md existing engineering guidance 50c8642cfbe8301253c140208a6e539c5153a39c -> eca4dab323516305e83d5eb1c29290d98998856b\ndocs/reference/verification-cost.ja.md existing engineering guidance c8fe578dc21167b16ab1476faf296c62378a79eb -> dcf9ecf9e58125b9815fd27c7bc6b8d7e0da1db1\nCodex only after independent prior acceptance. Update existing guidance first, then remove only 3 ordinary comments and 3 non-executable Rustdoc lines plus 0 leading LF cleanups. Preserve all notices, executable tokens, examples and their modes. No code dependency on prose. No change to rules, rights, production behavior, Gate selection, baseline, trusted inputs, inventory or approval. Preserve 328/161, all prior failures and original eight open targets. Verify exact diagnostic delta for this scope and run common obligations once on the same frozen candidate with the other independently accepted plans. Keep host, formal CI and release duties distinct. Patch SHA256 8db354b173541d09018ca01b84ba7248210d735b050aa39dbbb0c1f66e898fac.",
+  "paths": [
+    "crates/cockpit-repository/src/evidence_store.rs",
+    "crates/cockpit-repository/src/lib.rs",
+    "docs/reference/native-safety-invariants.md",
+    "docs/reference/verification-cost.md",
+    "docs/reference/verification-cost.zh-CN.md",
+    "docs/reference/verification-cost.ja.md"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Keep ownership and release semantics of the receipt index lock, pinned program identity across manifest and partition execution, and existing platform duties. Run original normal receipt lock release including duplicate handle and verification planning and partition command environment tests, preserving applicable native identity, first errors and cleanup. No new authority or real operations. All applicable original assertions and actual platform obligations remain. All not_run.",
+      "evidence": [
+        "crates/cockpit-repository/src/evidence_store.rs",
+        "crates/cockpit-repository/src/lib.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Check exact approved blobs, unchanged execution, existing rustdoc inventory, trilingual parity where applicable, documentation acceptance, Git and cold Reader, source policy and green budget delta, fmt, strict warnings, prior and current checker, ledger, SSOT, dependencies, configuration and HCI source bindings. Preserve every assumption, test, rejection and digest constraint. No self acceptance. Stop on drift. All not_run.",
+      "evidence": [
+        "crates/cockpit-repository/src/evidence_store.rs",
+        "crates/cockpit-repository/src/lib.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Recheck the existing registered sources and all original positive and exact negative phases including intended assertion and location on the final tree. No changed specification or evidence carryover. All not_run.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/managed_summary_write.rs",
+        "crates/cockpit-repository/tests/formal/shared_parallel_slot_store.rs",
+        "crates/cockpit-repository/tests/formal/mixed_governance_publication.rs",
+        "crates/cockpit-repository/tests/formal/selected_lineage_record.rs",
+        "crates/cockpit-repository/tests/formal/historical_object_projection.rs",
+        "crates/cockpit-repository/tests/formal/material_review_record.rs",
+        "crates/cockpit-repository/tests/formal/logical_retirement_commit.rs",
+        "crates/cockpit-repository/tests/formal/composition_scope_handoff.rs",
+        "crates/cockpit-repository/tests/formal/discovery_backfill_publication.rs",
+        "crates/cockpit-repository/tests/formal/repository_migration_completion.rs",
+        "crates/cockpit-repository/tests/formal/optional_verification_cache.rs",
+        "crates/cockpit-repository/tests/formal/verification_admission.rs",
+        "crates/cockpit-repository/tests/formal/hosted_agent_attachment.rs",
+        "crates/cockpit-repository/tests/formal/declared_verification_binding.rs",
+        "crates/cockpit-repository/tests/formal/verification_input_observation.rs",
+        "crates/cockpit-repository/tests/formal/test_finding_plan_identity.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_execution_outcome_custody.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_route_metadata_custody.rs",
+        "crates/cockpit-repository/tests/formal/historical_material_finalization.rs",
+        "crates/cockpit-repository/tests/formal/coordination_egress.rs",
+        "crates/cockpit-repository/tests/formal/parallel_slot_authority.rs",
+        "crates/cockpit-repository/tests/formal/parallel_slot_admission.rs",
+        "crates/cockpit-repository/tests/formal/parallel_scope_observation.rs",
+        "crates/cockpit-repository/tests/formal/parallel_slot_quarantine.rs",
+        "crates/cockpit-repository/tests/formal/composition_egress.rs",
+        "crates/cockpit-repository/tests/formal/outcome_publication_observation.rs",
+        "crates/cockpit-repository/tests/formal/protected_archive_settlement.rs",
+        "crates/cockpit-repository/tests/formal/verification_restart.rs",
+        "crates/cockpit-core/tests/formal/scope_path_classification.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_finish_terminal.rs",
+        "crates/cockpit-repository/tests/formal/verification_attempt_advisory.rs"
+      ]
+    }
+  ]
+}

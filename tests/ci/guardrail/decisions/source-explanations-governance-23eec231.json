@@ -1,0 +1,63 @@
+{
+  "id": "source-explanations-governance-23eec231",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Parent 23eec2315cd359e7bf86e4b59122283767b62015 tree 12d05adfca9efcdabbef55aeede5ec471cb51b14. Whole-file scope. Original line numbers and post-removal leading LF cleanup per target.\ncrates/cockpit-core/src/governance/project_rule_draft/selector_rule.rs [20, 21, 22] leading LF removed=0 77d4c023ae49f6f64745eca678dad5443c367fd7 -> dcc625c81af0059c0aa815b89fc96db63d466ac1\ncrates/cockpit-git/src/private_tested_revision/committed_branch.rs [1, 2, 3, 4, 34, 36, 38, 40, 102, 174, 198, 210, 211, 243, 244, 283] leading LF removed=1 552bdd94ded914c57f553e0ee543b9077609d289 -> 6d317599d043fc75d0bc7435a3b879db536a399f\ncrates/cockpit-repository/src/governance/runtime/branch_publication.rs [1, 2, 3, 4, 5, 6, 39, 40, 76, 81, 87, 94, 150, 180, 181, 199, 200, 209, 210, 241, 242, 289, 405, 406, 460, 470, 498, 552, 553] leading LF removed=1 01bf90d651874ae4f270e92d9433b8de2f0adaa2 -> 2c01415c44566ea6242b759f0fbbde9cde0cd319\ncrates/cockpit-repository/src/governance/runtime/managed_project_effect/contract_scope_policy.rs [102, 103, 104] leading LF removed=0 cd7e229bb639d19978412b63a1bb6ccc710ed6ea -> b50d023595b004eb544de38273c1e3a56bd99394\ncrates/cockpit-repository/src/governance/runtime/qualified_local.rs [77, 287, 288, 372] leading LF removed=0 80212b290a76d2d182d4a477d3ade7f57b7e8d54 -> a9553e1adf46f9ac714a0ca17d6c4d69b7ae2bb4\ncrates/cockpit-repository/src/governance/runtime/rule_approval.rs [1, 2, 3, 4, 5, 6, 7, 8, 20, 21, 35, 36, 67, 79, 80, 95, 115, 145, 181, 182, 212, 236, 257, 258, 289, 290, 312] leading LF removed=1 4797589f513cf034f2294f5da3e9aa27cd5d0f07 -> a99eaffa6314fa1b0e1022f2403c21bb9abeda0b\ndocs/reference/branch-publication.md existing engineering guidance a22d4a5c0efa0e5c8b02e5fcf731a7e86b7b4b63 -> 1a7aecc18b03e0c2e74319f365650c56d45ca896\ndocs/reference/project-rule-draft.md existing engineering guidance 73a603abdd89e4db03b98bf37132aa05333b3331 -> ee4961ccde879235f4a7f1ae81294c01c6b8737f\ndocs/reference/branch-publication.zh-CN.md existing engineering guidance 02f9ad9496e959eb6986bb94b460eb7081e5c95a -> de14cf7eecd08bf451b6631d4772c9c7f5fbbc75\ndocs/reference/project-rule-draft.zh-CN.md existing engineering guidance a33eac7317e01b64e25b05baead9e4ba37195a7d -> 5ee1414850cc9d554534a0631307d403cec76504\ndocs/reference/branch-publication.ja.md existing engineering guidance 491173c3119dcac7782eb2e58486575652d402b7 -> 93a38c5afde0632903ffa5b04e29a723d403b4e7\ndocs/reference/project-rule-draft.ja.md existing engineering guidance 5f21348ef399eeb40b7443d8ee571207efea7751 -> 0624d9dd9dacea444d8de90919ad9813d8cf4aa7\nCodex only after independent prior acceptance. Update existing guidance first, then remove only 16 ordinary comments and 66 non-executable Rustdoc lines plus 3 leading LF cleanups. Preserve all notices, executable tokens, examples and their modes. No code dependency on prose. No change to rules, rights, production behavior, Gate selection, baseline, trusted inputs, inventory or approval. Preserve 328/161, all prior failures and original eight open targets. Verify exact diagnostic delta for this scope and run common obligations once on the same frozen candidate with the other independently accepted plans. Keep host, formal CI and release duties distinct. Patch SHA256 b1c742ddedae70c47ea02b9cac24dc3d62930bae0df4844409f11e85339d4138.",
+  "paths": [
+    "crates/cockpit-core/src/governance/project_rule_draft/selector_rule.rs",
+    "crates/cockpit-git/src/private_tested_revision/committed_branch.rs",
+    "crates/cockpit-repository/src/governance/runtime/branch_publication.rs",
+    "crates/cockpit-repository/src/governance/runtime/managed_project_effect/contract_scope_policy.rs",
+    "crates/cockpit-repository/src/governance/runtime/qualified_local.rs",
+    "crates/cockpit-repository/src/governance/runtime/rule_approval.rs",
+    "docs/reference/branch-publication.md",
+    "docs/reference/project-rule-draft.md",
+    "docs/reference/branch-publication.zh-CN.md",
+    "docs/reference/project-rule-draft.zh-CN.md",
+    "docs/reference/branch-publication.ja.md",
+    "docs/reference/project-rule-draft.ja.md"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Preserve the original selector, exact approval and decision scope, no independent identity claim, delegated budget, managed publication and checkpoint rules. Verify registered rule retention, managed branch and approval fixtures, committed branch publication and readback, qualified local decisions and contract scope through original isolated ordinary tests. No external publication, no real decision or resending. Verify all three language versions against current behavior. All applicable original assertions and actual platform obligations remain. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/src/governance/project_rule_draft/selector_rule.rs",
+        "crates/cockpit-git/src/private_tested_revision/committed_branch.rs",
+        "crates/cockpit-repository/src/governance/runtime/branch_publication.rs",
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect/contract_scope_policy.rs",
+        "crates/cockpit-repository/src/governance/runtime/qualified_local.rs",
+        "crates/cockpit-repository/src/governance/runtime/rule_approval.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Check exact approved blobs, unchanged execution, existing rustdoc inventory, trilingual parity where applicable, documentation acceptance, Git and cold Reader, source policy and green budget delta, fmt, strict warnings, prior and current checker, ledger, SSOT, dependencies, configuration and HCI source bindings. Preserve every assumption, test, rejection and digest constraint. No self acceptance. Stop on drift. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/src/governance/project_rule_draft/selector_rule.rs",
+        "crates/cockpit-git/src/private_tested_revision/committed_branch.rs",
+        "crates/cockpit-repository/src/governance/runtime/branch_publication.rs",
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect/contract_scope_policy.rs",
+        "crates/cockpit-repository/src/governance/runtime/qualified_local.rs",
+        "crates/cockpit-repository/src/governance/runtime/rule_approval.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Recheck the existing registered sources and all original positive and exact negative phases including intended assertion and location on the final tree. No changed specification or evidence carryover. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/tests/formal/project_rule_draft.rs",
+        "crates/cockpit-core/tests/formal/branch_publication.rs",
+        "crates/cockpit-repository/tests/formal/synced_object_policy.rs",
+        "crates/cockpit-core/tests/formal/object_scope_policy.rs",
+        "crates/cockpit-repository/tests/formal/managed_rule_confirmed_readback.rs",
+        "crates/cockpit-repository/tests/formal/rule_publication.rs",
+        "crates/cockpit-repository/tests/formal/rule_publication_candidate.rs",
+        "crates/cockpit-repository/tests/formal/rule_publication_runtime_record.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_git_rule_publication.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_rule_submission_scope.rs",
+        "crates/cockpit-repository/tests/formal/batch_manifest_review.rs",
+        "crates/cockpit-repository/tests/formal/authorization_inheritance.rs"
+      ]
+    }
+  ]
+}

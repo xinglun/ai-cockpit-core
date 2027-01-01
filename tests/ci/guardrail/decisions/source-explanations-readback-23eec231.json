@@ -1,0 +1,59 @@
+{
+  "id": "source-explanations-readback-23eec231",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prepared against 23eec2315cd359e7bf86e4b59122283767b62015 tree 12d05adfca9efcdabbef55aeede5ec471cb51b14. Recheck ancestry and untouched targets at actual filing. Original line numbers with post-removal leading LF identified per file.\ncrates/cockpit-cli/tests/support/hosted_handoff_lifecycle.rs [96, 97] leading LF removed=0 6ae22d623f90de89c6af4c10c25487411eca0e2b -> be557eac618ecbdc542f62993181bf0531c5c1fc\ncrates/cockpit-core/src/executable_link.rs [1, 5, 6, 7] leading LF removed=1 a0380435064c40bb42ae4f98eaa7d241a1c3c32a -> 774a280912bfd86714a6949cdf0aaa3c08ed0266\ncrates/cockpit-core/src/governance/branch_publication.rs [1, 2, 3, 4, 31, 33, 34, 38, 39, 46] leading LF removed=1 3172c5f3e6c9614f6b2870ca335d402beeb38ca8 -> 636c0d16f6c6a8aeb8d366993d49a4a31134c6ed\ncrates/cockpit-core/src/governance/governance_rule_change.rs [72, 73, 74] leading LF removed=0 4a6fac668b58539bd4c9ab3950882b6cb9556fd9 -> a6f05cea3fca7da0917dd5b34c4130d7cd845685\ncrates/cockpit-release/tests/source_archive_policy.rs [122, 123, 157] leading LF removed=0 8ec7440df9df2a93362086f1ff8684ede51679b1 -> 0a05a5116f66a49c2a2bd9aea4dd26efbd483df4\ncrates/cockpit-repository/src/governance/assurance_projection.rs [55, 56] leading LF removed=0 2d26924c11bb1b35171f44e31b9b41728d8cfee2 -> 36a42ba536f8a56c0060652b5326b080675be72e\ncrates/cockpit-repository/src/governance/runtime/declared_rule_review/prepared_subject.rs [109, 116, 117, 717] leading LF removed=0 49c84c15b6fb74084c2104045b94c82b3cea47da -> 801479a68732822b514419f992ac1caa2c3f06f5\ncrates/cockpit-repository/src/task_authorization/capacity_roster.rs [68, 69, 70, 71] leading LF removed=0 48f15829314753bd7b8f525045be780286ca6432 -> 75bf8817a58381670f41c7001cd035fd2b8b7271\ncrates/cockpit-repository/tests/collaboration_admission/dependencies_and_outcomes.rs [563, 564] leading LF removed=0 9de24b0302602d6f68203093be15dbf5f3d0fd0c -> c600312f3818982a9460d777fcb08f7992a28db8\nOnly after independent prior acceptance, Codex may remove 25 non-executable Rustdoc lines and 9 ordinary comments plus 2 leading LF cleanups. Keep all notices, examples, compiled tokens, tests and proof duties. Source only. Existing test architecture translations cover macOS fixture warmup, archive comparison and bounded composition retry. Existing domain rules, callers and tests retain the remaining facts. No dependency on prose. Preserve old failures, pending obligations, scope, approvals, runtime, host behavior, budget, registry, policy, digest checks and all 328/161 obligations. Stop on any mismatch. Proposed patch SHA256 2a432c96ec52e272f301968ac7b54a28623134e84764ac041bcea6fa1b6d5761.",
+  "paths": [
+    "crates/cockpit-cli/tests/support/hosted_handoff_lifecycle.rs",
+    "crates/cockpit-core/src/executable_link.rs",
+    "crates/cockpit-core/src/governance/branch_publication.rs",
+    "crates/cockpit-core/src/governance/governance_rule_change.rs",
+    "crates/cockpit-release/tests/source_archive_policy.rs",
+    "crates/cockpit-repository/src/governance/assurance_projection.rs",
+    "crates/cockpit-repository/src/governance/runtime/declared_rule_review/prepared_subject.rs",
+    "crates/cockpit-repository/src/task_authorization/capacity_roster.rs",
+    "crates/cockpit-repository/tests/collaboration_admission/dependencies_and_outcomes.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Original normal isolated regressions for lifecycle hosted handoff resume and registration, source archive projection, dependency closure in declared order, unreadable roster, managed entry assurance and governance rule changes, branch and rule review, executable scope. Keep original macOS timing and applicable native host duties. Preserve all tests, compare rustdoc before/after across affected packages. No external operations. All not_run.",
+      "evidence": [
+        "crates/cockpit-cli/tests/support/hosted_handoff_lifecycle.rs",
+        "crates/cockpit-release/tests/source_archive_policy.rs",
+        "crates/cockpit-repository/tests/collaboration_admission/dependencies_and_outcomes.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Check exact blobs, original test bodies, no lost diagnostics outside these 34, source and green budgets, fmt, strict Clippy, original checker, dependencies, SSOT, proof source bindings and HCI. No baseline, authority or inventory updates. Preserve release and platform evidence separately. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/src/executable_link.rs",
+        "crates/cockpit-core/src/governance/branch_publication.rs",
+        "crates/cockpit-core/src/governance/governance_rule_change.rs",
+        "crates/cockpit-repository/src/governance/assurance_projection.rs",
+        "crates/cockpit-repository/src/governance/runtime/declared_rule_review/prepared_subject.rs",
+        "crates/cockpit-repository/src/task_authorization/capacity_roster.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Verify each applicable registered positive and exact negative case on the final fixed tree under existing obligations. Retain original shared source correspondence. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/tests/formal/executable_link.rs",
+        "crates/cockpit-core/tests/formal/branch_publication.rs",
+        "crates/cockpit-core/tests/formal/object_execution.rs",
+        "crates/cockpit-repository/tests/formal/synced_object_policy.rs",
+        "crates/cockpit-core/tests/formal/governance_rule_change.rs",
+        "crates/cockpit-core/tests/formal/governance_rule_authority_lineage.rs",
+        "crates/cockpit-core/tests/formal/governance_assurance.rs",
+        "crates/cockpit-core/tests/formal/governance_project_enablement.rs",
+        "crates/cockpit-repository/tests/formal/managed_rule_plan_subject.rs",
+        "crates/cockpit-core/tests/formal/project_rule_acceptance_cases.rs",
+        "crates/cockpit-repository/tests/formal/batch_manifest_review.rs",
+        "crates/cockpit-repository/tests/formal/authorization_inheritance.rs",
+        "crates/cockpit-repository/tests/formal/registration_head_scope.rs",
+        "crates/cockpit-repository/tests/formal/dependency_cycle_projection.rs"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "id": "source-explanations-reader-23eec231",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Parent 23eec2315cd359e7bf86e4b59122283767b62015 tree 12d05adfca9efcdabbef55aeede5ec471cb51b14. Whole-file scope. Original line numbers and post-removal leading LF cleanup per target.\ncrates/cockpit-cli/src/release_plan_resolution/cold_source.rs [198, 199, 238, 239] leading LF removed=0 072aa6424b93f1170da09e7dda515c98ef0f457d -> 7370f876eb8d3073b50665da0df5dd965beb8642\ncrates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs [285, 286] leading LF removed=0 ea2c9329441aab593724a382ae37f14529d1af7f -> 35e5c9ec7de920f20652e0f7c1e89a0785e1ed1d\ncrates/cockpit-verification/src/documentation_reader.rs [724, 725, 726, 752, 753, 1150, 1151] leading LF removed=0 810f92572f773738c5493ec6f53b6a8fc72c2da3 -> c5915f54f9575e9bc741fe47bd1869a634302b91\ncrates/cockpit-verification/src/documentation_reader/markdown_inventory.rs [31, 32] leading LF removed=0 70942c475a01a9789b4a6969ae0ffd8bf08193b5 -> b2ed5fee7874e61f6da81111b7998c7da0f0423c\nCONTRIBUTING.md existing engineering guidance 23c1b2db3f338e0832deda36326f6cf088d351a2 -> 0575dfa7483182f45caf3f81d992bebda0feb9a9\nCodex only after independent prior acceptance. Update existing guidance first, then remove only 13 ordinary comments and 2 non-executable Rustdoc lines plus 0 leading LF cleanups. Preserve all notices, executable tokens, examples and their modes. No code dependency on prose. No change to rules, rights, production behavior, Gate selection, baseline, trusted inputs, inventory or approval. Preserve 328/161, all prior failures and original eight open targets. Verify exact diagnostic delta for this scope and run common obligations once on the same frozen candidate with the other independently accepted plans. Keep host, formal CI and release duties distinct. Patch SHA256 e75b83b2db015252533435e045fa3cfa462708052c85da64c452509a2b6b9441.",
+  "paths": [
+    "crates/cockpit-cli/src/release_plan_resolution/cold_source.rs",
+    "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs",
+    "crates/cockpit-verification/src/documentation_reader.rs",
+    "crates/cockpit-verification/src/documentation_reader/markdown_inventory.rs",
+    "CONTRIBUTING.md"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Preserve independent role assignment, local lookup and original unknown refusals. Check the existing pinned projection and unconverted export, confirmed empty lookup and version selection, checkout plus stage-zero joint witness, unverified standalone and new checkout refusal coverage, nested inventory and original Reader scans. Verify the same committed archive, members, budget and Reader output. Keep original Git and cold routes distinct. All applicable original assertions and actual platform obligations remain. All not_run.",
+      "evidence": [
+        "crates/cockpit-cli/src/release_plan_resolution/cold_source.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs",
+        "crates/cockpit-verification/src/documentation_reader.rs",
+        "crates/cockpit-verification/src/documentation_reader/markdown_inventory.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Check exact approved blobs, unchanged execution, existing rustdoc inventory, trilingual parity where applicable, documentation acceptance, Git and cold Reader, source policy and green budget delta, fmt, strict warnings, prior and current checker, ledger, SSOT, dependencies, configuration and HCI source bindings. Preserve every assumption, test, rejection and digest constraint. No self acceptance. Stop on drift. All not_run.",
+      "evidence": [
+        "crates/cockpit-cli/src/release_plan_resolution/cold_source.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs",
+        "crates/cockpit-verification/src/documentation_reader.rs",
+        "crates/cockpit-verification/src/documentation_reader/markdown_inventory.rs"
+      ]
+    }
+  ]
+}
