@@ -1,0 +1,26 @@
+{
+  "id": "formal-registration-layout-521e15d3",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Parent 521e15d320e3bf23c29b5eef516a9e22064211a2 tree cd35c7ed90a0fde6fd13a095d5bb9d6182586448. Codex alone after independent plan acceptance. Move only the following four existing ProofRegistration constants from cockpit-hci-formal.rs to the end of its existing intake_proofs.rs module in original declaration order. Prefix each definition with pub(super) for the existing parent import. Keep all four names, values, root paths, positive and negative theorems, assertions and visibility outside the binary unchanged. Preserve every producer, selector, array, reference, phase, cfg, additional negative, scheduling and execution order byte for byte. No duplicate, alias, new module or registry. No checker, manifest, trusted source, baseline, permission, snapshot, binding digest, configuration inventory or proof changes. Retain 328/161 and outstanding duties including all prior failures, eight open targets and Systems. No self acceptance.\nOPTIONAL_VERIFICATION_CACHE crates/cockpit-repository/tests/formal/optional_verification_cache.rs\nORDINARY_FINISH_TERMINAL crates/cockpit-repository/tests/formal/ordinary_finish_terminal.rs\nATTEMPT_ADVISORY crates/cockpit-repository/tests/formal/verification_attempt_advisory.rs\nCURRENT_SCOPE_ADMISSION crates/cockpit-core/tests/formal/scope_path_classification.rs\n100644 tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs 2ddacd703d8ad1f490f62313c16b5d7c995c3b79 -> c17d68f9c3531550fa2a3385f29c2f00343fe1fc\n100644 tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs f8ca8fdf5103244c19b850bf39dd13c1adf91f59 -> 8da0566a4dd4d841c8ca59303ae6876aa24f290b\nThe existing source-explanations-systems-23eec231 decision retains all original Verus, structural and physical obligations. Its four current registration failures stay recorded. On the final same tree require the unchanged checker to recognize each real registration, recheck Systems in full and run the original registered positives and every designated negative including exact assertion and location for all affected roots. No inherited result. Systems content needs separate independent acceptance. Combine overlapping verification with the independently accepted governance plan only on a common fixed candidate. Any unexpected source, digest or registration change stops this scope.",
+  "paths": [
+    "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Independently reconstruct exact moves and unique resolution, compare complete ordered registration, native producers, phase and impact inventories, all bound files and original assumptions. Run existing HCI manifest/runner bidirectional and exact-tree tests, full release iterator and phase-order tests, affected native registration tests, source bindings, proof inventory, dependency and SSOT checks, fmt, strict Clippy, both source policies and original guardrail. Preserve physical, platform, formal CI and Release duties. All not_run.",
+      "evidence": [
+        "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/proof_schedule.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/negative_coverage.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/proof_impact_regressions.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/run.rs",
+        "crates/cockpit-verification/src/guardrail.rs",
+        "crates/cockpit-verification/src/gate_plan.rs"
+      ]
+    }
+  ]
+}
