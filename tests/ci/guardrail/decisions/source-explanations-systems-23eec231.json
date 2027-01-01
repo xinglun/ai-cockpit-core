@@ -65,10 +65,19 @@
       ]
     }
   ],
+  "planRevision": "b84d596b9333101d29f8dcd8c6036d0fa62eb94e",
+  "contents": {
+    "crates/cockpit-repository/src/evidence_store.rs": "100644 35aadb6424cd91be76919711a305d7e9a4ba7920",
+    "crates/cockpit-repository/src/lib.rs": "100644 e03d81a76b089ff6a6e7ebec9e32ddfca58d2312",
+    "docs/reference/native-safety-invariants.md": "100644 339427b565f241f64461e535b9f9b689e48b24d6",
+    "docs/reference/verification-cost.md": "100644 57b9f7fa65cd525f28c878671bf8ae0dbd3a8008",
+    "docs/reference/verification-cost.zh-CN.md": "100644 eca4dab323516305e83d5eb1c29290d98998856b",
+    "docs/reference/verification-cost.ja.md": "100644 dcf9ecf9e58125b9815fd27c7bc6b8d7e0da1db1"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T13:55:37+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T14:30:13+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "5ea71028b024565d20a02fb3d7fe66018a343ec7c2cb5df4d0617fe1b402ba3d",
-    "report": "tests/ci/guardrail/reviews/source-explanations-three-batches-independent-plan-d86dca0e.md"
+    "contentDigest": "9352a31682bee720ec571757d43d072892bad95685311b4833026bb8a44d8b9f",
+    "report": "tests/ci/guardrail/reviews/governance-registration-systems-independent-content-bfe4834d.md"
   }
 }

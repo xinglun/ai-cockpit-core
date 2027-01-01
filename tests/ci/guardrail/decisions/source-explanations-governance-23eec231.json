@@ -60,10 +60,25 @@
       ]
     }
   ],
+  "planRevision": "6e76f6d65f74c0e408d66fd0b338ad41d6a07e66",
+  "contents": {
+    "crates/cockpit-core/src/governance/project_rule_draft/selector_rule.rs": "100644 dcc625c81af0059c0aa815b89fc96db63d466ac1",
+    "crates/cockpit-git/src/private_tested_revision/committed_branch.rs": "100644 6d317599d043fc75d0bc7435a3b879db536a399f",
+    "crates/cockpit-repository/src/governance/runtime/branch_publication.rs": "100644 2c01415c44566ea6242b759f0fbbde9cde0cd319",
+    "crates/cockpit-repository/src/governance/runtime/managed_project_effect/contract_scope_policy.rs": "100644 b50d023595b004eb544de38273c1e3a56bd99394",
+    "crates/cockpit-repository/src/governance/runtime/qualified_local.rs": "100644 a9553e1adf46f9ac714a0ca17d6c4d69b7ae2bb4",
+    "crates/cockpit-repository/src/governance/runtime/rule_approval.rs": "100644 a99eaffa6314fa1b0e1022f2403c21bb9abeda0b",
+    "docs/reference/branch-publication.md": "100644 1a7aecc18b03e0c2e74319f365650c56d45ca896",
+    "docs/reference/project-rule-draft.md": "100644 4e3ba9a0945c9c73d1a2a3a27c6f86c17c8afe69",
+    "docs/reference/branch-publication.zh-CN.md": "100644 de14cf7eecd08bf451b6631d4772c9c7f5fbbc75",
+    "docs/reference/project-rule-draft.zh-CN.md": "100644 a8d2ea4706bcaddc19f806328e423c94a9c82a36",
+    "docs/reference/branch-publication.ja.md": "100644 93a38c5afde0632903ffa5b04e29a723d403b4e7",
+    "docs/reference/project-rule-draft.ja.md": "100644 1a7962c77e132bb7c658deda33767c0ca81d0caa"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T14:15:38+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T14:30:13+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "3f63a2d480e7b9e64fc5b8f056a57ed8b04851403725108253045805dd11c2bd",
-    "report": "tests/ci/guardrail/reviews/governance-registration-layout-independent-plan-95924e78.md"
+    "contentDigest": "073d53e7280e7171cf6b05970400c54681b9a4f25872826a6f560d9efe635bec",
+    "report": "tests/ci/guardrail/reviews/governance-registration-systems-independent-content-bfe4834d.md"
   }
 }

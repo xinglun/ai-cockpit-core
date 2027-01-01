@@ -23,10 +23,15 @@
       ]
     }
   ],
+  "planRevision": "6e76f6d65f74c0e408d66fd0b338ad41d6a07e66",
+  "contents": {
+    "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs": "100644 c17d68f9c3531550fa2a3385f29c2f00343fe1fc",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs": "100644 8da0566a4dd4d841c8ca59303ae6876aa24f290b"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T14:15:38+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T14:30:13+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "6988994785fdcfc9967d2420d353360aa6d9f9b95562c750bea08875470853f8",
-    "report": "tests/ci/guardrail/reviews/governance-registration-layout-independent-plan-95924e78.md"
+    "contentDigest": "0e6691afe8767888a4023242db5c00477d3aa70d9d5329a8d820e0e17a21e6b9",
+    "report": "tests/ci/guardrail/reviews/governance-registration-systems-independent-content-bfe4834d.md"
   }
 }
