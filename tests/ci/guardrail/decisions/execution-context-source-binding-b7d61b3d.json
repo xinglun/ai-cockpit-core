@@ -1,0 +1,45 @@
+{
+  "id": "execution-context-source-binding-b7d61b3d",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Supplement to windows-mirror-parent-b9239d7f on fixed parent b7d61b3d7afe2c33f0783947ffb35148fada95ed tree 756bd0c238c1331195bcf8620d8b29d5331eba41. Keep all five decisions from 1c9cb442cd048bc1ed26e46c8a28a77c9a69df78 and all seventeen obligations in force. Preserve dependencies exit 1 and ssot_projection_boundary exit 101 (10/11) on this parent. No earlier result transfers.\n\nOnly after independent advance acceptance and independent review of the exact source and all twelve ordered AST anchors, Codex alone may replace the single digest 442ceee80f6addda00f0a430b785ec52f297eb024ab85aa2b2a9afbfc41b98ef for crates/cockpit-repository/src/execution_context.rs in mode 100644 target f477719a072d12d88ddc630b22a3cd1c634d1efa. Use the existing unmodified digest algorithm in crates/cockpit-verification/src/bin/projection_boundary/business_rule_source_binding.rs blob 6074b0add39e6d9e2574dbf6e20886eaee781570 on the fixed source 28ac3455fe04063b4616d0fad6325c5ec84ab078. Independently reproduce and compare the result. Stop for any other change, mismatch, unresolved input or review gap.\n\nKeep this exact order and all attributes: fn:executable_identity_target, fn:resolved_executable_identity, fn:executable_components_digest, fn:observed_executable_digest, fn:locate_executable, fn:resolve_executable, fn:executable_link_unconfirmed, fn:executable_scope_admitted, fn:installed_outside_repository, struct:LocatedExecutable, struct:ResolvedExecutableIdentity, struct:ExecutableComponent. Against reference 5cd5331e78e55bb30eedda87c29c722ea5b80ba8 require exactly the eight previously reviewed private Rustdoc lines removed on LocatedExecutable, executable_link_unconfirmed, installed_outside_repository and ExecutableComponent. Verify unchanged executable tokens, identity, link policy and scope, retained engineering meaning, other eight anchors, and both mirror parent early returns. No changes to anchors, other entries, selection, tokenization, checker, permission, rejection, test, gate, inventory or workflow. No exception or alternate digest.\n\nRequire independent content review on the final linear tree. Run original dependencies, exact source binding and refusal regressions, all eleven ssot_projection_boundary tests, SSOT, HCI inputs and registered proof stages, original guardrail, source and document budgets, formatting, strict builds, ordinary tests, physical witnesses and all applicable joint obligations. Preserve 328 Gates and 161 prePush entries. Keep five native hosts distinct from cross compilation, formal CI and Release. No sibling merge, early content acceptance or credit for missing runs. All new results not_run.",
+  "paths": [
+    "crates/cockpit-verification/src/bin/projection_boundary/business_rule_source_binding/next_wave.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "permit_type",
+      "reason": "Preserve the existing pinned file input and caller scope, no acquisition or execution change. Verify the original guarded call and return types.",
+      "evidence": [
+        "crates/cockpit-repository/src/execution_context.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify the sole caller, both early returns before staging, unchanged Unix mirror call and non-Unix staging selection, original executable identity anchors and no new authority. Recompute exact custody independently, preserve all twelve anchors, and require the original dependency and HCI input checks and complete eleven-test regression.",
+      "evidence": [
+        "crates/cockpit-repository/src/execution_context.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/business_rule_source_binding/next_wave.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/business_rule_source_binding.rs",
+        "crates/cockpit-verification/tests/ssot_projection_boundary.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Preserve the original installed executable and external prefix observations, actual host suites and Windows strict build. Test references are obligations, not run results.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/environment_identity_tests.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Keep all four registered source associations, original positives and designated negatives, separate from host observations.",
+      "evidence": [
+        "crates/cockpit-core/tests/formal/executable_link.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_execution_outcome_custody.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_route_metadata_custody.rs",
+        "crates/cockpit-repository/tests/formal/delegated_scope_protected_paths.rs"
+      ]
+    }
+  ]
+}
