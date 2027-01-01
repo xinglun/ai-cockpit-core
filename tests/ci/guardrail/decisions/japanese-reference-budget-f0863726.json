@@ -1,0 +1,13 @@
+{
+  "id": "japanese-reference-budget-f0863726",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Fixed parent f08637262affe6ebeb321012f4c453181ac7fbca tree 4b41eb9fe5f3f6b57cd51c65ac57f05a6ce699cb. Single existing mode 100644 blob 1a534a645805d7d623df31e1b6c7c1c75d0f6273, 105184 bytes, unchanged throughout the baseline interval. Codex edits only after independent prior review. Shorten only redundant Japanese wording in the handwritten explanations of JSON help, process cleanup, verification coverage and historical receipt compatibility before the next generated block. Keep every technical fact, exact code span, literal, limitation, safety condition, heading, link, example, metadata, command, generated inventory and interface region. Preserve Japanese readability and the full current meaning of the English and Chinese pages. No edits to generators, thresholds, navigation, other locales, Runtime, evidence, CLI or policy. Stop on input or meaning drift. Require at most 104857 bytes under the original green policy without changing the original measurement. No old blob substitution. Keep existing unrelated Rust source policy failures open.",
+  "paths": ["docs/reference/commands.ja.md"],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Compare all generated regions, literals and links byte for byte, and independently review semantic parity. Run original locked offline cockpit-interface-references --repo . --check on matching binary, public_help and interface_reference_generator regression targets, actual Git candidate strict green source policy and normal policy, Reader and relevant documentation checks, original guardrail, SSOT, diff and dependency checks. Distinguish the budget result from later source failures. Keep 328 Gates and 161 prePush entries, all original failures and independent release obligations. All not_run.",
+      "evidence": ["crates/cockpit-cli/src/interface_reference_generator.rs", "crates/cockpit-cli/tests/interface_reference_generator.rs", "crates/cockpit-cli/tests/public_help.rs"]
+    }
+  ]
+}
