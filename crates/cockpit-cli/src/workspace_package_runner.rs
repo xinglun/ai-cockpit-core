@@ -14,6 +14,9 @@ pub(crate) mod progress;
 pub(crate) use progress::publish_owned_snapshot;
 #[cfg(target_os = "linux")]
 pub(crate) use progress::{DIAGNOSTIC_PROGRESS, DIAGNOSTIC_REVISION, diagnostic_snapshot};
+mod owed_checks_rule;
+pub(crate) mod required_tests;
+mod required_tests_rule;
 mod target_plan;
 mod timeout_policy;
 
@@ -40,7 +43,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -580,6 +583,9 @@ fn apply_owner_interruption(report: &mut Value, signal: Option<i32>) -> i32 {
     };
     let exit_code = 128 + signal;
     report["state"] = json!("failed");
+    if let Some(judgement) = report.get_mut("requiredTests") {
+        required_tests::withdraw_passed(judgement, "run was interrupted");
+    }
     report["failedExitCode"] = json!(exit_code);
     if report["failurePhase"].as_str().is_none() {
         report["failurePhase"] = json!("package_test");
@@ -732,8 +738,20 @@ fn execute_inner_until(
     let test_threads = configured_positive(arguments.test_threads, "WORKSPACE_TEST_THREADS", 1)?;
     let timeout_seconds = configured_timeout(arguments.timeout_seconds)?;
     let schedule = TestGroupSchedule::configured()?;
+    let required_tests = required_tests::load(&repository)?;
     let (current_metadata, current_metadata_bytes) =
         current_workspace_metadata_until(&arguments.cargo, &repository, owner_deadline)?;
+    let judged_plan = required_tests
+        .is_some()
+        .then(|| {
+            plan_targets(
+                &repository,
+                &current_metadata,
+                &current_metadata,
+                &current_metadata_bytes,
+            )
+        })
+        .transpose()?;
     let (metadata, metadata_bytes) = match &arguments.metadata {
         Some(path) => {
             let bytes = read_regular_file(path, "package metadata")?;
@@ -822,6 +840,8 @@ fn execute_inner_until(
         .collect::<BTreeSet<_>>();
     let commands = execution_commands(&execution_context, &covered_groups, schedule)?;
     let ids = commands.iter().map(|command| command.id.clone());
+    let invocations = required_tests::invocations(&commands, required_tests.is_some());
+    let starts = Arc::new(std::sync::Mutex::new(BTreeMap::new()));
     let (progress, observe_cases) = if let Some((_, tested_revision)) = ownership {
         (
             progress::Progress::for_owned(&repository, tested_revision, ids),
@@ -840,9 +860,7 @@ fn execute_inner_until(
             diagnostic,
         )
     };
-    let start_gate = Arc::new(
-        |_id: &str, spawn: &mut dyn FnMut() -> std::result::Result<Child, String>| spawn(),
-    );
+    let start_gate = required_tests::start_gate(&starts);
     let task_output_directory = TaskOutputDirectory::create()?;
     let diagnostic_capture = task_output_directory.path.clone();
     let supervisor = VerificationSupervisorLaunch::new(
@@ -900,6 +918,7 @@ fn execute_inner_until(
     let mut executed_groups = BTreeSet::new();
     let mut group_reports = Vec::with_capacity(target_plan.groups.len());
     let mut test_group_timings = Vec::with_capacity(records.len());
+    let mut executions = BTreeMap::new();
     for group in &target_plan.groups {
         if covered_groups.contains(group.id.as_str()) {
             continue;
@@ -986,6 +1005,32 @@ fn execute_inner_until(
         } else if result.is_some_and(|result| !result.passed) {
             state = "blocked";
         }
+        let invocation = invocations.get(&group.id);
+        let blocked = record.is_none()
+            && invocation.is_some_and(|run| {
+                run.dependencies
+                    .iter()
+                    .any(|id| !results.get(id.as_str()).is_some_and(|result| result.passed))
+            });
+        if required_tests.is_some() && !blocked {
+            let mut execution = required_tests::Execution::attempted(
+                invocation,
+                record,
+                starts
+                    .lock()
+                    .ok()
+                    .and_then(|starts| starts.get(&group.id).copied()),
+                json!(failure_reason),
+            );
+            if let Some(record) = record.filter(|record| record.spawned) {
+                execution.capture(
+                    group_output(record, &task_output_directory.path)
+                        .ok()
+                        .map(|(stdout, _)| stdout),
+                );
+            }
+            executions.insert(group.id.clone(), execution);
+        }
         let failed_observation = workspace_failure_observation(
             record,
             ownership.is_some() || linux_exclusive_workspace_group(group),
@@ -1027,6 +1072,18 @@ fn execute_inner_until(
             report["diagnostic"] = json!(diagnostic);
         }
         failed = Some(("cockpit-cli".into(), 1, diagnostic));
+    }
+    let judgement = required_tests
+        .as_ref()
+        .zip(judged_plan.as_ref())
+        .map(|(required, plan)| required.judge(&repository, &host, &plan.groups, &executions))
+        .transpose()?;
+    if failed.is_none()
+        && let Some((package, diagnostic)) = judgement
+            .as_ref()
+            .and_then(|judgement| judgement.failed.clone())
+    {
+        failed = Some((package, 1, diagnostic));
     }
     let executed_packages = target_plan
         .packages
@@ -1095,6 +1152,9 @@ fn execute_inner_until(
         "coverage": if complete { "workspace_complete" } else { "development_partial" },
         "reportPath": arguments.report.display().to_string(),
     });
+    if let Some(judgement) = judgement {
+        report["requiredTests"] = judgement.report;
+    }
     if let Some((groups, inventory, digest)) = hosted_targets {
         report["hostedTargetGroups"] = json!(groups);
         report["hostedTargetInventory"] = json!(inventory);
@@ -1971,25 +2031,8 @@ fn warning_diagnostics(
     Option<amendment_partition::PartitionEvidence>,
     (GroupFailureReason, anyhow::Error),
 > {
-    let read = || -> Result<(String, String)> {
-        let (stdout, stderr) = if record.task_output_capture.is_some() {
-            read_task_output_capture(record, capture_directory)?
-        } else {
-            if record.stdout_truncated || record.stderr_truncated {
-                bail!("complete Cargo test log is required; captured output was truncated")
-            }
-            (
-                decode_hex(&record.stdout_hex).context("decode Cargo stdout")?,
-                decode_hex(&record.stderr_hex).context("decode Cargo stderr")?,
-            )
-        };
-        Ok((
-            String::from_utf8(stdout).context("Cargo stdout is not UTF-8")?,
-            String::from_utf8(stderr).context("Cargo stderr is not UTF-8")?,
-        ))
-    };
-    let (stdout, stderr) =
-        read().map_err(|error| (GroupFailureReason::CaptureUnavailable, error))?;
+    let (stdout, stderr) = group_output(record, capture_directory)
+        .map_err(|error| (GroupFailureReason::CaptureUnavailable, error))?;
     let partition_evidence = if record.passed {
         amendment_partition::validate_stdout(&group.id, &stdout)
             .map_err(|error| (GroupFailureReason::EvidenceUnconfirmed, error))?
@@ -2023,6 +2066,27 @@ fn warning_diagnostics(
             "Cargo test emitted a warning or incomplete diagnostic capture: {}",
             diagnostics.join("\n")
         ),
+    ))
+}
+
+fn group_output(
+    record: &VerificationExecutionRecord,
+    capture_directory: &Path,
+) -> Result<(String, String)> {
+    let (stdout, stderr) = if record.task_output_capture.is_some() {
+        read_task_output_capture(record, capture_directory)?
+    } else {
+        if record.stdout_truncated || record.stderr_truncated {
+            bail!("complete Cargo test log is required; captured output was truncated")
+        }
+        (
+            decode_hex(&record.stdout_hex).context("decode Cargo stdout")?,
+            decode_hex(&record.stderr_hex).context("decode Cargo stderr")?,
+        )
+    };
+    Ok((
+        String::from_utf8(stdout).context("Cargo stdout is not UTF-8")?,
+        String::from_utf8(stderr).context("Cargo stderr is not UTF-8")?,
     ))
 }
 
@@ -2710,8 +2774,15 @@ fn run_development(mut arguments: Arguments) -> i32 {
             Ok(value) => value,
             Err((_, _, value)) => value,
         };
-        if write_report(&canonical_path, &canonical, 0) != 0 {
+        let mut encoded = serde_json::to_vec_pretty(&canonical)?;
+        encoded.push(b'\n');
+        let binding =
+            required_tests::writer_binding(&root, &report_path, &impact, &saved, &encoded);
+        if write_report_bytes(&canonical_path, Ok(encoded), 0) != 0 {
             bail!("write canonical package coverage report");
+        }
+        if let Some(binding) = binding {
+            print!("{binding}");
         }
         if canonical["state"] != "passed" {
             let diagnostic = canonical["failureDiagnosticTail"]

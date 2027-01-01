@@ -840,6 +840,9 @@ fn judge(
         .flat_map(|decision| &decision.retired_gates)
         .map(|retirement| retirement.id.clone())
         .collect();
+    let before_tree = tree_of(git, base)?;
+    let after_tree = tree_of(git, head)?;
+    let rows_result = check_required_rows(git, head, &before_tree, &after_tree, &history);
     let decisions: Vec<_> = history
         .into_iter()
         .filter(|decision| decision.baseline == base)
@@ -857,8 +860,9 @@ fn judge(
         accepted.push(current);
     }
 
-    let before_tree = tree_of(git, base)?;
-    let after_tree = tree_of(git, head)?;
+    if let Err(e) = rows_result {
+        violations.push(format!("required test rows: {e}"));
+    }
     for (path, content) in &before_tree {
         if path.starts_with(DECISIONS) && after_tree.get(path) != Some(content) {
             violations.push(format!(
@@ -1204,6 +1208,488 @@ fn scope_corrected(files: &[String], before: &Value, after: &Value) -> bool {
         && inputs(before)
             .difference(&inputs(after))
             .all(|pattern| !files.iter().any(|file| wildcard_match(pattern, file)))
+}
+
+mod required_test_rows_rule;
+use required_test_rows_rule::judge_row as row_rule;
+
+const REQUIRED_TABLE: &str = "tests/ci/workspace_required_tests.json";
+const NAME_PLAN: &str = "tests/ci/guardrail/decisions/v7-ci-name-inventory.json";
+const ROW_SOURCE: &str = "102f1f494f7fee773c7002349f5b15950ac0c681";
+const ROW_TREE: &str = "ff3ba759396467a59d74ab3db58cc5b94c618fd7";
+const NAMES: &str = "fea5e36ea0a0ea446340811f2a74c936021a2195f854ca591bd695cc60b4b988";
+fn release_hosts(source: &[u8]) -> Result<[String; 5], String> {
+    let source = std::str::from_utf8(source).map_err(|e| e.to_string())?;
+    let (_, body) = source
+        .split_once("enum ReleaseHost {")
+        .ok_or("missing ReleaseHost")?;
+    let (body, _) = body.split_once('}').ok_or("incomplete ReleaseHost")?;
+    let hosts = body
+        .lines()
+        .filter_map(|line| {
+            line.trim()
+                .strip_prefix(r#"#[serde(rename = ""#)?
+                .strip_suffix(r#"")]"#)
+                .map(str::to_owned)
+        })
+        .collect::<Vec<_>>();
+    if hosts.iter().collect::<BTreeSet<_>>().len() != 5 {
+        return Err("ambiguous release hosts".into());
+    }
+    hosts
+        .try_into()
+        .map_err(|_| "incomplete release hosts".into())
+}
+
+#[derive(Clone, Copy)]
+struct RowChange {
+    present: bool,
+    platforms_kept: bool,
+    inputs_kept: bool,
+    named_in_accepted_correction: bool,
+}
+enum RowVerdict {
+    Kept,
+    Corrected,
+    Violation,
+}
+fn judge_row(change: RowChange) -> RowVerdict {
+    row_rule!(change)
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct SourceObject {
+    path: String,
+    blob: String,
+}
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Sources {
+    revision: String,
+    tree: String,
+    blobs: Vec<SourceObject>,
+}
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RequiredDuty {
+    gate: String,
+    category: String,
+    command: Vec<String>,
+    depends_on: Vec<String>,
+    candidate_preflight: Value,
+    pre_push: bool,
+    hci_bound: bool,
+    release_hosts: Vec<String>,
+    excluded_selectors: Vec<String>,
+}
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Platform {
+    context: String,
+    target: String,
+}
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RequiredRow {
+    gate: String,
+    target: String,
+    name: String,
+    platforms: Vec<Platform>,
+    impact_inputs: Vec<String>,
+}
+impl RequiredRow {
+    fn key(&self) -> String {
+        format!("{}\t{}\t{}", self.gate, self.target, self.name)
+    }
+}
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct RequiredTable {
+    source: Sources,
+    duties: Vec<RequiredDuty>,
+    rows: Vec<RequiredRow>,
+}
+
+fn decode_rows(data: &[u8]) -> Result<RequiredTable, String> {
+    let table: RequiredTable =
+        serde_json::from_slice(data).map_err(|e| format!("invalid test inventory: {e}"))?;
+    let mut keys = BTreeSet::new();
+    for r in &table.rows {
+        if [&r.gate, &r.target, &r.name]
+            .iter()
+            .any(|v| v.is_empty() || v.contains(['\t', '\n', '\r']))
+            || !keys.insert(r.key())
+        {
+            return Err("ambiguous test row".into());
+        }
+    }
+    Ok(table)
+}
+
+fn expected_names(rows: &[RequiredRow]) -> Result<BTreeMap<String, (String, Vec<String>)>, String> {
+    let mut groups = BTreeMap::new();
+    let mut lines = BTreeSet::new();
+    let mut targets = BTreeSet::new();
+    for row in rows {
+        if !lines.insert(format!("{}\n", row.key())) {
+            return Err("duplicate name".into());
+        }
+        targets.insert(&row.target);
+        let (target, names) = groups
+            .entry(row.gate.clone())
+            .or_insert_with(|| (row.target.clone(), Vec::new()));
+        if *target != row.target {
+            return Err("inconsistent gate target".into());
+        }
+        names.push(row.name.clone());
+    }
+    if groups.len() != 24
+        || targets.len() != 20
+        || lines.len() != 82
+        || digest(lines.into_iter().collect::<String>().as_bytes()) != NAMES
+    {
+        return Err("fixed test identities differ".into());
+    }
+    Ok(groups)
+}
+
+fn verify_command(command: &[String], target: &str, names: &[String]) -> Result<(), String> {
+    let mut args = command.iter().map(String::as_str);
+    if args.next() != Some("cargo") || args.next() != Some("test") {
+        return Err("expected cargo test".into());
+    }
+    let mut package = None;
+    let mut kind = None;
+    let mut filters = Vec::new();
+    let mut exact = false;
+    while let Some(arg) = args.next() {
+        match arg {
+            "--locked" | "--offline" | "--" => {}
+            "-p" | "--package" if package.is_none() => {
+                package = Some(args.next().ok_or("missing package")?)
+            }
+            "--lib" if kind.is_none() => kind = Some("lib".to_owned()),
+            "--bin" | "--test" if kind.is_none() => {
+                kind = Some(format!(
+                    "{}/{}",
+                    &arg[2..],
+                    args.next().ok_or("missing target")?
+                ))
+            }
+            "--exact" if !exact => exact = true,
+            f if !f.starts_with('-') => filters.push(f),
+            _ => return Err("ambiguous target or selector".into()),
+        }
+    }
+    if target
+        != format!(
+            "{}/{}",
+            package.ok_or("missing package")?,
+            kind.ok_or("missing target")?
+        )
+        || if exact {
+            filters.len() != names.len() || names.iter().any(|n| !filters.contains(&n.as_str()))
+        } else {
+            match filters.as_slice() {
+                [] => false,
+                [module] if module.ends_with("::") => {
+                    names.is_empty() || names.iter().any(|name| !name.starts_with(*module))
+                }
+                [full] => names.len() != 1 || names[0] != *full,
+                _ => true,
+            }
+        }
+    {
+        return Err(format!("inconsistent original selectors for {target}"));
+    }
+    Ok(())
+}
+
+const SOURCE_BINDINGS: [(&str, &str); 19] = [
+    (
+        "tests/ci/repository_gate_manifest.json",
+        "afb8d0aba1618ddc29f5764c20ef0cee08125797",
+    ),
+    (
+        "crates/cockpit-cli/src/release_native_applicability.rs",
+        "8bc4d89021a46872008f7d394d47c01add75f384",
+    ),
+    (
+        ".github/workflows/release.yml",
+        "e9c41eeaaa86071cbb1b2262ccc6ac6503e49fba",
+    ),
+    (
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/native_gates.rs",
+        "43e46400b5ee493749de5e69631dbec5a6bd7e94",
+    ),
+    (
+        "crates/cockpit-cli/tests/adopter_receipt_cli.rs",
+        "b29b0860399393c72b68ac34e490333828b1c292",
+    ),
+    (
+        "crates/cockpit-cli/tests/no_warnings_runner.rs",
+        "276476f6242b16ecafcf3b2962b7a2d0de069316",
+    ),
+    (
+        "crates/cockpit-release/tests/published_predecessor.rs",
+        "4ed7e5732fd7f04e40020538fe6771141655e77d",
+    ),
+    (
+        "crates/cockpit-repository/tests/project_rule_draft.rs",
+        "43107fcb73098eef4b34cc9383b7e58c55b3be14",
+    ),
+    (
+        "crates/cockpit-verification/src/current_release_documentation.rs",
+        "c44ac8cb89101fd83acb2e59f3878496fd04ba5c",
+    ),
+    (
+        "crates/cockpit-verification/src/documentation_reader.rs",
+        "362f721e9715b4d2264c4047f80d8392184e28b6",
+    ),
+    (
+        "crates/cockpit-verification/src/documentation_reader/capability_claims.rs",
+        "aab5cbd6efa20f3d4689b6ef8598596c18ea4a4a",
+    ),
+    (
+        "crates/cockpit-verification/src/documentation_reader/editorial_values.rs",
+        "d3c5df123e2557c60225c1104548955afe9089ac",
+    ),
+    (
+        "crates/cockpit-verification/src/documentation_reader/markdown_inventory.rs",
+        "0c00c2b9d7c0f649d357cf0b0e2ed881a609289d",
+    ),
+    (
+        "crates/cockpit-verification/src/documentation_reader/publication_rules.rs",
+        "1b09f1f8f3e53f8921a65d72a71f4bcac90797d0",
+    ),
+    (
+        "crates/cockpit-verification/src/documentation_reader/rule_authority.rs",
+        "99cdcce7a8d69f520a4e0959ea3f8a5dc2daed93",
+    ),
+    (
+        "crates/cockpit-verification/src/documentation_reader/rule_authority/tests.rs",
+        "435ae402f2b50e259b745500788b85af72ed541e",
+    ),
+    (
+        "crates/cockpit-verification/src/documentation_test_references.rs",
+        "ead38145272d6b1fb46362000ccec601ebfc9220",
+    ),
+    (
+        "crates/cockpit-verification/src/lib.rs",
+        "2eca2382c592682f1efef433cc6f6a4f4ca691fa",
+    ),
+    (
+        "crates/cockpit-verification/tests/retirement_policy.rs",
+        "2455a37df92a615aa777c420065a3bef21c8bfa0",
+    ),
+];
+const FORMAL_IDS: [&str; 17] = [
+    "ci_hci_dependency_cycle_admission",
+    "ci_hci_dependency_cycle_projection",
+    "ci_hci_human_takeover_outcome",
+    "ci_hci_mcp_coordination_acknowledge_binding",
+    "ci_hci_mcp_coordination_impact_binding",
+    "ci_hci_mcp_coordination_pause_request",
+    "ci_hci_mcp_coordination_recover_binding",
+    "ci_hci_mcp_coordination_track_unknown",
+    "ci_hci_mcp_parallel_slot_entry",
+    "ci_hci_object_file_size_advisory_outcome",
+    "ci_hci_ordinary_prefix_failure_diagnostic",
+    "ci_hci_parallel_pr_conflict_handoff",
+    "ci_hci_published_predecessor_exit",
+    "ci_hci_release_receipt_custody",
+    "ci_hci_reservation_lifetime",
+    "ci_hci_work_item_retry_summary",
+    "ci_hci_workspace_timeout_cli",
+];
+
+fn expected_table(git: &Git<'_>, proposed: &[RequiredRow]) -> Result<RequiredTable, String> {
+    let names_by_gate = expected_names(proposed)?;
+    let tree = text(
+        git,
+        &["rev-parse", "--verify", &format!("{ROW_SOURCE}^{{tree}}")],
+    )?;
+    if tree != ROW_TREE {
+        return Err("wrong authority tree".into());
+    }
+    let entries = tree_of(git, ROW_SOURCE)?;
+    let mut blobs = Vec::new();
+    let mut hosts = None;
+    for (path, id) in SOURCE_BINDINGS.into_iter().chain([(
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+        "f8ca8fdf5103244c19b850bf39dd13c1adf91f59",
+    )]) {
+        if entries.get(path) != Some(&format!("100644 {id}")) {
+            return Err(format!("unbound source {path}"));
+        }
+        let bytes = blob(git, ROW_SOURCE, path)?;
+        if path == "crates/cockpit-cli/src/release_native_applicability.rs" {
+            hosts = Some(release_hosts(&bytes)?);
+        }
+        if blobs.len() < 19 {
+            blobs.push(SourceObject {
+                path: path.into(),
+                blob: id.into(),
+            })
+        }
+    }
+    let hosts = hosts.ok_or("missing release host source")?;
+    let original = gate_rows(git, ROW_SOURCE)?;
+    let baseline = gate_rows(git, "2e3e0e50170e3f5b3fd05f8d2351b9de11c7a1cd")?;
+    let manifest: Value =
+        serde_json::from_slice(&blob(git, ROW_SOURCE, MANIFEST)?).map_err(|e| e.to_string())?;
+    let push = manifest["prePushRegressions"]
+        .as_array()
+        .ok_or("missing prePush")?;
+    let mut duties = Vec::new();
+    let mut rows = Vec::new();
+    for (gate, (target, names)) in names_by_gate {
+        let source = original.get(&gate).ok_or("unregistered duty")?;
+        if baseline.get(&gate) != Some(source) || push.iter().any(|r| r["id"] == gate) {
+            return Err(format!("changed original duty {gate}"));
+        }
+        let command: Vec<String> =
+            serde_json::from_value(source["command"].clone()).map_err(|e| e.to_string())?;
+        verify_command(&command, &target, &names)?;
+        let impact_inputs: Vec<String> =
+            serde_json::from_value(source["impactInputs"].clone()).map_err(|e| e.to_string())?;
+        for name in names {
+            let platforms = std::iter::once(("formal", hosts[0].as_str()))
+                .chain(hosts.iter().map(|t| ("release", t.as_str())))
+                .map(|(context, t)| Platform {
+                    context: context.into(),
+                    target: t.into(),
+                })
+                .collect();
+            rows.push(RequiredRow {
+                gate: gate.clone(),
+                target: target.clone(),
+                name,
+                platforms,
+                impact_inputs: impact_inputs.clone(),
+            });
+        }
+        duties.push(RequiredDuty {
+            category: source["category"].as_str().ok_or("no category")?.into(),
+            command,
+            depends_on: serde_json::from_value(source["dependsOn"].clone())
+                .map_err(|e| e.to_string())?,
+            candidate_preflight: source["candidatePreflight"].clone(),
+            pre_push: false,
+            hci_bound: FORMAL_IDS.contains(&gate.as_str()),
+            gate,
+            release_hosts: hosts.to_vec(),
+            excluded_selectors: vec![],
+        });
+    }
+    rows.sort_by_cached_key(RequiredRow::key);
+    Ok(RequiredTable {
+        source: Sources {
+            revision: ROW_SOURCE.into(),
+            tree,
+            blobs,
+        },
+        duties,
+        rows,
+    })
+}
+
+fn compare_fixed(expected: &RequiredTable, table: &RequiredTable) -> Result<(), String> {
+    if expected.source != table.source {
+        return Err("required test source correspondence".into());
+    }
+    if expected.duties != table.duties {
+        return Err("required test original duty mapping".into());
+    }
+    if expected.rows != table.rows {
+        return Err("required test identities, platforms or impact differ".into());
+    }
+    Ok(())
+}
+
+fn carry_rows(
+    old: &RequiredTable,
+    new: &RequiredTable,
+    corrections: &BTreeSet<String>,
+) -> Result<(), String> {
+    for before in &old.rows {
+        let key = before.key();
+        let mut matching = new.rows.iter().filter(|r| r.key() == key);
+        let after = matching.next();
+        if matching.next().is_some() {
+            return Err(format!("duplicate {key}"));
+        }
+        let change = RowChange {
+            present: after.is_some(),
+            platforms_kept: after
+                .is_some_and(|r| before.platforms.iter().all(|p| r.platforms.contains(p))),
+            inputs_kept: after.is_some_and(|r| {
+                before
+                    .impact_inputs
+                    .iter()
+                    .all(|p| r.impact_inputs.contains(p))
+            }),
+            named_in_accepted_correction: corrections.contains(&key),
+        };
+        if matches!(judge_row(change), RowVerdict::Violation) {
+            return Err(format!("lost prior required test duty {key}"));
+        }
+    }
+    Ok(())
+}
+
+fn check_required_rows(
+    git: &Git<'_>,
+    head: &str,
+    before: &Tree,
+    after: &Tree,
+    history: &[Decision],
+) -> Result<(), String> {
+    let mut prior = BTreeSet::new();
+    if let Some(id) = before.get(REQUIRED_TABLE) {
+        prior.insert(id.clone());
+    }
+    let mut corrections = BTreeSet::new();
+    for d in history {
+        if let Some(Some(id)) = d.contents.get(REQUIRED_TABLE)
+            && d.accepted()?
+        {
+            if !d.paths.iter().any(|p| p == REQUIRED_TABLE) {
+                return Err("unplanned test table content".into());
+            }
+            prior.insert(id.clone());
+            if !d.scope_corrections.is_empty()
+                && after.get(REQUIRED_TABLE) == Some(id)
+                && planned_first(git, (&d.baseline, &tree_of(git, &d.baseline)?), head, d)
+            {
+                corrections.extend(d.scope_corrections.iter().cloned());
+            }
+        }
+    }
+    let Some(current) = after.get(REQUIRED_TABLE) else {
+        if prior.is_empty()
+            && !after.contains_key(NAME_PLAN)
+            && text(git, &["rev-list", "-1", head, "--", REQUIRED_TABLE])?.is_empty()
+        {
+            return Ok(());
+        }
+        return Err("required inventory absent".into());
+    };
+    if !current.starts_with("100644 ") {
+        return Err("expected ordinary inventory file".into());
+    }
+    let table = decode_rows(&blob(git, head, REQUIRED_TABLE)?)?;
+    compare_fixed(&expected_table(git, &table.rows)?, &table)?;
+    for content in prior {
+        let id = content
+            .strip_prefix("100644 ")
+            .filter(|v| full_revision(v))
+            .ok_or("invalid accepted table binding")?;
+        let old = decode_rows(&git(&["cat-file", "blob", id])?)?;
+        carry_rows(&old, &table, &corrections)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
