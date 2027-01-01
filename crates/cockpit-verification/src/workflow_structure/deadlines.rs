@@ -1,3 +1,5 @@
+mod linux_diagnostic_budget_rule;
+use linux_diagnostic_budget_rule::linux_diagnostic_budget;
 #[path = "deadlines/release_job_envelopes.rs"]
 mod release_job_envelopes;
 pub(super) use release_job_envelopes::{NATIVE_JOB_TIMEOUT, NATIVE_STEP_TIMEOUT};
@@ -27,11 +29,18 @@ pub fn linux_diagnostic_timeouts(
     let budget = &profile.budgets;
     let ordinary = ORDINARY_LINUX_GATE_STEP_MINUTES;
     let release = budget.native_default_step_minutes;
-    let overhead = 4 * setup + prepare + build + 3 * cleanup;
     let linux = "endsWith(inputs.native_target, '-unknown-linux-gnu')";
     let setup_step = format!("${{{{ {linux} && {setup} || 135 }}}}");
-    let small = (ordinary + overhead).max(135);
-    let full = (release + overhead).max(budget.native_default_job_minutes);
+    let (ordinary_step, small) =
+        linux_diagnostic_budget!(ordinary, setup, prepare, build, cleanup, 135_u16);
+    let (release_step, full) = linux_diagnostic_budget!(
+        release,
+        setup,
+        prepare,
+        build,
+        cleanup,
+        budget.native_default_job_minutes
+    );
     [
         (
             "",
@@ -54,8 +63,7 @@ pub fn linux_diagnostic_timeouts(
             "Run selected Linux Gates and record partial evidence explicitly",
             format!(
                 "${{{{ inputs.mode == 'release_tests' && {} || {} }}}}",
-                release + cleanup,
-                ordinary + cleanup
+                release_step, ordinary_step
             ),
         ),
         (
