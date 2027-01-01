@@ -166,18 +166,13 @@ pub(super) fn verification_role() -> Result<i32> {
 
 fn role_for(diagnostic: bool) -> Result<i32> {
     let role = env::var("MAC_ROLE")?;
-    let roles: &[&str] = match role.as_str() {
-        "libraries-docs" => &["libraries", "rustdoc"],
-        "harness-a" => &["harness-a"],
-        "harness-b" => &["harness-b"],
-        _ => return Err("unknown planned Mac lane role".into()),
-    };
+    let lanes = role_lanes(&role)?;
     let source = source_for(diagnostic)?;
     let temp = path("RUNNER_TEMP")?;
     let local = path("CI_MAC_SEALED_PLAN")?;
     let receipt = temp.join("mac-role-result");
     fs::create_dir(&receipt)?;
-    for lane in roles {
+    for lane in lanes {
         let original = local.join(format!("{lane}.json"));
         let suffix = if diagnostic { "diagnostic" } else { "receipt" };
         let result = receipt.join(format!("{lane}.{suffix}.json"));
@@ -205,7 +200,30 @@ fn role_for(diagnostic: bool) -> Result<i32> {
     Ok(0)
 }
 
-const LOCAL_ROLES: [&str; 3] = ["libraries-docs", "harness-a", "harness-b"];
+const LOCAL_ROLES: [(&str, &[&str]); 3] = [
+    ("libraries-docs", &["libraries", "rustdoc"]),
+    ("harness-a", &["harness-a"]),
+    ("harness-b", &["harness-b"]),
+];
+
+fn role_lanes(role: &str) -> Result<&'static [&'static str]> {
+    LOCAL_ROLES
+        .into_iter()
+        .find_map(|(name, lanes)| (name == role).then_some(lanes))
+        .ok_or_else(|| "unknown planned Mac lane role".into())
+}
+
+fn formal_role_directory(role: &str) -> String {
+    format!("mac-role-{role}")
+}
+
+fn receipt_sources() -> impl Iterator<Item = (String, &'static [&'static str])> {
+    std::iter::once((String::from("mac-authority"), &["scanner"][..])).chain(
+        LOCAL_ROLES
+            .into_iter()
+            .map(|(role, lanes)| (formal_role_directory(role), lanes)),
+    )
+}
 
 fn create_short_root(base: &Path) -> Result<PathBuf> {
     let root = base.canonicalize()?.join(format!(
@@ -309,7 +327,7 @@ fn local_roles_for(diagnostic: bool) -> Result<i32> {
     let scratch = root.join("mac-role-work");
     let short_root = create_short_root(Path::new("/tmp"))?;
     fs::create_dir(&scratch)?;
-    let run_role = |role: &&str| -> Option<String> {
+    let run_role = |&(role, _): &(&str, &[&str])| -> Option<String> {
         let run = || -> Result<()> {
             let work = scratch.join(role);
             fs::create_dir(&work)?;
@@ -339,7 +357,7 @@ fn local_roles_for(diagnostic: bool) -> Result<i32> {
                 ))?;
                 fs::rename(
                     work.join("mac-role-result"),
-                    root.join(format!("mac-role-{role}")),
+                    root.join(formal_role_directory(role)),
                 )?;
             }
             Ok(())
@@ -371,16 +389,12 @@ pub(super) fn aggregate() -> Result<i32> {
     let authority = temp.join("mac-authority");
     let receipts = temp.join("mac-observation-pairs");
     fs::create_dir(&receipts)?;
-    for (directory, lanes) in [
-        ("mac-authority", &["scanner"][..]),
-        ("mac-role-libraries-docs", &["libraries", "rustdoc"][..]),
-        ("mac-role-harness-a", &["harness-a"][..]),
-        ("mac-role-harness-b", &["harness-b"][..]),
-    ] {
+    for (directory, lanes) in receipt_sources() {
+        let directory = temp.join(directory);
         for lane in lanes {
             for suffix in ["plan", "receipt"] {
                 let name = format!("{lane}.{suffix}.json");
-                let input = temp.join(directory).join(&name);
+                let input = directory.join(&name);
                 let stat = fs::symlink_metadata(&input)?;
                 if !stat.is_file() || stat.len() > 1024 * 1024 {
                     return Err("invalid Mac transported observation file".into());
@@ -434,6 +448,36 @@ pub(super) fn prepare_cleanup() -> Result<i32> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn local_roles_match_the_ordered_execution_and_receipt_lanes() {
+        assert_eq!(
+            LOCAL_ROLES.map(|(name, _)| name),
+            ["libraries-docs", "harness-a", "harness-b"]
+        );
+        assert_eq!(
+            role_lanes("libraries-docs").unwrap(),
+            ["libraries", "rustdoc"]
+        );
+        assert_eq!(role_lanes("harness-a").unwrap(), ["harness-a"]);
+        assert_eq!(role_lanes("harness-b").unwrap(), ["harness-b"]);
+        for unknown in ["", "scanner", "libraries", "harness-a "] {
+            assert!(role_lanes(unknown).is_err());
+        }
+        let sources = receipt_sources().collect::<Vec<_>>();
+        assert_eq!(
+            sources
+                .iter()
+                .map(|(directory, lanes)| (directory.as_str(), *lanes))
+                .collect::<Vec<_>>(),
+            [
+                ("mac-authority", &["scanner"][..]),
+                ("mac-role-libraries-docs", &["libraries", "rustdoc"][..]),
+                ("mac-role-harness-a", &["harness-a"][..]),
+                ("mac-role-harness-b", &["harness-b"][..]),
+            ]
+        );
+    }
 
     #[test]
     fn diagnostic_roles_reject_push_and_keep_distinct_local_scratch() {
