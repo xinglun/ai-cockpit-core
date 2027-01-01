@@ -1,0 +1,19 @@
+{
+  "id": "core-agent-start-guidance-f4290fc4",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Parent f4290fc46547aabdafad05ece7f337e9860f5b77 tree 52ce47e3c80b1d9bc5a12a32dfe9a500986f91ce. Single Core navigation file 100644 AGENTS.md 15f59ff7d1cc81a42d316ecb843e9516a90ac87e -> 8ce7c73f153bcc64b74179fdaf7298f97714fb88. Codex adds only the reviewed pre-edit, authoring and pre-commit prompts before Using AI Cockpit. Keep existing authority, frontmatter, authorization, task routing and all text. Link existing standards for architecture, Rust, borrowed capabilities, Gate and Verus review, documentation roles and verification. Preserve unknowns and prior review, LF for authored text and original evidence bytes. No change to Runtime distribution, engineering rules, proof obligations, Gate definitions, tooling, CI, rights, manifests, role criteria, thresholds or read set. No dependency on prose. All prior failures and content obligations stay open. Include proposed formatting before byte commitments, managed file access via a verified directory handle and relative paths, general capability reuse only within scope, and preservation of executable Rustdoc and migration of necessary explanations. No implementation before independent review.",
+  "paths": [
+    "AGENTS.md"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Check all links and headings, original read-set byte budget, existing route, Git and cold Reader, documentation acceptance, source policy and delta, guardrail, SSOT and diff at the fixed commit. Confirm both agents actually open the candidate guide before further edits through normal handoff. Distinguish explicit access from automatic loading. No restart or new Gate. Keep real host, CI and Release claims separate. All not_run.",
+      "evidence": [
+        "crates/cockpit-verification/src/documentation_budget.rs",
+        "crates/cockpit-verification/src/documentation_reader.rs",
+        "crates/cockpit-cli/src/first_party_script_policy.rs"
+      ]
+    }
+  ]
+}
