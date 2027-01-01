@@ -13,5 +13,11 @@
         "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "5732a450842f1168683a35745488e74f0a2274df13ac005951d189366423e55a",
+    "report": "tests/ci/guardrail/reviews/joint-native-clippy-format-independent-plan-e5746c03.md"
+  }
 }
