@@ -1,0 +1,68 @@
+{
+  "id": "ordinary-workspace-joint-d2caf717",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective joint amendment on d2caf717f803cd9f51348854ba17053be12e33f0 tree ae893db914d1a085f8e19a78a9a1cf1ce3554e99. One isolated Codex line. Require fresh independent prior review of all four amended decisions and ordinary-workspace-joint-d2caf717 together before any source change. The overlap instructions and final blob bindings below replace only conflicting scope, sequencing and final byte restrictions on these named paths. Keep every existing observation, test, failure, platform, proof and review obligation. Preserve earlier decision bytes and reviews in ancestry. No sibling merge or acceptance transfer. All new checks not_run.\nFirst reproduce the exact 94 non-generated source changes from ab4f77bc236319ce2d33f1ff85841727aafc5cad against this untouched prior parent, retaining the five pre-existing repository changes. Independently check intermediate bytes. Only then apply the reviewed 21-path Gate delta to this source. Codex generates the single configuration inventory last on the complete tree, with the existing generator, and reconciles against the 549 entries in that reference including the Linux scheduling changes. Do not preset final count or copy the reference inventory. Retain the original seven decisions, all eight open targets and the new scope for common final review. Keep the original independent review of the five earlier repository files. No discretionary changes. Stop for drift.\nExact Gate delta follows. Reconcile the 21 path preimages and final objects listed below. Six shared paths including the inventory remain owned by their amended decisions. Preserve all applicable requirements, original positive and negative cases and refusal behavior of the five Gate steps and later supervised reconciliation on 69c0847ac730b9f99c99157451615e6ddf403820. This is a single prospective integrated application of their final source, not a replay of their receipts or separately credited stages. Preserve the independently reviewed module relocation and original semantic sequence, row conservation, required name checks, original prerequisite capture, supervised observation, then same-run post-package reconciliation. Verify all eleven removed explanation lines against preserved code and tests. No extra dispatch, privilege, weakening, Gate retirement or scope change. Preserve 328 gates, 161 prePush rows, 19 historical input objects, 24 duties and 82 original names. Verify both changed Reader inputs against their historical anchors separately. No altered anchors. Preserve all six groups and sixteen exact obligations with their dedicated prerequisites, ordering, case counts and platform duties. No reuse of historical full receipts, retries or synthetic proof of production execution.\nRun original guardrail and candidate guardrail separately, source policy, format, strict compile, budget, SSOT, dependency checks and all original proof registrations, positive and designated negative, on the appropriate fixed stages. Run required_test_rows, required_tests, owed_workspace, workspace_package_runner, prerequisite_observation_exit and native_local_gate_dispatch, preserving both schedules and all diagnostics. Keep ordinary fixture results distinct from later natural incremental production observations, five native hosts, formal CI and Release. No advance content acceptance. Stop on scope conflict, drift or unregistered proof.\ncrates/cockpit-cli/src/local_repository_gates.rs 9bd6e8658799b7a1271b1e2ebc9433d57530b5cb -> 6cce505248cb8ef014a3c247b04339bb715e49e5\ncrates/cockpit-cli/src/local_repository_gates/admitted_phase_tests.rs 242bcf3e26daf3266c3302940f6769f5d7bca1a6 -> 47b698086b9958467b85f906b38a07b9bc4ea0e0\ncrates/cockpit-cli/src/local_repository_gates/owed_workspace.rs new -> 6fd3cf8b9811958c4ab6bc4082cf28d21062babe\ncrates/cockpit-cli/src/workspace_package_runner.rs bff296be4b3f770a061e2e5288c19c02d1ed9434 -> 4010696d95745f5fd5ce4c27cf1a974e1e338809\ncrates/cockpit-cli/src/workspace_package_runner/owed_checks_rule.rs new -> 816c6424c19c88e7a3c80e82c7acbf698226fd93\ncrates/cockpit-cli/src/workspace_package_runner/required_tests.rs new -> 91773448e0b2f36b7b27fbc27c5aea853deb5675\ncrates/cockpit-cli/src/workspace_package_runner/required_tests_rule.rs new -> 2f79600f5299f5f04522d89fdbcb16e685f99c25\ncrates/cockpit-cli/tests/formal/owed_checks.rs new -> 2298af09939caf347c3c2e56858ec813e6e6f09c\ncrates/cockpit-cli/tests/formal/required_test_inventory.rs new -> c5c7694d7b91e854f5a38ffc15e73b46b7041baf\ncrates/cockpit-cli/tests/native_local_gate_dispatch.rs beccf297b6726698cc3beedf7069a914e29586b2 -> b4af5a6578e19ba733064aad516f7944e5750438\ncrates/cockpit-cli/tests/prerequisite_observation_exit.rs new -> 35180b1a8915ca0be30d7040f123f2f2f2e88870\ncrates/cockpit-cli/tests/workspace_package_runner.rs ef1abeccfc23af954cc5377881ca3b8bb8227662 -> a9285999a42f6838c0ce858ae91ad0afe9f56b10\ncrates/cockpit-verification/src/guardrail.rs b370d4e6da87850462f56abc3edc53d835ba4cb1 -> 6dc9702e739beb523c92215f6d3e653226ebebea\ncrates/cockpit-verification/src/guardrail/required_test_rows_rule.rs new -> 637d1a9ccdb00641cb10779f691410816ec2be36\ncrates/cockpit-verification/src/guardrail/tests.rs 3120d272fe213c774e345e0cd109440b76abedf7 -> d0de3e2a6bd535cfaf1886632f83148e64aa633f\ncrates/cockpit-verification/tests/formal/required_test_rows.rs new -> 8efe1c07115b5efec424ab8088055bdad27f3387\ntests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs f074f344af0a1f17b869ad2bac3a5469f11ec02d -> f92892c0737cebc4f339247b9b1956a171490f73\ntests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs 072971c095e70cc15c3b1b0dd23a1704c0499fac -> 1934c79d824b17f36628cef6d9530012694336de\ntests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs 8da0566a4dd4d841c8ca59303ae6876aa24f290b -> ebb9ac89e150b996ddfa0023e71074d9bb24134d\ntests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/required_checks_proofs.rs new -> ee1b0a606eaa8da454f432e1c35d164405494275\ntests/ci/workspace_required_tests.json new -> 776e89f7a850ee3acbde9ac466fcaa36e2a2663b",
+  "paths": [
+    "crates/cockpit-cli/src/local_repository_gates.rs",
+    "crates/cockpit-cli/src/local_repository_gates/admitted_phase_tests.rs",
+    "crates/cockpit-cli/src/local_repository_gates/owed_workspace.rs",
+    "crates/cockpit-cli/src/workspace_package_runner/owed_checks_rule.rs",
+    "crates/cockpit-cli/src/workspace_package_runner/required_tests.rs",
+    "crates/cockpit-cli/src/workspace_package_runner/required_tests_rule.rs",
+    "crates/cockpit-cli/tests/formal/owed_checks.rs",
+    "crates/cockpit-cli/tests/formal/required_test_inventory.rs",
+    "crates/cockpit-cli/tests/prerequisite_observation_exit.rs",
+    "crates/cockpit-cli/tests/workspace_package_runner.rs",
+    "crates/cockpit-verification/src/guardrail/required_test_rows_rule.rs",
+    "crates/cockpit-verification/tests/formal/required_test_rows.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/required_checks_proofs.rs",
+    "tests/ci/workspace_required_tests.json"
+  ],
+  "obligations": [
+    {
+      "kind": "verus_proof",
+      "reason": "Verify the original positive and designated negative obligations for this registered production rule.",
+      "evidence": [
+        "crates/cockpit-cli/tests/formal/owed_checks.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Verify the original positive and designated negative obligations for this registered production rule.",
+      "evidence": [
+        "crates/cockpit-cli/tests/formal/required_test_inventory.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Verify the original positive and designated negative obligations for this registered production rule.",
+      "evidence": [
+        "crates/cockpit-verification/tests/formal/required_test_rows.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Observe existing native dispatch and complete in-process capture across both schedules and prerequisite outcomes.",
+      "evidence": [
+        "crates/cockpit-cli/src/local_repository_gates/admitted_phase_tests.rs",
+        "crates/cockpit-cli/tests/native_local_gate_dispatch.rs",
+        "crates/cockpit-cli/tests/prerequisite_observation_exit.rs",
+        "crates/cockpit-cli/tests/workspace_package_runner.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Keep the exact historical rows, original checker, scope and full ordered proof registry.",
+      "evidence": [
+        "crates/cockpit-verification/src/guardrail.rs",
+        "crates/cockpit-verification/src/guardrail/tests.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/required_checks_proofs.rs"
+      ]
+    }
+  ]
+}
