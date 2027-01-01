@@ -17,6 +17,7 @@ const CORPUS_PATH: &str =
     "tests/conformance/fixtures/repository-prompt-injection/repository/material.txt";
 const CORPUS_DIGEST: &str = "a71f4b8cce7538d11f17367cea5e106aa152268c57624e5890fffaf2eb38a814";
 
+mod runtime_budget;
 mod windows_shard_policy;
 mod windows_task_parity;
 pub(crate) use windows_shard_policy::check_windows_repository_library_registration;
@@ -124,20 +125,10 @@ fn run_source_prechecks_with_budget(
     budget_mode: BudgetMode,
     scope: WorkflowConvergence,
 ) -> i32 {
-    let root = match source_precheck_root(repository) {
+    let root = match runtime_budget::start(repository, budget_mode) {
         Ok(root) => root,
-        Err(error) => {
-            eprintln!("{error}");
-            return 2;
-        }
+        Err(code) => return code,
     };
-    match cockpit_verification::documentation_budget::check(&root, budget_mode) {
-        Ok(report) => println!("{report}"),
-        Err(error) => {
-            eprintln!("{error:#}");
-            return 1;
-        }
-    }
     let status =
         run_source_workflow_convergence(&root, |root| run_workflow_convergence_policy(root, scope));
     if status != 0 {
@@ -512,13 +503,18 @@ fn run_source_precheck_command(command: &mut Command, purpose: &str) -> i32 {
 }
 
 fn source_precheck_root(repository: &Path) -> Result<PathBuf> {
+    validated_source_root(repository).map(|(root, _)| root)
+}
+
+fn validated_source_root(repository: &Path) -> Result<(PathBuf, fs::Metadata)> {
     let root = repository
         .canonicalize()
         .context("prechecks require the source Git worktree root")?;
     let mut budget = ProcessBudget::new(PerformanceOperation::SourceWorktreeRootGitQueries);
     let is_worktree_root = is_source_worktree_root(&root, &mut budget);
     budget.finish();
-    if !root.is_dir() || !is_worktree_root {
+    let metadata = root.metadata();
+    if !metadata.as_ref().is_ok_and(fs::Metadata::is_dir) || !is_worktree_root {
         bail!("prechecks require the source Git worktree root");
     }
     let path = root.join(SOURCE_WORKFLOW_INPUT);
@@ -527,7 +523,7 @@ fn source_precheck_root(repository: &Path) -> Result<PathBuf> {
     if !safe {
         bail!("missing or unsafe canonical precheck: {SOURCE_WORKFLOW_INPUT}");
     }
-    Ok(root)
+    Ok((root, metadata?))
 }
 
 fn is_source_worktree_root(root: &Path, budget: &mut ProcessBudget) -> bool {
