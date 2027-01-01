@@ -22,5 +22,11 @@
         "crates/cockpit-verification/src/gate_plan.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T14:15:38+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "6988994785fdcfc9967d2420d353360aa6d9f9b95562c750bea08875470853f8",
+    "report": "tests/ci/guardrail/reviews/governance-registration-layout-independent-plan-95924e78.md"
+  }
 }
