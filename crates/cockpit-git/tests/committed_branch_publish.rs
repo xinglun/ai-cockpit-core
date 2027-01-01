@@ -1,5 +1,3 @@
-//! Publication of an existing commit to one branch of a local bare remote.
-
 use cockpit_git::{BranchPublish, BranchPublishRefusal, GitRepository};
 use std::{
     path::{Path, PathBuf},

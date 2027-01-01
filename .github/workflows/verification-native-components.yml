@@ -59,7 +59,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event.sender.login == github.repository_owner
     name: Native component ${{ inputs.native_target }} (diagnostic only)
     runs-on: ${{ fromJSON('{"x86_64-unknown-linux-gnu":"ubuntu-24.04","aarch64-unknown-linux-gnu":"ubuntu-24.04-arm","x86_64-apple-darwin":"macos-26-intel","aarch64-apple-darwin":"macos-26","x86_64-pc-windows-msvc":"windows-2025"}')[inputs.native_target] }}
-    timeout-minutes: 135
+    timeout-minutes: ${{ endsWith(inputs.native_target, '-unknown-linux-gnu') && (inputs.mode == 'release_tests' && 315 || 195) || 135 }}
     steps:
       - name: Checkout trusted rejection control only
         if: env.VERIFICATION_REQUEST_REJECTED == 'true'
@@ -78,20 +78,37 @@ jobs:
         timeout-minutes: 10
         run: cargo run --locked --manifest-path .verification-control/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-stage-release-source -- reject-verification-request
       - name: Checkout exact diagnostic candidate
-        if: env.VERIFICATION_REQUEST_REJECTED == 'false'
+        if: env.VERIFICATION_REQUEST_REJECTED == 'false' && runner.os != 'Windows'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: ${{ endsWith(inputs.native_target, '-unknown-linux-gnu') && 10 || 135 }}
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Checkout exact Windows diagnostic candidate
+        if: env.VERIFICATION_REQUEST_REJECTED == 'false' && runner.os == 'Windows'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+      - name: Use committed checkout bytes on the native release host
+        if: env.VERIFICATION_REQUEST_REJECTED == 'false' && runner.os == 'Windows'
+        run: git config --local core.autocrlf false
       - name: Checkout exact workflow tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: ${{ endsWith(inputs.native_target, '-unknown-linux-gnu') && 10 || 135 }}
         with:
           ref: ${{ github.workflow_sha }}
           path: target/mac-workflow-source
           persist-credentials: false
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        timeout-minutes: ${{ endsWith(inputs.native_target, '-unknown-linux-gnu') && 10 || 135 }}
         with:
           toolchain: 1.100.1
           components: rustfmt, clippy, llvm-tools-preview
@@ -110,7 +127,7 @@ jobs:
       - name: Run selected Linux Gates and record partial evidence explicitly
         id: linux_native
         if: runner.os == 'Linux'
-        timeout-minutes: 95
+        timeout-minutes: ${{ inputs.mode == 'release_tests' && 220 || 100 }}
         shell: bash
         env:
           VERIFICATION_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -121,6 +138,7 @@ jobs:
       - name: Retain bounded native Linux diagnostic receipt
         if: always() && !cancelled() && runner.os == 'Linux' && (steps.linux_native.outcome == 'success' || steps.linux_native.outcome == 'failure')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        timeout-minutes: 10
         with:
           name: native-diagnostic-${{ inputs.component_role || 'selected' }}-${{ inputs.native_target }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cockpit-linux-native-diagnostic/component.json

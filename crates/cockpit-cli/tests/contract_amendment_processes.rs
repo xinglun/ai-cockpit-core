@@ -763,7 +763,7 @@ fn retained_canonical_fixture_with_profile_reuse(
         .expect("isolated finite budget before all fixture bindings");
     }
     if legacy_descriptor_model || authorize_profile_reuse {
-        for command in RETAINED_FIXTURE_CHECKS {
+        for command in checks {
             let mut words = command.split_whitespace();
             let program = words.next().expect("profile program");
             let args = words.map(str::to_owned).collect::<Vec<_>>();
@@ -964,6 +964,30 @@ fn retained_canonical_fixture_with_profile_reuse(
 }
 
 #[cfg(not(target_os = "macos"))]
+const MATERIAL_ARGS: [&str; 4] = [
+    "--exact",
+    "legacy_descriptor_fixture_child",
+    "--test-threads=1",
+    "--show-output",
+];
+
+#[cfg(not(target_os = "macos"))]
+fn material_declaration() -> String {
+    let executable = std::env::current_exe().expect("test executable");
+    let program = executable.to_str().unwrap().replace('\\', "/");
+    assert!(Path::new(&program).is_absolute());
+    assert_eq!(
+        fs::canonicalize(&program).unwrap(),
+        fs::canonicalize(&executable).unwrap()
+    );
+    let text = format!("{program} {}", MATERIAL_ARGS.join(" "));
+    let (parsed, args) = cockpit_protocol::parse_verification_argv(&text).unwrap();
+    assert_eq!(parsed, program);
+    assert_eq!(args, MATERIAL_ARGS);
+    text
+}
+
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn legacy_descriptor_fixture_child() {
     use cockpit_repository::{
@@ -973,21 +997,46 @@ fn legacy_descriptor_fixture_child() {
     use cockpit_verification::{
         VerificationCommand, VerificationPlanReceipt, VerificationReusePolicy,
     };
-    if let Ok(mode) = std::env::var("WI1102_FAULT_MODE") {
-        let marker = std::env::var_os("WI1102_FAULT_MARKER").expect("owned fixture marker");
-        fs::write(marker, b"controlled fault command actually started\n").expect("started marker");
-        match mode.as_str() {
-            "timeout" => std::thread::sleep(std::time::Duration::from_secs(5)),
-            #[cfg(unix)]
-            "signal" => {
-                Command::new("kill")
-                    .args(["-TERM", &std::process::id().to_string()])
-                    .status()
-                    .expect("terminate only this controlled verification child");
+    if std::env::args().skip(1).eq(MATERIAL_ARGS) {
+        let root = std::env::current_dir().unwrap();
+        let declaration =
+            repository::resolve_declared_verification_commands(&root, WORK_ITEM_ID, false).unwrap();
+        assert_eq!(declaration.commands.len(), 4);
+        assert_eq!(declaration.commands[0].args, MATERIAL_ARGS);
+        assert_eq!(
+            Digest::sha256_bytes(&fs::read(&declaration.commands[0].program).unwrap()),
+            Digest::sha256_bytes(&fs::read(std::env::current_exe().unwrap()).unwrap())
+        );
+        if let Ok(mode) = std::env::var("WI1102_FAULT_MODE") {
+            let marker = std::env::var_os("WI1102_FAULT_MARKER").expect("owned fixture marker");
+            fs::write(marker, b"controlled fault command actually started\n")
+                .expect("started marker");
+            match mode.as_str() {
+                "timeout" => std::thread::sleep(std::time::Duration::from_secs(5)),
+                #[cfg(unix)]
+                "signal" => {
+                    Command::new("kill")
+                        .args(["-TERM", &std::process::id().to_string()])
+                        .status()
+                        .expect("terminate only this controlled verification child");
+                }
+                _ => panic!("unsupported controlled fault mode"),
             }
-            _ => panic!("unsupported controlled fault mode"),
+            panic!("controlled negative command must never report success");
         }
-        panic!("controlled negative command must never report success");
+        let check = Command::new("cargo")
+            .args(["test", "--locked", "--offline", "--test", "material"])
+            .current_dir(&root)
+            .output()
+            .expect("run original material test");
+        assert!(check.status.success(), "material failed: {check:?}");
+        let stdout = String::from_utf8_lossy(&check.stdout);
+        assert!(
+            stdout.contains("test composed_label_matches ... ok") && stdout.contains("1 passed"),
+            "{stdout}"
+        );
+        println!("{stdout}");
+        return;
     }
     let Some(root) = std::env::var_os("WI1102_LEGACY_FIXTURE_ROOT") else {
         let fixture =
@@ -1043,15 +1092,26 @@ fn legacy_descriptor_fixture_child() {
     let stage = cockpit_protocol::VerificationStage::Task;
     let route = resolve_verification_route(&root, WORK_ITEM_ID, stage, "local", &snapshot)
         .expect("actual policy route");
-    let requests = RETAINED_FIXTURE_CHECKS
+    let declared = repository::resolve_declared_verification_commands(&root, WORK_ITEM_ID, false)
+        .expect("actual legacy fixture declarations");
+    let mut checks = RETAINED_FIXTURE_CHECKS;
+    let material;
+    if declared.commands[0].program != "cargo" {
+        material = material_declaration();
+        checks[0] = &material;
+    }
+    assert_eq!(declared.commands.len(), checks.len());
+    let requests = checks
         .iter()
         .enumerate()
         .map(|(i, command)| {
-            let mut words = command.split_whitespace();
+            let (program, args) = cockpit_protocol::parse_verification_argv(command).unwrap();
+            assert_eq!(program, declared.commands[i].program);
+            assert_eq!(args, declared.commands[i].args);
             RepositoryVerificationRequest {
                 node_id: format!("project-command-{i}"),
-                program: words.next().expect("program").into(),
-                args: words.map(str::to_owned).collect(),
+                program,
+                args,
                 scope: vec!["**".into()],
                 stage: "task".into(),
                 runner: "local".into(),
@@ -1086,44 +1146,6 @@ fn legacy_descriptor_fixture_child() {
             assert_eq!(run.receipt.nodes_reused, 0);
             assert_eq!(run.receipt.receipt_candidates.len(), 1);
             assert!(root.join(".ai/evidence/reuse/index.json").is_file());
-            let cached =
-                execute(request).expect("same old-context profile cache must actually be reusable");
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("fixture clock")
-                .as_secs() as i64;
-            let old_plan = cockpit_repository::plan_repository_verification_action(
-                &root, request, &snapshot, now,
-            )
-            .expect("actual old-runtime cache lookup");
-            let cached_wire = serde_json::to_value(&cached.receipt).expect("actual cached receipt");
-            assert!(
-                cached.receipt.passed,
-                "receipt={cached_wire}; plan={old_plan}"
-            );
-            assert_eq!(
-                cached.receipt.processes_spawned, 0,
-                "receipt={cached_wire}; plan={old_plan}"
-            );
-            assert_eq!(
-                cached.receipt.nodes_reused, 1,
-                "receipt={cached_wire}; plan={old_plan}"
-            );
-            assert_eq!(old_plan["action"], "reuse");
-            let mut current_request = request.clone();
-            current_request.runtime_digest = candidate_runtime().runtime_digest.to_string();
-            let current_plan = cockpit_repository::plan_repository_verification_action(
-                &root,
-                &current_request,
-                &snapshot,
-                now,
-            )
-            .expect("actual current-runtime cache lookup");
-            assert_eq!(current_plan["action"], "execute");
-            assert_eq!(
-                current_plan["bindingMismatches"],
-                json!(["environmentDigest"])
-            );
             let input = cockpit_repository::VerificationContextInput {
                 program: request.program.clone(),
                 args: request.args.clone(),
@@ -1239,6 +1261,60 @@ fn legacy_descriptor_fixture_child() {
             .expect("actual native attempt bytes"),
     )
     .expect("actual native attempt JSON");
+    assert_eq!(attempt["localNodeLinkState"], "available");
+    let links = attempt["nodeExecutionFacts"]
+        .as_array()
+        .expect("completed parent execution links");
+    assert_eq!(links.len(), 4);
+    for request in &requests {
+        let mut matches = links
+            .iter()
+            .filter(|link| link["nodeId"] == request.node_id);
+        let link = matches.next().expect("matching first execution");
+        assert!(matches.next().is_none());
+        for key in ["factId", "executionId"] {
+            assert!(link[key].as_str().is_some_and(|id| !id.is_empty()));
+        }
+    }
+    for request in &requests {
+        let cached =
+            execute(request).expect("same old-context profile cache must actually be reusable");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("fixture clock")
+            .as_secs() as i64;
+        let old_plan =
+            cockpit_repository::plan_repository_verification_action(&root, request, &snapshot, now)
+                .expect("actual old-runtime cache lookup");
+        let cached_wire = serde_json::to_value(&cached.receipt).expect("actual cached receipt");
+        assert!(
+            cached.receipt.passed,
+            "receipt={cached_wire}; plan={old_plan}"
+        );
+        assert_eq!(
+            cached.receipt.processes_spawned, 0,
+            "receipt={cached_wire}; plan={old_plan}"
+        );
+        assert_eq!(
+            cached.receipt.nodes_reused, 1,
+            "receipt={cached_wire}; plan={old_plan}"
+        );
+        assert_eq!(old_plan["action"], "reuse");
+        let mut current_request = request.clone();
+        current_request.runtime_digest = candidate_runtime().runtime_digest.to_string();
+        let current_plan = cockpit_repository::plan_repository_verification_action(
+            &root,
+            &current_request,
+            &snapshot,
+            now,
+        )
+        .expect("actual current-runtime cache lookup");
+        assert_eq!(current_plan["action"], "execute");
+        assert_eq!(
+            current_plan["bindingMismatches"],
+            json!(["environmentDigest"])
+        );
+    }
     record_verification_with_runtime(&root, WORK_ITEM_ID, &receipt, &old, &snapshot)
         .expect("actual typed fixture writer");
     let original_id = attempt["attemptId"]
@@ -1847,20 +1923,33 @@ fn legacy_descriptor_gap_actual_signal_preserves_failed_attempt_and_exact_retry(
 }
 
 #[cfg(not(target_os = "macos"))]
-fn assert_retained_fault_attempt_and_retry(mode: &str) {
-    let _case = case_step_trace::Scope::new("retained_fault", mode);
-    let fixture = case_step_trace::step("retained_fault", "prepare_fixture", || {
-        retained_canonical_fixture_with_fault_budget(false, RETAINED_FIXTURE_CHECKS, true, true)
-    });
-    let root: &::std::path::Path = fixture.directory.path();
-    assert_success(
-        &retained_record_material(root, &retained_material_input(root)),
-        "current material review before the controlled fault",
-    );
-    let fault_span = case_step_trace::Scope::new("retained_fault", "execute_fault");
+fn assert_fault_coverage_boundaries() {
+    let prepare = |checks: Vec<String>| {
+        let temp = repository_with_source_and_checks(None, checks);
+        let root = temp.path();
+        assert_success(
+            &retained_cli(
+                root,
+                &[
+                    "preflight",
+                    "--contract",
+                    &format!(".ai/work-items/active/{WORK_ITEM_ID}.contract.json"),
+                ],
+            ),
+            "coverage preflight",
+        );
+        confirm_current_fixture_preflight(root);
+        assert_success(
+            &retained_cli(root, &["checkpoint", "--id", WORK_ITEM_ID]),
+            "coverage checkpoint",
+        );
+        temp
+    };
+    let four = prepare(RETAINED_FIXTURE_CHECKS.map(String::from).to_vec());
+    let root = four.path();
     let executable = std::env::current_exe().expect("owned test command");
     let marker = root.join(".ai/fixture-fault-started");
-    let failed = retained_command(
+    let rejected = retained_command(
         root,
         &[
             "verify",
@@ -1871,6 +1960,107 @@ fn assert_retained_fault_attempt_and_retry(mode: &str) {
             "--command",
             executable.to_str().expect("owned command path"),
             "--args=--exact,legacy_descriptor_fixture_child,--test-threads=1",
+            "--timeout-seconds",
+            "1",
+        ],
+    )
+    .output()
+    .unwrap();
+    let blocked: Value = serde_json::from_slice(&rejected.stdout).unwrap();
+    assert!(!rejected.status.success() && !marker.exists());
+    assert_eq!(
+        blocked["attempt"]["state"], "precondition_rejected",
+        "{blocked}"
+    );
+    assert_eq!(blocked["processesSpawned"], 0);
+    assert_eq!(blocked["attempt"]["processesSpawned"], 0);
+    assert!(
+        blocked["diagnostic"]
+            .as_str()
+            .unwrap()
+            .contains("verification_command_not_declared"),
+        "{blocked}"
+    );
+    let one = prepare(vec!["cargo --version".into()]);
+    let output = retained_cli(
+        one.path(),
+        &[
+            "verify",
+            "--work-item",
+            WORK_ITEM_ID,
+            "--command",
+            "cargo",
+            "--args=--version",
+        ],
+    );
+    let receipt: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(receipt["processesSpawned"], 1, "{receipt}");
+    assert_eq!(
+        receipt["declaredCoverage"],
+        ::serde_json::json!({
+            "complete": true,
+            "declaredInventory": ["project-command-0"],
+            "inventory": ["project-command-0"],
+            "level": "canonical_execution_nodes",
+            "omitted": [],
+            "selected": ["project-command-0"]
+        }),
+        "coverage is exact for this independent declared singleton, not the four required checks"
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+fn assert_retained_fault_attempt_and_retry(mode: &str) {
+    let _case = case_step_trace::Scope::new("retained_fault", mode);
+    if mode == "timeout" {
+        assert_fault_coverage_boundaries();
+    }
+    let material = material_declaration();
+    let mut checks = RETAINED_FIXTURE_CHECKS;
+    checks[0] = &material;
+    let fixture = case_step_trace::step("retained_fault", "prepare_fixture", || {
+        retained_canonical_fixture_with_fault_budget(false, checks, true, true)
+    });
+    let root: &::std::path::Path = fixture.directory.path();
+    assert_success(
+        &retained_record_material(root, &retained_material_input(root)),
+        "current material review before the controlled fault",
+    );
+    let before =
+        repository::resolve_declared_verification_commands(root, WORK_ITEM_ID, false).unwrap();
+    for (node, text) in before.commands.iter().zip(checks) {
+        assert_eq!(
+            (node.program.clone(), node.args.clone()),
+            cockpit_protocol::parse_verification_argv(text).unwrap()
+        );
+    }
+    let program = &before.commands[0];
+    let failed_material = Command::new(&program.program)
+        .args(&program.args)
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", root.join(".ai/fixture-target"))
+        .env("RETAINED_FIXTURE_FAIL", "1")
+        .output()
+        .unwrap();
+    assert!(
+        !failed_material.status.success()
+            && String::from_utf8_lossy(&failed_material.stdout)
+                .contains("requested isolated fixture failure"),
+        "{failed_material:?}"
+    );
+    let fault_span = case_step_trace::Scope::new("retained_fault", "execute_fault");
+    let marker = root.join(".ai/fixture-fault-started");
+    let failed = retained_command(
+        root,
+        &[
+            "verify",
+            "--work-item",
+            WORK_ITEM_ID,
+            "--workers",
+            "1",
+            "--node",
+            "project-command-0",
+            "--fresh",
             "--timeout-seconds",
             "1",
         ],
@@ -1968,17 +2158,13 @@ fn assert_retained_fault_attempt_and_retry(mode: &str) {
         1,
         "actual fault must preserve the exact native attempt state {expected_attempt_state}"
     );
+    let ids = [0, 1, 2, 3].map(|n| format!("project-command-{n}"));
     assert_eq!(
         receipt["declaredCoverage"],
-        ::serde_json::json!({
-            "complete": true,
-            "declaredInventory": ["project-command-0"],
-            "inventory": ["project-command-0"],
-            "level": "canonical_execution_nodes",
-            "omitted": [],
-            "selected": ["project-command-0"]
-        }),
-        "coverage is exact for this one additional negative command, not the four required checks"
+        json!({
+            "level":"canonical_execution_nodes", "declaredInventory":ids, "inventory":ids,
+            "selected": &ids[..1],"omitted":&ids[1..],"complete":false
+        })
     );
     let mut strict_receipt = receipt.clone();
     for projection_field in ["plannedNodes", "diagnosticSummary", "declaredCoverage"] {
@@ -2032,6 +2218,16 @@ fn assert_retained_fault_attempt_and_retry(mode: &str) {
         &["verify", "--work-item", WORK_ITEM_ID, "--workers", "1"],
     );
     drop(retry_span);
+    let after =
+        repository::resolve_declared_verification_commands(root, WORK_ITEM_ID, false).unwrap();
+    assert_eq!(after.contract_digest, before.contract_digest);
+    assert_eq!(after.commands, before.commands);
+    let wire: Value = serde_json::from_slice(&retry.stdout).expect("retry verification receipt");
+    assert_eq!(
+        wire["declaredCoverage"],
+        json!({"level":"canonical_execution_nodes","declaredInventory":ids,"inventory":ids,"selected":ids,"omitted":[],"complete":true}),
+        "{wire}"
+    );
     #[cfg(windows)]
     {
         let wire: Value = serde_json::from_slice(&retry.stdout).expect("held retry receipt");

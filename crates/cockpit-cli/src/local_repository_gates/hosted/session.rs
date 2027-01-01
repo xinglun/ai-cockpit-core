@@ -28,6 +28,57 @@ pub(super) enum Stop {
     TimedOut,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CaptureStop {
+    Interrupted,
+    Owner,
+    Local,
+    Both,
+    Drain,
+}
+
+fn first_stop(
+    now: Instant,
+    signal: bool,
+    owner: Option<Instant>,
+    local: Option<Instant>,
+    completed: bool,
+) -> Option<CaptureStop> {
+    if signal {
+        return Some(CaptureStop::Interrupted);
+    }
+    let owner = owner.filter(|at| now >= *at);
+    let local = local.filter(|at| now >= *at);
+    if completed && (owner.is_some() || local.is_some()) {
+        return Some(CaptureStop::Drain);
+    }
+    match (owner, local) {
+        (Some(a), Some(b)) if a == b => Some(CaptureStop::Both),
+        (Some(a), Some(b)) if b < a => Some(CaptureStop::Local),
+        (Some(_), _) => Some(CaptureStop::Owner),
+        (None, Some(_)) => Some(CaptureStop::Local),
+        (None, None) => None,
+    }
+}
+
+#[test]
+fn diagnostic_first_stop_preserves_deadline_order_and_signal() {
+    use CaptureStop::*;
+    let a = Instant::now();
+    let b = a + Duration::from_secs(1);
+    let c = b + Duration::from_secs(1);
+    assert_eq!(first_stop(a, false, Some(b), None, false), None);
+    assert_eq!(first_stop(b, false, Some(b), None, false), Some(Owner));
+    assert_eq!(first_stop(c, false, Some(a), Some(b), false), Some(Owner));
+    assert_eq!(first_stop(c, false, Some(b), Some(a), false), Some(Local));
+    assert_eq!(first_stop(b, false, Some(b), Some(b), false), Some(Both));
+    assert_eq!(
+        first_stop(b, true, Some(b), Some(b), false),
+        Some(Interrupted)
+    );
+    assert_eq!(first_stop(b, false, Some(b), Some(a), true), Some(Drain));
+}
+
 struct OwnedGate {
     child: Child,
     group: Pid,
@@ -78,15 +129,25 @@ pub(super) fn capture_until(
     timeout: Option<Duration>,
     deadline: Option<Instant>,
 ) -> Result<(Output, Option<Stop>)> {
-    capture_owned(command, timeout, deadline, None, &mut |_| {})
-        .map(|(output, stop, _)| (output, stop))
+    capture_owned(command, timeout, deadline, None, &mut |_| {}).map(|(output, stop, _)| {
+        (
+            output,
+            stop.map(|s| {
+                if s == CaptureStop::Interrupted {
+                    Stop::Interrupted
+                } else {
+                    Stop::TimedOut
+                }
+            }),
+        )
+    })
 }
 
 pub(super) fn capture_diagnostic(
     command: &mut Command,
     timeout: Option<Duration>,
     deadline: Instant,
-) -> Result<(Output, Option<Stop>, bool)> {
+) -> Result<(Output, Option<CaptureStop>, bool)> {
     capture_owned(
         command,
         timeout,
@@ -98,12 +159,13 @@ pub(super) fn capture_diagnostic(
 
 pub(super) fn capture_diagnostic_observed(
     command: &mut Command,
+    workspace_limit: Option<Duration>,
     deadline: Instant,
     observe: &mut dyn FnMut(&'static str),
-) -> Result<(Output, Option<Stop>, bool)> {
+) -> Result<(Output, Option<CaptureStop>, bool)> {
     capture_owned(
         command,
-        None,
+        workspace_limit,
         Some(deadline),
         Some(8 * 1024 * 1024),
         observe,
@@ -115,7 +177,7 @@ fn capture_owned(
     deadline: Option<Instant>,
     stream_limit: Option<usize>,
     observe: &mut dyn FnMut(&'static str),
-) -> Result<(Output, Option<Stop>, bool)> {
+) -> Result<(Output, Option<CaptureStop>, bool)> {
     let _capture_owner = acquire_capture_owner()?;
     anyhow::ensure!(
         OwnerInterruptionGuard::received_signal().is_none(),
@@ -162,13 +224,13 @@ fn capture_owned(
     observe("launched");
     loop {
         if stop.is_none() {
-            let reason = OwnerInterruptionGuard::received_signal()
-                .map(|_| Stop::Interrupted)
-                .or_else(|| {
-                    (deadline.is_some_and(|deadline| Instant::now() >= deadline)
-                        || timeout.is_some_and(|limit| started.elapsed() >= limit))
-                    .then_some(Stop::TimedOut)
-                });
+            let reason = first_stop(
+                Instant::now(),
+                OwnerInterruptionGuard::received_signal().is_some(),
+                deadline,
+                timeout.map(|t| started + t),
+                stream_limit.is_some() && status.is_some(),
+            );
             if let Some(reason) = reason {
                 if status.is_none() {
                     owned
@@ -177,6 +239,11 @@ fn capture_owned(
                     status = Some(owned.child.wait().context("reap stopped hosted gate")?);
                     owned.reaped = true;
                     reap_descendants()?;
+                }
+                if reason == CaptureStop::Drain {
+                    anyhow::bail!(
+                        "diagnostic child completed but capture did not drain before cutoff"
+                    );
                 }
                 stop = Some((reason, Instant::now()));
                 observe("cutoff");
@@ -206,6 +273,12 @@ fn capture_owned(
                     b"\nhosted gate output did not close after cleanup; captured output is partial\n",
                 );
             }
+            if stream_limit.is_some()
+                && stop.is_none()
+                && deadline.is_some_and(|at| Instant::now() >= at)
+            {
+                anyhow::bail!("diagnostic capture completed after owner cutoff");
+            }
             return Ok((
                 Output {
                     status,
@@ -214,8 +287,8 @@ fn capture_owned(
                 },
                 stop.map(|(reason, _)| reason).or_else(|| {
                     deadline
-                        .filter(|deadline| Instant::now() >= *deadline)
-                        .map(|_| Stop::TimedOut)
+                        .filter(|deadline| stream_limit.is_none() && Instant::now() >= *deadline)
+                        .map(|_| CaptureStop::Owner)
                 }),
                 stdout.overflow || stderr.overflow,
             ));

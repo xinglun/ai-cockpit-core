@@ -1,8 +1,3 @@
-//! Admission of one Work Item branch publication through a managed entry.
-//!
-//! This governs operations that pass through the entry. It makes no claim
-//! about pushes made around it.
-
 use crate::Digest;
 
 use super::object_execution::ScopeRuleDecision;
@@ -28,22 +23,16 @@ enum BranchPublicationStep {
     Refuse(BranchPublicationRefusal),
 }
 
-/// The facts observed for one exact publication subject.
 pub struct BranchPublicationFacts {
-    /// Identifies the repository, Work Item, destination, branch, commit,
-    /// previous remote tip and rules that were observed.
     pub subject: Digest,
     pub work_item_authorized: bool,
     pub subject_verified: bool,
-    /// False when the rules file is missing although the development base
-    /// carried it before.
     pub rules_retained: bool,
     pub rule: ScopeRuleDecision,
     pub approved_exact_subject: bool,
     pub rejected_exact_subject: bool,
 }
 
-/// Only [`decide_branch_publication`] creates this value.
 #[derive(Debug, Eq, PartialEq)]
 pub struct BranchPublicationPermit {
     subject: Digest,

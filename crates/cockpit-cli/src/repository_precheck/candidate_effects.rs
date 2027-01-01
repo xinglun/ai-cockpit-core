@@ -251,20 +251,24 @@ fn candidate_command_arguments(
     if behavior {
         return Ok(arguments);
     }
-    let exact = match id {
-        "ci_repository_prechecks" => &REPOSITORY_PRECHECK_COMMAND[..],
-        retirement_policy::GATE_ID => retirement_policy::GATE_COMMAND,
-        _ => return Ok(arguments),
-    };
-    ensure!(
-        arguments
-            .iter()
-            .map(OsString::as_os_str)
-            .eq(exact[1..].iter().map(std::ffi::OsStr::new)),
-        "candidate command {id} differs from its registered authority"
-    );
     if id == retirement_policy::GATE_ID {
-        arguments.extend([OsString::from("--base"), OsString::from(base)]);
+        let logical = std::iter::once(std::ffi::OsStr::new("cargo"))
+            .chain(arguments.iter().map(OsString::as_os_str));
+        let pair =
+            crate::native_gate_execution::retirement_base(logical, base).with_context(|| {
+                format!("candidate command {id} differs from its registered authority")
+            })?;
+        arguments.extend(pair.map(OsString::from));
+    } else if id == "ci_repository_prechecks" {
+        ensure!(
+            arguments
+                .iter()
+                .map(OsString::as_os_str)
+                .eq(REPOSITORY_PRECHECK_COMMAND[1..]
+                    .iter()
+                    .map(std::ffi::OsStr::new)),
+            "candidate command {id} differs from its registered authority"
+        );
     }
     Ok(arguments)
 }

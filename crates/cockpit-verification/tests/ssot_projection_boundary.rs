@@ -169,7 +169,6 @@ fn copy_tree(fixture: &Path, directory: &Path) {
         let relative = directory.join(entry.file_name());
         let kind = entry.file_type().unwrap();
         if kind.is_dir() {
-            // Build output is not source and can be hundreds of megabytes.
             if entry.file_name() != "target" {
                 copy_tree(fixture, &relative);
             }
@@ -187,8 +186,6 @@ fn dependency_boundary_rejects_concrete_io_added_to_existing_protocol_rules() {
     }
     copy_tree(fixture.path(), Path::new("crates"));
     copy_tree(fixture.path(), Path::new("tests/ci"));
-    // A child of the rules module keeps the source-bound parent file intact, so
-    // the dependency rule itself has to reject the concrete effect.
     let rules = fixture
         .path()
         .join("crates/cockpit-protocol/src/superseded_review");

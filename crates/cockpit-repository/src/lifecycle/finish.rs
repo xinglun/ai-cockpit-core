@@ -161,7 +161,6 @@ fn finish_work_item_internal(
         path: root.into(),
         source,
     })?;
-    // A Work Item waiting on a publication decision has not finished its work.
     let pending_decision =
         if crate::governance::rule_approval::rule_change_awaiting(&canonical_root, work_item_id) {
             Some(crate::governance::rule_approval::AWAITING_BLOCKER)

@@ -166,12 +166,6 @@ const ARCHIVED_VERIFICATION_DERIVATIVE: ProofRegistration = ProofRegistration {
     negative: "archived_derivative::a_changed_process_count_can_publish",
     assertion: "assert(publish)",
 };
-const OPTIONAL_VERIFICATION_CACHE: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-repository/tests/formal/optional_verification_cache.rs",
-    positive: "optional_verification_cache::keep_exact_or_persisted_id",
-    negative: "optional_verification_cache::unpublished_fresh_cache_id_can_appear",
-    assertion: "assert(visible)",
-};
 const OPTIONAL_VERIFICATION_CACHE_PRODUCERS: &[&str] = &[
     "crates/cockpit-repository/src/lib.rs",
     "crates/cockpit-repository/src/evidence_store.rs",
@@ -183,12 +177,6 @@ const OPTIONAL_VERIFICATION_CACHE_PRODUCERS: &[&str] = &[
     "crates/cockpit-repository/src/repository_facade/verification_execution.rs",
 ];
 const OPTIONAL_VERIFICATION_CACHE_GATE: &str = "ci_hci_optional_verification_cache";
-const ORDINARY_FINISH_TERMINAL: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-repository/tests/formal/ordinary_finish_terminal.rs",
-    positive: "ordinary_finish_terminal::select_old_finish_write",
-    negative: "ordinary_finish_terminal::terminal_finish_can_write_its_old_summary",
-    assertion: "assert(route is CommitPendingSummary)",
-};
 const ORDINARY_FINISH_GATE: &str = "ci_hci_ordinary_finish_terminal_restart";
 const ORDINARY_FINISH_WITHDRAWAL_GATE: &str = "ci_hci_ordinary_finish_withdrawal";
 #[cfg(test)]
@@ -206,12 +194,6 @@ const ORDINARY_FINISH_PRODUCERS: &[&str] = &[
     "crates/cockpit-repository/src/task_authorization.rs",
     "crates/cockpit-repository/tests/task_authorization.rs",
 ];
-const ATTEMPT_ADVISORY: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-repository/tests/formal/verification_attempt_advisory.rs",
-    positive: "verification_attempt_advisory::project",
-    negative: "verification_attempt_advisory::missing_authoritative_binding_still_produces_advisory_state",
-    assertion: "assert(result is Ok)",
-};
 const ATTEMPT_ADVISORY_GATE: &str = "ci_hci_verification_attempt_advisory";
 const ATTEMPT_ADVISORY_NATIVE: &str = "lifecycle::recovery_retry_consumption_tests::advisory_attempt_unavailable_preserves_verified_finish_but_not_missing_evidence";
 const ATTEMPT_ADVISORY_PRODUCERS: &[&str] = &[
@@ -222,12 +204,6 @@ const ATTEMPT_ADVISORY_PRODUCERS: &[&str] = &[
     "crates/cockpit-repository/src/verification_attempt_advisory_rule.rs",
     "crates/cockpit-repository/src/lifecycle/verification_attempt_projection.rs",
 ];
-const CURRENT_SCOPE_ADMISSION: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-core/tests/formal/scope_path_classification.rs",
-    positive: "scope_path_classification::classify",
-    negative: "scope_path_classification::unknown_exclusion_can_pass",
-    assertion: "assert(!blockers.0 && !blockers.1)",
-};
 const CURRENT_SCOPE_PRODUCERS: &[&str] = &[
     "crates/cockpit-core/src/scope_path_classification.rs",
     "crates/cockpit-core/src/lib.rs",

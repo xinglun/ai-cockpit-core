@@ -116,6 +116,9 @@ pub(crate) fn valid_id(id: &str) -> bool {
     if id.len() > 192 {
         return false;
     }
+    if super::amendment_partition::is_partition(id) {
+        return true;
+    }
     let mut components = id.split('/');
     match (
         components.next(),

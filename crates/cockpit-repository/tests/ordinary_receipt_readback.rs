@@ -1,4 +1,3 @@
-//! In-memory observations only. No fixture is admitted or persisted.
 #[path = "../src/verification_use_case/ordinary_execution_outcome_rule.rs"]
 mod core_rule;
 #[path = "../src/lifecycle_lock_guard/verification_recording_resume_rule.rs"]
@@ -19,8 +18,6 @@ use route::{
 };
 use serde_json::json;
 
-// Only the private recording identity's two equality fields are mirrored.
-// The included production decision and its original unit test both use this pair.
 #[derive(Clone, PartialEq, Eq)]
 struct OriginalVerificationRecording {
     attempt_id: Digest,

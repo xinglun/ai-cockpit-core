@@ -14,7 +14,7 @@ capabilityClaims:
 
 # Command reference
 
-エージェント向けの `ai-cockpit help --format json` は公開 CLI の一覧を返します。`work-item status` のようなコマンドパスを末尾に付けると、そのコマンドだけを照会できます。出力は `schemaVersion: 1` の JSON オブジェクト 1 個で、リポジトリやネットワークは不要です。引数を説明するものであり、現在の呼び出し元の実行権限を示すものではありません。
+エージェント向けの `ai-cockpit help --format json` は公開 CLI を一覧表示します。末尾に `work-item status` などのパスを付けると、そのコマンドだけを照会できます。出力は `schemaVersion: 1` の JSON オブジェクト 1 個です。リポジトリもネットワークも不要です。引数を説明し、現在の呼び出し元の実行権限は示しません。
 
 <!-- AI_COCKPIT_PUBLIC_CLI:BEGIN -->
 ## 完全な CLI 一覧
@@ -166,38 +166,34 @@ capabilityClaims:
 </details>
 <!-- AI_COCKPIT_PUBLIC_CLI:END -->
 
-`work-item process-cleanup --repo <checkout> --id <wi>` は、その WI の Summary に
-あるプロセス記録だけを確認し、子プロセスの識別情報を検証できる生存中の監督器に
-期限付きの終了・回収を要求します。数値 PID と一時メールボックス名は記録の対応付け
-にのみ使い、独立コマンドからのシグナル送信を許可しません。監督器の喪失、要求の
-期限切れ、終了失敗、識別不能は Unknown として報告します。直接の子プロセスを回収
-しても、すべての子孫の終了は証明できません。保持したハンドルによる回収経路は現在
-macOS でのみ確立され、Linux と Windows は記録と Unknown の意味を共有します。
+`work-item process-cleanup --repo <checkout> --id <wi>` は当該 WI の Summary の
+プロセス記録だけを調べ、子プロセスの識別情報を検証できる稼働中の監督器に期限付きの
+終了・回収を要求します。数値 PID と一時メールボックス名は照合専用で、独立コマンドからの
+シグナル送信は許可しません。監督器の喪失、要求の期限切れ、終了失敗、識別不能は
+Unknown と報告します。直接の子の回収は全子孫の終了を証明しません。保持ハンドルでの
+回収は現在 macOS のみで確立され、Linux と Windows も記録と Unknown の意味を共有します。
 macOS の正式なコマンド成功は、この WI が登録・保有し、直接の Child の回収を確認した
-プロセスだけを対象とします。receipt は `unmanagedDescendantsUnproved` を記録し、
-Outcome は未登録の離脱した子孫プロセスの終了が未証明であることを示します。管理対象の
-識別情報や回収が不明な場合は Unknown のままで、成功 receipt や再利用可能な node に
-できません。
+プロセスに限ります。receipt は `unmanagedDescendantsUnproved` を記録し、Outcome は
+未登録の離脱した子孫の終了が未証明であると示します。管理対象の識別情報や回収が不明なら
+Unknown のまま、成功 receipt や再利用可能な node にはできません。
 
-通常の WI 検証で、`declaredCoverage.complete` は正規実行ノード一覧の選択が完了
-していることを表し、依存関係や物理的な効果の網羅性を表しません。実行記録の
-`passed` はコマンドの結果です。いずれもプロセスの全操作が権限制御されている
-ことを証明しません。`partialExecutionObservation` は観測した明示的な入力参照と
-実行ファイルのダイジェストを記録しますが、全依存関係や書き込みを列挙しません。
-`effects` が空の場合、個別の効果が記録されていないだけで、効果が発生しなかった
-ことを意味しません。`unmanagedDescendantsUnproved` はプロセス回収に関する
-指標であり、この項目がなくても、いずれのプラットフォームでも物理的隔離の証明に
-はなりません。WI の証跡の鮮度は別に判断し、欠落または古い証跡は現在の検証合格
-とはみなしません。
+通常の WI 検証で `declaredCoverage.complete` が示すのは正規実行ノードの全件選択だけで、
+依存関係や物理的効果の網羅性は示しません。実行記録の `passed` はコマンドの結果です。
+どちらも全プロセス操作の権限制御を証明しません。`partialExecutionObservation`
+は観測した明示的な入力参照と実行ファイルのダイジェストを記録し、全依存関係や
+書き込みは列挙しません。`effects` が空でも、個別の効果の記録がないだけで、効果の
+不在は示しません。`unmanagedDescendantsUnproved` はプロセス回収の指標です。
+この項目の欠落はどのプラットフォームでも物理的隔離を証明しません。WI の証跡の
+鮮度は別に判定し、証跡が欠落・陳腐化していれば現在の検証は通りません。
 
 
-歴史互換は明示的かつ低 assurance でなければなりません。旧 shared-primary worktree の
+歴史互換は明示と低 assurance が必須です。旧 shared-primary worktree の
 記録は `historical.kind=shared_worktree_retained` と
 `assurance=historical_low` を使えますが、primary repository worktree に束縛し、明示的な
-human close decision を必要とします。PR のないローカル merge は
+human close decision が必須です。PR のないローカル merge は
 `historical.kind=direct_merge_no_pr`、`pullRequest.number=0`、
-`historical://direct-merge/<mergeCommit>` URL を使えます。ただし実際の merge commit、2 つの
-parent、base revision、repository identity、authority を束縛する必要があります。Runtime は
+`historical://direct-merge/<mergeCommit>` URL を使えます。実際の merge commit、2 つの
+parent、base revision、repository identity、authority の束縛が必須です。Runtime は
 Git と照合し、PR を捏造しません。Readiness は `historicalDebt` と recovery action を示し、
 pending-close は引き続き fail-closed です。
 
