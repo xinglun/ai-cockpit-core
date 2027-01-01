@@ -40,5 +40,11 @@
         "crates/cockpit-verification/tests/formal/gate_admission.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T13:38:53+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "37c54810a51293ea1dfb80e44243f3b9a608bd5358d0e85b75ae02e0cc80fadd",
+    "report": "tests/ci/guardrail/reviews/verification-source-explanations-independent-plan-19ac020.md"
+  }
 }
