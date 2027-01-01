@@ -171,6 +171,17 @@ pub(super) fn capture_diagnostic_observed(
         observe,
     )
 }
+#[derive(Debug)]
+pub(super) struct StoppedBeforeLaunch(&'static str);
+
+impl std::fmt::Display for StoppedBeforeLaunch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for StoppedBeforeLaunch {}
+
 fn capture_owned(
     command: &mut Command,
     timeout: Option<Duration>,
@@ -181,11 +192,11 @@ fn capture_owned(
     let _capture_owner = acquire_capture_owner()?;
     anyhow::ensure!(
         OwnerInterruptionGuard::received_signal().is_none(),
-        "hosted gate interrupted before launch"
+        StoppedBeforeLaunch("hosted gate interrupted before launch")
     );
     anyhow::ensure!(
         deadline.is_none_or(|deadline| Instant::now() < deadline),
-        "hosted phase deadline expired before launch"
+        StoppedBeforeLaunch("hosted phase deadline expired before launch")
     );
     let mut child = command
         .process_group(0)
@@ -411,6 +422,16 @@ mod tests {
             .err()
             .expect("expired before attempting spawn");
         assert!(error.to_string().contains("deadline expired before launch"));
+        let error = capture_diagnostic(&mut absent, None, Instant::now()).unwrap_err();
+        assert!(error.is::<StoppedBeforeLaunch>());
+        let error = capture_diagnostic_observed(&mut absent, None, Instant::now(), &mut |_| {
+            panic!("unlaunched workspace was sampled")
+        })
+        .unwrap_err();
+        assert!(error.is::<StoppedBeforeLaunch>());
+        let error = capture_diagnostic(&mut absent, None, Instant::now() + Duration::from_secs(5))
+            .unwrap_err();
+        assert!(!error.is::<StoppedBeforeLaunch>());
     }
 
     #[test]
