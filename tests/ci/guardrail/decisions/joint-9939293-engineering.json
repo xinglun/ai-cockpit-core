@@ -291,5 +291,11 @@
         "crates/cockpit-verification/src/guardrail.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T19:31:49+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "1aa791c6964bbdd990f4b148c3d2ac5cbffdb96e2432559210c2b9e934e9ae1c",
+    "report": "tests/ci/guardrail/reviews/ordinary-workspace-joint-independent-plan-88b2328b.md"
+  }
 }

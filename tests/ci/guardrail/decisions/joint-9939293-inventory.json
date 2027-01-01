@@ -24,5 +24,11 @@
         "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T19:31:49+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "c3b1a54e722dea73b21633939756b0c293bfc385af2328109c1b9e705ae8d3ab",
+    "report": "tests/ci/guardrail/reviews/ordinary-workspace-joint-independent-plan-88b2328b.md"
+  }
 }

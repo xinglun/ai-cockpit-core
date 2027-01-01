@@ -64,5 +64,11 @@
         "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/required_checks_proofs.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T19:31:49+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "43e3620d24cf62c60790eeeb938ca0d6b46c0f3c5f8b5ccb4423895b83742a68",
+    "report": "tests/ci/guardrail/reviews/ordinary-workspace-joint-independent-plan-88b2328b.md"
+  }
 }
