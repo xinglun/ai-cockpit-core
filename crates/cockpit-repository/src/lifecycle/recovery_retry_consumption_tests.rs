@@ -2310,9 +2310,6 @@ fn retry_decision_process_exit_and_resubmission() {
 #[cfg(target_os = "linux")]
 const PUBLICATION_BASELINE: &str = "COCKPIT_TEST_VERIFICATION_PUBLICATION_BASELINE";
 
-/// What the repository held when the interrupted process began to publish.
-/// The verification that precedes publication durably records its processes in
-/// the Summary, so records read before that run are not what recovery restores.
 #[cfg(target_os = "linux")]
 struct PublicationBaseline(tempfile::TempDir);
 
@@ -2359,8 +2356,6 @@ fn write_publication_baseline(root: &Path, id: &str, runtime: &RuntimeContext, d
     .expect("baseline Outcome");
 }
 
-/// The verification that precedes publication may only record its processes in
-/// the Summary. Every other record must still be what it was before that run.
 #[cfg(target_os = "linux")]
 fn assert_verification_only_recorded_processes(
     earlier: &[(&str, Option<Vec<u8>>)],

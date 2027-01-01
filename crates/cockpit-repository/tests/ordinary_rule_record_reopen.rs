@@ -1,4 +1,3 @@
-//! Only disposable, non-approving observations. No application writer or journal.
 use cockpit_core::Digest;
 use cockpit_protocol::HumanDecision;
 use cockpit_repository::governance::rule_approval::{
