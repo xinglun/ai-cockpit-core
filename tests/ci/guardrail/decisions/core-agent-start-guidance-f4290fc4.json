@@ -15,5 +15,11 @@
         "crates/cockpit-cli/src/first_party_script_policy.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T13:18:24+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "bd537970e9a4d916c2bc91587bb97cdfac26b40defaeeca48b4eeb470acc85e6",
+    "report": "tests/ci/guardrail/reviews/fixture-format-agent-guidance-independent-plan-77b8d097.md"
+  }
 }
