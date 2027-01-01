@@ -1,0 +1,55 @@
+{
+  "id": "ordinary-source-comments-36d404f7",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "From 36d404f7d5d799dbc6e27e3350c356f3be17dc8c tree cf28a959dba2c96226de6d8baa191403591ef768. Only after independent intake remove nine source-policy-reported ordinary standalone comments across six whole files. In paths order the exact original line numbers, mode 100644 blobs and required output blobs are below. Preserve all other bytes. Only redundant statements already expressed by the immediate check, assertion or rule are included. The installed-tool example remains explained in the current verification execution policy without any new document dependency. Preserve the existing rights, denials, assertions, test selection, proof registrations and all source and evidence checks. No Rustdoc, license, engineering rationale, mixed-file split, code, policy, judgment, rule expression, configuration, inventory, permission, time limit or workflow changes. Preserve 328 gates and 161 prePush entries. Stop on any mismatch, uncovered explanation, additional binding, line semantics or proof drift beyond the specified line shifts. Previous failures remain. All new verification not_run.\n[1536] 09d5b5e5ba3c4f6b4a0829c9e1a62b2f25835428 -> 8702fd04419b77522cdfe31eec21dd8c2c0539ff\n[1, 2, 3] 553173949756b6d76b1e646153099673bc40b1d3 -> 85f6a3105c78e8e13421eebf75dd567b70ac2b36\n[164] fb75b28b752971a22e479cafb0a3ec907f1dd849 -> 0f288515e13139d694aa7f1b3c8fd75ac05ce3a9\n[233] 1806e090db82338a9175bdcd843f406f83a33c8c -> c05795cef6caf14fca04529f45a7912f40e9b0c1\n[68, 69] 2c0de9262e6fec9573924d2e11c2c26c684a0fd7 -> 01500712dbfb551416ec06bd55b6dd516a6688fb\n[199] 074c42a9dd31acb7ec3886f94a10d9999cea4ae5 -> 225f3802e0bee75a607bc7b4193e374a8b937ce6",
+  "paths": [
+    "crates/cockpit-cli/tests/rule_review_execution.rs",
+    "crates/cockpit-core/src/executable_link/rule.rs",
+    "crates/cockpit-repository/src/lifecycle/finish.rs",
+    "crates/cockpit-repository/src/repository_facade/audit_export.rs",
+    "crates/cockpit-repository/src/verification_use_case/declared_verification_binding_rule.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/run.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Check actual original ordinary selections on the fixed candidate. Retain rule_review_execution stale tip and publication blocker, both environment identity cases for installed tools, finish blockers, audit_query and archive_integrity observation, declared verification inventory exactness and all original refusal and cleanup responsibilities. Require exact hits. No substitution for real hosts, CI or release.",
+      "evidence": [
+        "crates/cockpit-cli/tests/rule_review_execution.rs",
+        "crates/cockpit-cli/tests/rule_review_execution/branch_publication.rs",
+        "crates/cockpit-repository/tests/audit_query.rs",
+        "crates/cockpit-repository/tests/archive_integrity.rs",
+        "crates/cockpit-repository/src/repository_facade/environment_identity_tests.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Retain the existing formal phase guardrail check of changes and gates, unchanged inputs, command, order, deadlines and receipts. Rebind actual sources on the fixed tree. Check exact bytes, old checker, HCI, SSOT, dependency direction, formatting, strict lint, applicable crate doctests, source policy and budget. Compare diagnostics against all 307 prior locations minus only these nine across six files. Remaining failures stay open.",
+      "evidence": [
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_ci_proofs.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+        "tests/ci/repository_gate_manifest.json"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Require direct compiled source proof for both pure rules and all registered affected proof inputs, positive stages and designated negatives on this same tree. Check actual assertion identity with original line offsets accounted for. Preserve obligations even when not run. Do not reuse earlier acceptance.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/managed_rule_plan_subject.rs",
+        "crates/cockpit-core/tests/formal/project_rule_acceptance_cases.rs",
+        "crates/cockpit-repository/tests/formal/managed_rule_push_destination.rs",
+        "crates/cockpit-git/tests/formal/local_rule_candidate_scope.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_rule_submission_scope.rs",
+        "crates/cockpit-repository/tests/formal/managed_rule_confirmed_readback.rs",
+        "crates/cockpit-core/tests/formal/executable_link.rs",
+        "crates/cockpit-protocol/tests/formal/probe_outcome_publication.rs",
+        "crates/cockpit-core/tests/formal/file_size_exit.rs",
+        "crates/cockpit-repository/tests/formal/finish_report_protection.rs",
+        "crates/cockpit-verification/tests/formal/hosted_proof_impact_observation.rs",
+        "crates/cockpit-verification/tests/formal/hosted_proof_phase_completion.rs",
+        "crates/cockpit-repository/tests/formal/declared_verification_binding.rs"
+      ]
+    }
+  ]
+}
