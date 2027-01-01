@@ -100,6 +100,10 @@ matching nothing. Retire frozen gates once their replacements are accepted. Do n
 gate or one covering the original command selection must carry physical or
 trusted structure checks. Proofs or type boundaries carry logic and routing.
 
+For each confirmed defect, identify the invariant shared by similar cases.
+Enforce it where the data or rule is defined, and add a focused regression
+that covers the class of failures.
+
 Verus runs each registered positive phase and every negative configuration; a
 counterexample is accepted only when it produces the intended assertion at the
 exact source location.
