@@ -39,5 +39,11 @@
         "crates/cockpit-core/tests/formal/project_rule_acceptance_cases.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T14:36:20+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "0366274bc20c187f156484659526516dd088940c06c039d3cd38503bc9c0de08",
+    "report": "tests/ci/guardrail/reviews/project-rule-retention-binding-independent-plan-78c4c393.md"
+  }
 }
