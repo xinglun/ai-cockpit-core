@@ -1,0 +1,23 @@
+{
+  "id": "test-source-comment-budget-9ce7ed11",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "From 9ce7ed1102b892eee854d78187109d5e109d9739 tree 71187b8037cc12042503232500833854d4e24c64. Japanese content review remains separate. Original 9939293 and f0863726 source policy and 9ce7ed11 diagnostics agree on 314 comment rows. Only delete these seven standalone, non-documentation // lines from the current four test sources after independent intake. Ordered line numbers, original 100644 blob and exact resulting blob follow. [67] 5fb038a8a5f61d1e4584b150186096780855d1c5 -> 2b6e4e151a965ba43377b5ab3e6405a071c70d8b. [1083] 4ecde7fc419f56791904193f5dc34c236ef56734 -> 570d881556ebab63a71f1707ca2cf6a8e83a2989. [9, 61] 260b36fc801e3e19aedc747d26f73034ac4bd88b -> 6b5e7933a98795a5b7a360b9bc46f8a1d4168cfb. [172, 190, 191] a03fc03111df209e94185bde6beb75859e08ee42 -> 4df7909dff97346b565d3f61681c227efc41a1ae. No other bytes may change. The tests retain canonical path handling, advisory totals, display limits, snapshots, index semantics, fixture copying and dependency checks. Preserve every assertion, selector, duration, rejection, cleanup, configuration reference, 328 Gates and 161 prePush entries. No production change, Rustdoc deletion, document, rule, permission, inventory, CI, digest or generated file update. Stop on any drift, additional source binding, impact to test behavior, literals, Rustdoc, compilation, or source-line semantics. Preserve all historical failures. No old acceptance or other tree result transfers.",
+  "paths": [
+    "crates/cockpit-protocol/tests/repository_file_size_report.rs",
+    "crates/cockpit-repository/src/repository_facade/task_outcome_projection_diagnostic_tests.rs",
+    "crates/cockpit-verification/tests/runtime_budget_observations.rs",
+    "crates/cockpit-verification/tests/ssot_projection_boundary.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "On one clean fixed candidate independently compare the four exact deletions against original diagnostics and unchanged mode, data, source bindings, names and assertions. Run existing locked offline repository_file_size_report, task_outcome_projection_diagnostic_tests, runtime_budget_observations and ssot_projection_boundary targets with actual hits and original pass criteria. Check format, strict lint, SSOT, dependencies, old guardrail, source policy and strict budget from actual Git bytes. Expect precisely 307 original diagnostics across 49 paths after mapping line positions, no new findings. Report remaining policy failure as failure. No native, release or CI credit. All new results not_run.",
+      "evidence": [
+        "crates/cockpit-protocol/tests/repository_file_size_report.rs",
+        "crates/cockpit-repository/src/repository_facade/task_outcome_projection_diagnostic_tests.rs",
+        "crates/cockpit-verification/tests/runtime_budget_observations.rs",
+        "crates/cockpit-verification/tests/ssot_projection_boundary.rs"
+      ]
+    }
+  ]
+}
