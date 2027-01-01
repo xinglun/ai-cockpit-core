@@ -11,20 +11,18 @@
       "reason": "Reuse the original read-only generator on the three actual checked-in command pages using the same-build Runtime. Observe every generated region and the existing ordinary drift and error fixtures; close the per-run byte comparison on the actual host.",
       "evidence": [
         "crates/cockpit-cli/tests/interface_reference_generator.rs",
-        "crates/cockpit-cli/src/interface_reference_generator.rs",
-        "docs/reference/commands.md",
-        "docs/reference/commands.ja.md",
-        "docs/reference/commands.zh-CN.md"
+        "crates/cockpit-cli/src/interface_reference_generator.rs"
       ]
     }
   ],
   "contents": {
     "crates/cockpit-cli/tests/interface_reference_generator.rs": "100644 1513d90d89d3e98909c3e16d3938cfc9ba602882"
   },
+  "planRevision": "4c247f34969c27240a9b78765168d76d7894a278",
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI content review)",
     "independentOfImplementer": true,
-    "contentDigest": "effd8ac0e8345ff376f6af756d2bb46006a8ff81bd0705fa60072c6c481e4c7a",
-    "report": "tests/ci/guardrail/reviews/joint-forward-ordinary-docs-independent-plan-e536ef01.md"
+    "contentDigest": "34f30dd21c95bf616c09ff62324e8574d3da402065012bd8e34676282006dc8f",
+    "report": "tests/ci/guardrail/reviews/joint-formatted-forward-independent-content-ce28d847.md"
   }
 }

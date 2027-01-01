@@ -17,10 +17,14 @@
       ]
     }
   ],
+  "contents": {
+    "tests/ci/workflow-tools/mac_parallel.rs": "100644 f6824ae3b370126c544716f31fc473ca8da21efe"
+  },
+  "planRevision": "6b95c7ef0a9a3413a917bff603f1f67b2506a8e0",
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI content review)",
     "independentOfImplementer": true,
-    "contentDigest": "58682f8d67d24b30de573b3d613ac8e786e42ba989ecbcb9df9d41f0be6492c5",
-    "report": "tests/ci/guardrail/reviews/joint-formatted-forward-windows-mac-independent-plan-8148311b.md"
+    "contentDigest": "f38fcafc35c0f8a550e81bc4c8df3c57dc33579ca302f90b949e55edc6851f71",
+    "report": "tests/ci/guardrail/reviews/joint-formatted-forward-independent-content-ce28d847.md"
   }
 }

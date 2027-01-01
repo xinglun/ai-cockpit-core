@@ -10,23 +10,18 @@
       "kind": "physical_witness",
       "reason": "Run the existing read-only checker on the three actual localized document pairs and keep all existing pure semantic/negative fixtures. Preserve the original hosted Gate and native evidence until separate review of equivalence.",
       "evidence": [
-        "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs",
-        "docs/reference/implementation-knowledge.md",
-        "docs/reference/implementation-knowledge.ja.md",
-        "docs/reference/implementation-knowledge.zh-CN.md",
-        "docs/reference/commands.md",
-        "docs/reference/commands.ja.md",
-        "docs/reference/commands.zh-CN.md"
+        "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs"
       ]
     }
   ],
   "contents": {
     "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs": "100644 2079561254f2663df2d175939739f6ea5afeaee6"
   },
+  "planRevision": "4c247f34969c27240a9b78765168d76d7894a278",
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI content review)",
     "independentOfImplementer": true,
-    "contentDigest": "3850691c159c86ffa1f3e6c7291edc728518905cf1a842f34c5691676675abd1",
-    "report": "tests/ci/guardrail/reviews/joint-forward-ordinary-docs-independent-plan-e536ef01.md"
+    "contentDigest": "42ed65a52cbc31ce224e37264ba91ae94c39e4b86f7fb73d29210064e2ebac38",
+    "report": "tests/ci/guardrail/reviews/joint-formatted-forward-independent-content-ce28d847.md"
   }
 }
