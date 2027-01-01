@@ -1,0 +1,21 @@
+{
+  "id": "mac-role-lanes-6c0e9f84",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective rebind on current clean parent and tree a7443961c58761e7807f99c60695cc9f787d467f e129fb644329016b4351673fe829749f6ac10d10. Preserve the exact scope and observations of the original 737e4126 decision below. Its original revision references identify historical source and evidence only. Frozen current preimage: 100644 blob c28dff6d46ffbd1610959fb2a4d1889101d04193\ttests/ci/workflow-tools/mac_parallel.rs. Frozen exact target from the original implementation: 100644 blob f6824ae3b370126c544716f31fc473ca8da21efe\ttests/ci/workflow-tools/mac_parallel.rs. Both plans must receive independent prospective acceptance on this successor before either source changes. Then carry Windows first and Mac second, preserving each original scope, mode and byte identity. Runtime, scheduling, shared registration and inventory duties remain governed by their own decisions. Original acceptance and run results remain on their historical trees.\n\nIndependent prospective change on 6c0e9f843680770f9564d444851e42b4a56e0c08 tree a65db53872caff07e43449e88de050a7fe04fb44 to tests/ci/workflow-tools/mac_parallel.rs only, mode 100644 blob c28dff6d46ffbd1610959fb2a4d1889101d04193. Keep LOCAL_ROLES as the sole ordered Mac workflow role to lane assignment inside this file. Use the same entries for capacity, local dispatch order, exact MAC_ROLE lookup for both formal and diagnostic commands and formal receipt transport. Preserve libraries-docs mapping to libraries then rustdoc, harness-a and harness-b mapping to their respective single lanes. Keep scanner first under mac-authority outside the local roles and preserve the exact role result directory names. Retain all independent downstream five-lane inventory checks, both receipt suffixes, bounds, source and event checks, diagnostic separation, cleanup, concurrency, threads, environment, failure behavior and every budget. No changes to workflow, scheduler rules, inventory, verification assertions, evidence or permissions. Add focused inline production-path tests for exact ordered roles, lane coverage, unknown role rejection and formal transport mapping. Run the existing workflow tools tests and strict standalone compilation, compare configuration snapshots and verify fixed cold source and size. Confirm original scope ownership and stop on drift. Independent approval before source and separate exact content review. No native hosted or formal acceptance implied. After independent prior approval, carry exactly 100644 f6824ae3b370126c544716f31fc473ca8da21efe from ae56ccfe0dd5f4a776d8af72dd2a37d434caf5e7 only. Preserve the original review b407860de91625d8485c8fca9584ceb39e22879f and the original 19 tests under their own identities. Verify all source inputs, retained test names and the focused role mapping on the integrated version. Keep the original local_role_batch.rs lint finding separate. No transfer of acceptance or change to the Windows diagnostic.",
+  "paths": [
+    "tests/ci/workflow-tools/mac_parallel.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Retain the existing local role batch, observer, sealed plan, independent five-lane receipt aggregation and source inputs. Only remove duplicate local mappings.",
+      "evidence": [
+        "tests/ci/workflow-tools/mac_parallel.rs",
+        "tests/ci/workflow-tools/local_role_batch.rs",
+        "tests/ci/gate-plan-artifact/src/macos_lane_receipt.rs",
+        "tests/ci/workflow-tools.rs"
+      ]
+    }
+  ],
+  "acceptance": null
+}
