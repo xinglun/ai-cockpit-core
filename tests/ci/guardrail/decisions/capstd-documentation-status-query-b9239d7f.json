@@ -44,5 +44,11 @@
         "crates/cockpit-repository/src/documentation_status.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI joint plan review), 2027-01-01T12:12:18+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "588ceec598cebe0370accab6c7b0425e09a383fd158d6c576c625b0b42579f01",
+    "report": "tests/ci/guardrail/reviews/windows-projection-linear-independent-joint-plan-78c9282d.md"
+  }
 }
