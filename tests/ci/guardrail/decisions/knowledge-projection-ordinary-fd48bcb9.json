@@ -22,5 +22,11 @@
   ],
   "contents": {
     "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs": "100644 2079561254f2663df2d175939739f6ea5afeaee6"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "3850691c159c86ffa1f3e6c7291edc728518905cf1a842f34c5691676675abd1",
+    "report": "tests/ci/guardrail/reviews/joint-forward-ordinary-docs-independent-plan-e536ef01.md"
   }
 }
