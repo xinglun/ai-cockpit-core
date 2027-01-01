@@ -17,5 +17,10 @@
       ]
     }
   ],
-  "acceptance": null
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "7de9ec061a259e9c1edb0daa05c23923aef4c979deb63d76c6d278e829f6f9fc",
+    "report": "tests/ci/guardrail/reviews/linear-windows-mac-independent-plan-a3685ca3.md"
+  }
 }
