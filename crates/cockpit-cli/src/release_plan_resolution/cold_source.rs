@@ -195,8 +195,6 @@ fn outside_checkout(root: &Path) -> Result<()> {
     Ok(())
 }
 
-// The historical tree locates the original objects. Only the independently
-// reviewed FileRecord commitment in Reader establishes their editorial role.
 fn selected_records(listing: &[u8], selected: &[u8]) -> Option<Vec<(String, String)>> {
     let mut records = Vec::new();
     for entry in std::str::from_utf8(listing).ok()?.split_terminator('\0') {
@@ -235,8 +233,6 @@ fn review_tree_present(success: bool, output: &[u8], diagnostics: &[u8]) -> Resu
 }
 
 fn structural_inputs(source: &Path, selected: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
-    // Look up the entire object ID in the local database without fetching.
-    // Only a successful lookup with no matches means the tree is unavailable.
     let lookup = observe_git(
         source,
         &["rev-parse", &format!("--disambiguate={REVIEW_TREE}")],

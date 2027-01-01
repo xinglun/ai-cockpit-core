@@ -1,4 +1,6 @@
 mod amendment_partition;
+#[cfg(target_os = "linux")]
+pub(crate) use amendment_partition::diagnostic_partitions;
 pub(crate) mod development_json;
 mod hosted_cargo_context;
 #[cfg(any(target_os = "linux", test))]
@@ -820,15 +822,23 @@ fn execute_inner_until(
         .collect::<BTreeSet<_>>();
     let commands = execution_commands(&execution_context, &covered_groups, schedule)?;
     let ids = commands.iter().map(|command| command.id.clone());
-    let progress = if let Some((_, tested_revision)) = ownership {
-        progress::Progress::for_owned(&repository, tested_revision, ids)
+    let (progress, observe_cases) = if let Some((_, tested_revision)) = ownership {
+        (
+            progress::Progress::for_owned(&repository, tested_revision, ids),
+            false,
+        )
     } else {
         #[cfg(target_os = "linux")]
         let observed =
             progress::Progress::for_diagnostic(&repository, &arguments.report, ids.clone());
         #[cfg(not(target_os = "linux"))]
         let observed = None;
-        observed.or_else(|| progress::Progress::for_hosted(&repository, &arguments.report, ids))
+        let diagnostic = observed.is_some();
+        (
+            observed
+                .or_else(|| progress::Progress::for_hosted(&repository, &arguments.report, ids)),
+            diagnostic,
+        )
     };
     let start_gate = Arc::new(
         |_id: &str, spawn: &mut dyn FnMut() -> std::result::Result<Child, String>| spawn(),
@@ -919,7 +929,12 @@ fn execute_inner_until(
             }
             exit_code = record.exit_code;
             timed_out = record.timed_out;
-            let warning_result = warning_diagnostics(group, record, &task_output_directory.path);
+            let warning_result = warning_diagnostics(
+                group,
+                record,
+                &task_output_directory.path,
+                observe_cases.then_some(&mut diagnostic),
+            );
             if !record.spawned {
                 failure_reason = Some(Reason::Launch);
                 state = "failed";
@@ -1867,10 +1882,91 @@ fn workspace_cleanup_diagnostic(record: &VerificationExecutionRecord) -> String 
     )
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn repository_passes(stdout: &str) -> Option<String> {
+    let mut lines = stdout.lines().filter(|l| !l.is_empty());
+    let count = lines
+        .next()?
+        .strip_prefix("running ")?
+        .strip_suffix(" tests")?
+        .parse::<usize>()
+        .ok()?;
+    if !(1..=2048).contains(&count) {
+        return None;
+    }
+    let mut names = BTreeSet::new();
+    let mut passed = Vec::new();
+    for _ in 0..count {
+        let (name, status) = lines.next()?.strip_prefix("test ")?.split_once(" ... ")?;
+        if !progress::valid_failed_case(name) || !names.insert(name) {
+            return None;
+        }
+        match status {
+            "ok" => passed.push(name),
+            x if x == "ignored" || x.starts_with("ignored, ") => (),
+            _ => return None,
+        }
+    }
+    let summary = format!(
+        "test result: ok. {} passed; 0 failed; {} ignored; 0 measured; 0 filtered out; finished in ",
+        passed.len(),
+        count - passed.len()
+    );
+    if passed.is_empty() || !lines.next()?.starts_with(&summary) || lines.next().is_some() {
+        return None;
+    }
+    let names = passed.join("\n");
+    (names.len() <= 131072).then_some(names)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn observed_repository_passes(report: &Value) -> Option<Vec<&str>> {
+    let group = report["groups"]
+        .as_array()?
+        .iter()
+        .find(|row| row["package"] == "cockpit-repository" && row["kind"] == "lib")?;
+    if group["state"] != "passed"
+        || group["args"] != json!(["--lib"])
+        || group["processExitCode"] != 0
+        || group["timedOut"] != false
+        || !group["terminationSignal"].is_null()
+    {
+        return None;
+    }
+    let text = group["diagnostic"].as_str()?;
+    if text.is_empty() || text.len() > 131072 {
+        return None;
+    }
+    let mut names = BTreeSet::new();
+    for name in text.split('\n') {
+        if !progress::valid_failed_case(name) || !names.insert(name) || names.len() > 2048 {
+            return None;
+        }
+    }
+    Some(names.into_iter().collect())
+}
+
+#[test]
+fn repository_passes_require_complete_unique_library_output() {
+    let output = "running 2 tests\ntest a::first ... ok\ntest a::second ... ignored\ntest result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
+    assert_eq!(repository_passes(output).as_deref(), Some("a::first"));
+    for invalid in [
+        output.replace("second", "first"),
+        output.replace(" ... ok", " ... FAILED"),
+        output.replace("0 filtered", "1 filtered"),
+        output.replace("1 ignored", "0 ignored"),
+        output.replace("a::first", "a first"),
+        format!("{output}{output}"),
+    ] {
+        assert!(repository_passes(&invalid).is_none());
+    }
+}
+
 fn warning_diagnostics(
     group: &TestGroup,
     record: &VerificationExecutionRecord,
     capture_directory: &Path,
+    _observation: Option<&mut Option<String>>,
 ) -> std::result::Result<
     Option<amendment_partition::PartitionEvidence>,
     (GroupFailureReason, anyhow::Error),
@@ -1902,6 +1998,15 @@ fn warning_diagnostics(
     };
     let diagnostics = crate::no_warnings::warning_diagnostics(&format!("{stdout}\n{stderr}"));
     if diagnostics.is_empty() {
+        #[cfg(target_os = "linux")]
+        if record.passed
+            && group.package == "cockpit-repository"
+            && group.kind == "lib"
+            && group.args == ["--lib"]
+            && let Some(observation) = _observation
+        {
+            *observation = repository_passes(&stdout);
+        }
         return Ok(partition_evidence);
     }
     let kind = if diagnostics
@@ -2815,12 +2920,18 @@ mod hosted_package_coverage_tests {
             ),
         ];
         if cfg!(target_os = "macos") {
+            let temp = if std::env::var_os("GITHUB_ACTIONS").is_some_and(|value| value == "true") {
+                std::path::PathBuf::from(
+                    std::env::var_os("RUNNER_TEMP")
+                        .filter(|value| !value.is_empty())
+                        .expect("hosted runner temporary directory"),
+                )
+            } else {
+                std::env::temp_dir()
+            };
             expected.push((
                 "TMPDIR".into(),
-                std::env::temp_dir()
-                    .canonicalize()
-                    .unwrap()
-                    .into_os_string(),
+                temp.canonicalize().unwrap().into_os_string(),
             ));
         }
         for schedule in [

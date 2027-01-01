@@ -300,6 +300,7 @@ pub fn validate_named_workflow_structure(
         &root,
         expected_rust_toolchain,
         allow_reviewed_diagnostic_calls,
+        path,
     )
 }
 
@@ -505,18 +506,124 @@ fn registered_native_diagnostic_call(name: &str, job: &BTreeMap<Cow<'_, str>, No
     }
 }
 
+fn windows_checkout_config(
+    path: Option<&[u8]>,
+    name: &str,
+    job: &Node<'_>,
+    steps: &[Node<'_>],
+) -> Result<Option<usize>, String> {
+    let (index, condition, host, eligibility) = match (path, name) {
+        (Some(b".github/workflows/ci.yml"), "windows-runtime-suites") => (
+            1,
+            None,
+            workflow_profile::PROFILE
+                .platform("x86_64-pc-windows-msvc")
+                .runner_image
+                .clone(),
+            "!cancelled() && needs.route.result == 'success' && (needs.platform-impact.result != 'success' || needs.platform-impact.outputs.windows_any != 'false')",
+        ),
+        (Some(b".github/workflows/verification-native-components.yml"), "run-component") => {
+            let targets = [
+                "x86_64-unknown-linux-gnu",
+                "aarch64-unknown-linux-gnu",
+                "x86_64-apple-darwin",
+                "aarch64-apple-darwin",
+                "x86_64-pc-windows-msvc",
+            ];
+            let images = targets
+                .map(|target| {
+                    format!(
+                        r#""{target}":"{}""#,
+                        workflow_profile::PROFILE.platform(target).runner_image
+                    )
+                })
+                .join(",");
+            (
+                5,
+                Some("env.VERIFICATION_REQUEST_REJECTED == 'false' && runner.os == 'Windows'"),
+                format!("${{{{ fromJSON('{{{images}}}')[inputs.native_target] }}}}"),
+                "github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event.sender.login == github.repository_owner",
+            )
+        }
+        _ => return Ok(None),
+    };
+    let fields = job.map()?;
+    let checkout = steps
+        .get(index - 1)
+        .ok_or("missing Windows checkout")?
+        .map()?;
+    let config = steps
+        .get(index)
+        .ok_or("missing Windows checkout configuration")?
+        .map()?;
+    let value = |node: &Node<'_>, key: &str, want: &str| {
+        node.map()
+            .ok()
+            .and_then(|m| m.get(key))
+            .and_then(|n| n.scalar().ok())
+            == Some(want)
+    };
+    let step = &steps[index - 1];
+    let local = &steps[index];
+    let action = crate::action_runtime_policy::approved_action_reference("actions/checkout")
+        .ok_or("missing checkout pin")?;
+    let inputs = checkout
+        .get("with")
+        .ok_or("missing Windows checkout inputs")?;
+    let env = checkout
+        .get("env")
+        .ok_or("missing Windows checkout environment")?;
+    let conditional = usize::from(condition.is_some());
+    if !value(job, "runs-on", &host)
+        || !value(job, "if", eligibility)
+        || fields.contains_key("defaults")
+        || checkout.len() != 3 + conditional + usize::from(checkout.contains_key("name"))
+        || config.len() != 1 + conditional + usize::from(config.contains_key("name"))
+        || !value(step, "uses", &action)
+        || inputs.map()?.len() != 2 + conditional
+        || !value(inputs, "fetch-depth", "0")
+        || !value(inputs, "persist-credentials", "false")
+        || condition.is_some_and(|test| {
+            !value(step, "if", test)
+                || !value(local, "if", test)
+                || !value(inputs, "ref", "${{ github.sha }}")
+        })
+        || env.map()?.len() != 3
+        || !value(env, "GIT_CONFIG_COUNT", "1")
+        || !value(env, "GIT_CONFIG_KEY_0", "core.autocrlf")
+        || !value(env, "GIT_CONFIG_VALUE_0", "false")
+        || !value(local, "run", "git config --local core.autocrlf false")
+        || steps
+            .iter()
+            .filter(|s| {
+                value(s, "uses", &action)
+                    && s.map().is_ok_and(|m| {
+                        m.get("env")
+                            .is_some_and(|e| value(e, "GIT_CONFIG_KEY_0", "core.autocrlf"))
+                    })
+            })
+            .count()
+            != 1
+    {
+        return Err("unregistered Windows candidate checkout configuration".into());
+    }
+    Ok(Some(index))
+}
+
 fn validate_launches(
     root: &Node<'_>,
     expected_rust_toolchain: Option<&str>,
     allow_reviewed_diagnostic_calls: bool,
+    path: Option<&[u8]>,
 ) -> Result<(), String> {
     fn steps(
         body: &Node<'_>,
         job: &str,
         expected_rust_toolchain: Option<&str>,
         allow_independent_native: bool,
+        local_checkout: Option<usize>,
     ) -> Result<(), String> {
-        for step in body.seq()? {
+        for (position, step) in body.seq()?.iter().enumerate() {
             let step = step.map()?;
             validate_defaults_with_committed_pin(step, expected_rust_toolchain)?;
             let Some(run) = step.get("run") else {
@@ -527,6 +634,9 @@ fn validate_launches(
             let id = step.get("id").map(Node::scalar).transpose()?.unwrap_or("");
             let shell = step.get("shell").map(Node::scalar).transpose()?;
             let launch = || -> Result<(), String> {
+                if local_checkout == Some(position) {
+                    return Ok(());
+                }
                 if allow_independent_native
                     && hci_formal_wiring::independent_release_native::native_launch(
                         job, id, shell, run,
@@ -605,8 +715,8 @@ fn validate_launches(
         if allow_independent_native {
             hci_formal_wiring::independent_release_native::validate(fields)?;
         }
-        for (name, job) in jobs.map()? {
-            let job = job.map()?;
+        for (name, job_node) in jobs.map()? {
+            let job = job_node.map()?;
             validate_defaults_with_committed_pin(job, expected_rust_toolchain)?;
             if let Some(strategy) = job.get("strategy")
                 && let Some(matrix) = strategy.map()?.get("matrix")
@@ -615,11 +725,27 @@ fn validate_launches(
                 validate_matrix_node(matrix, "")?;
             }
             if let Some(body) = job.get("steps") {
+                let local = windows_checkout_config(path, name, job_node, body.seq()?)?;
+                if local.is_some()
+                    && (fields.contains_key("defaults")
+                        || [fields, job].into_iter().any(|scope| {
+                            scope
+                                .get("env")
+                                .and_then(|node| node.map().ok())
+                                .is_some_and(|env| {
+                                    env.keys()
+                                        .any(|k| k.to_ascii_uppercase().starts_with("GIT_"))
+                                })
+                        }))
+                {
+                    return Err("unexpected Windows checkout defaults".into());
+                }
                 steps(
                     body,
                     name,
                     expected_rust_toolchain,
                     allow_independent_native,
+                    local,
                 )?;
             } else if !(allow_reviewed_diagnostic_calls
                 && registered_native_diagnostic_call(name, job))
@@ -636,6 +762,7 @@ fn validate_launches(
             "composite",
             expected_rust_toolchain,
             false,
+            None,
         )?;
     }
     Ok(())
@@ -690,6 +817,7 @@ mod tests {
     fn currently_registered_workflows_have_unambiguous_structure() {
         let inputs = [
             (
+                ".github/workflows/ci.yml",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../.github/workflows/ci.yml"
@@ -697,6 +825,7 @@ mod tests {
                 WorkflowFile::Workflow,
             ),
             (
+                ".github/workflows/release.yml",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../.github/workflows/release.yml"
@@ -704,6 +833,7 @@ mod tests {
                 WorkflowFile::Workflow,
             ),
             (
+                ".github/actions/dependency-audit/action.yml",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../.github/actions/dependency-audit/action.yml"
@@ -711,6 +841,7 @@ mod tests {
                 WorkflowFile::CompositeAction,
             ),
             (
+                ".github/actions/hci-formal/action.yml",
                 include_str!(concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../.github/actions/hci-formal/action.yml"
@@ -723,9 +854,14 @@ mod tests {
             .find_map(|line| line.strip_prefix("channel = "))
             .unwrap()
             .trim_matches('"');
-        for (source, kind) in inputs {
+        for (name, source, kind) in inputs {
             assert_eq!(
-                validate_workflow_structure(source, kind, Some(declared)),
+                validate_named_workflow_structure(
+                    source,
+                    kind,
+                    Some(declared),
+                    Some(name.as_bytes())
+                ),
                 Ok(())
             );
         }

@@ -196,6 +196,35 @@ fn write_row(row: serde_json::Value) -> Result<()> {
     Ok(())
 }
 
+fn report_first_failure(
+    stderr: &mut impl Write,
+    host: &str,
+    state: GateState,
+    prior: &[GateState],
+    row: &serde_json::Value,
+) {
+    if state != GateState::Failed || prior.contains(&GateState::Failed) {
+        return;
+    }
+    let id = row["id"]
+        .as_str()
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 128
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        })
+        .unwrap_or("unconfirmed");
+    let exit = row["exitCode"]
+        .as_i64()
+        .map_or_else(|| "unknown".to_owned(), |v| v.to_string());
+    let line = format!(
+        "first failed gate target={host} run={} attempt={} id={id} reason={} exit={exit} elapsedMs={}\n",
+        row["run"], row["attempt"], row["reason"], row["elapsedMs"]
+    );
+    let _ = stderr.write(line.as_bytes());
+}
+
 fn write_component(temp: &Path, row: &serde_json::Value) -> Result<()> {
     let directory = temp.canonicalize()?.join("cockpit-linux-native-diagnostic");
     std::fs::create_dir(&directory)?;
@@ -389,6 +418,7 @@ fn run_plan() -> Result<i32> {
             observation["coverageClaimed"] = json!(false);
         }
         write_row(observation.clone())?;
+        report_first_failure(&mut io::stderr(), host, state, &states, &observation);
         rows.push(observation);
         previous.insert(id.clone(), dependency_fact(state, reason));
         states.push(state);
@@ -435,7 +465,21 @@ fn read_workspace_group_diagnostic(path: &Path) -> Result<serde_json::Value, &'s
         return Err("report_changed");
     }
     let receipt = serde_json::from_slice(&bytes).map_err(|_| "report_invalid")?;
-    workspace_group_diagnostic(&receipt).ok_or("report_invalid")
+    let summary = workspace_group_diagnostic(&receipt).ok_or("report_binding")?;
+    if let Some(cases) = crate::workspace_package_runner::observed_repository_passes(&receipt) {
+        let mut diagnostic = io::stderr().lock();
+        for case in cases {
+            if writeln!(
+                diagnostic,
+                "workspace cockpit-repository lib observed ok {case}"
+            )
+            .is_err()
+            {
+                break;
+            }
+        }
+    }
+    Ok(summary)
 }
 
 fn workspace_group_diagnostic(report: &serde_json::Value) -> Option<serde_json::Value> {
@@ -475,11 +519,23 @@ fn workspace_group_diagnostic(report: &serde_json::Value) -> Option<serde_json::
             row["kind"].as_str()?,
             row["name"].as_str()?
         );
-        valid_id(&id).then_some(id)
+        (id.split('/').count() == 3 && valid_id(&id)).then_some(id)
     };
     let mut selected = std::collections::BTreeSet::new();
+    let mut partitions = std::collections::VecDeque::new();
     for row in inventory {
-        if row["selected"].as_bool()? && !selected.insert(exact_id(row)?) {
+        if !row["selected"].as_bool()? {
+            continue;
+        }
+        let id = exact_id(row)?;
+        if let Some(parts) = crate::workspace_package_runner::diagnostic_partitions(&id) {
+            for (part, args) in parts {
+                if !selected.insert(part.clone()) {
+                    return None;
+                }
+                partitions.push_back((id.clone(), part, args));
+            }
+        } else if !selected.insert(id) {
             return None;
         }
     }
@@ -501,9 +557,16 @@ fn workspace_group_diagnostic(report: &serde_json::Value) -> Option<serde_json::
     let mut blocked = 0;
     let mut failed = Vec::new();
     for row in groups {
-        let id = exact_id(row)?;
-        if row["id"] != id || !selected.remove(&id) {
+        let target = exact_id(row)?;
+        let id = row["id"].as_str()?;
+        if !selected.remove(id) {
             return None;
+        }
+        if target != id {
+            let (expected, part, args) = partitions.pop_front()?;
+            if target != expected || id != part || row["args"] != json!(args) {
+                return None;
+            }
         }
         match row["state"].as_str()? {
             "passed" => pass += 1,
@@ -527,13 +590,16 @@ fn workspace_group_diagnostic(report: &serde_json::Value) -> Option<serde_json::
                 }
                 if failed.len() < 16 {
                     failed.push(json!({"id":id, "reason":reason, "exitCode":exit,
-                        "signal":signal, "timedOut":timed_out, "elapsedMs":elapsed.get(id.as_str())}));
+                        "signal":signal, "timedOut":timed_out, "elapsedMs":elapsed.get(id)}));
                 }
             }
             _ => return None,
         }
     }
-    if !selected.is_empty() || (receipt_state == "passed") != (pass == groups.len()) {
+    if !partitions.is_empty()
+        || !selected.is_empty()
+        || (receipt_state == "passed") != (pass == groups.len())
+    {
         return None;
     }
     Some(json!({
@@ -669,15 +735,12 @@ fn execute_gate(
             super::registered_source_command(program, args, gate)
         };
         if gate.id == cockpit_verification::retirement_policy::GATE_ID {
-            ensure!(
-                gate.command.iter().map(String::as_str).eq(
-                    cockpit_verification::retirement_policy::GATE_COMMAND
-                        .iter()
-                        .copied()
-                ),
-                "retirement gate command differs from registration"
-            );
-            command.arg("--base").arg(base);
+            let pair = crate::native_gate_execution::retirement_base(
+                gate.command.iter().map(std::ffi::OsStr::new),
+                base,
+            )
+            .context("retirement gate command differs from registration")?;
+            command.args(pair);
         }
         if gate.id == cockpit_cli::cross_wi_acceptance::GATE_ID {
             let arguments =
@@ -940,6 +1003,48 @@ fn diagnostic_workspace_readout_preserves_stock_failure_and_withholds_raw_conten
 
 #[cfg(test)]
 #[test]
+fn workspace_diagnostic_requires_the_complete_ordered_amendment_selection() {
+    let target = json!({"package":"cockpit-cli","kind":"test","name":"contract_amendment_processes","selected":true});
+    let digest = format!("sha256:{}", "0".repeat(64));
+    let mut groups = Vec::new();
+    for (id, args) in crate::workspace_package_runner::diagnostic_partitions(
+        "cockpit-cli/test/contract_amendment_processes",
+    )
+    .unwrap()
+    {
+        assert!(crate::workspace_package_runner::owned_failure::valid_id(
+            &id
+        ));
+        let mut row = target.clone();
+        row["id"] = json!(id);
+        row["args"] = json!(args);
+        row["state"] = json!("passed");
+        groups.push(row);
+    }
+    assert_eq!(groups.len(), 3);
+    assert!(!crate::workspace_package_runner::owned_failure::valid_id(
+        "cockpit-cli/test/contract_amendment_processes/other"
+    ));
+    let mut report = json!({"schemaVersion":1,"state":"passed","metadataDigest":digest,"groupMetadataDigest":digest,
+        "targetInventory":[target],"timing":{"groups":[{"id":groups[0]["id"],"elapsedMs":13}]},"groups":groups});
+    assert_eq!(workspace_group_diagnostic(&report).unwrap()["passed"], 3);
+    for (key, value) in [
+        ("id", groups[1]["id"].clone()),
+        ("args", json!([])),
+        ("name", json!("other")),
+    ] {
+        let mut bad = report.clone();
+        bad["groups"][0][key] = value;
+        assert!(workspace_group_diagnostic(&bad).is_none());
+    }
+    report["groups"].as_array_mut().unwrap().swap(1, 2);
+    assert!(workspace_group_diagnostic(&report).is_none());
+    report["groups"].as_array_mut().unwrap().pop();
+    assert!(workspace_group_diagnostic(&report).is_none());
+}
+
+#[cfg(test)]
+#[test]
 fn workspace_start_witness_withholds_unknown_duplicate_and_incomplete_rows() {
     assert_eq!(
         workspace_start_witness(b"workspace_live_start_v1 parent_exe\n"),
@@ -989,4 +1094,45 @@ fn diagnostic_profile_environment_preserves_only_explicit_zero_settings() {
         OsStr::new("CARGO_PROFILE_TEST_OPT_LEVEL"),
         OsStr::new("0")
     ));
+}
+
+#[test]
+fn first_failure_preserves_unknown_exit_and_never_retries_stderr() {
+    let row = json!({"id":"sample", "run":3, "attempt":2, "reason":"native_gate_timeout",
+        "exitCode":null, "elapsedMs":17, "stdout":"private"});
+    let mut out = Vec::new();
+    for state in [GateState::Passed, GateState::Blocked, GateState::NotRun] {
+        report_first_failure(&mut out, "host", state, &[], &row);
+    }
+    report_first_failure(
+        &mut out,
+        "host",
+        GateState::Failed,
+        &[GateState::Blocked],
+        &row,
+    );
+    report_first_failure(
+        &mut out,
+        "host",
+        GateState::Failed,
+        &[GateState::Failed],
+        &row,
+    );
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "first failed gate target=host run=3 attempt=2 id=sample reason=\"native_gate_timeout\" exit=unknown elapsedMs=17\n"
+    );
+    struct Broken(usize);
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            self.0 += 1;
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            unreachable!()
+        }
+    }
+    let mut broken = Broken(0);
+    report_first_failure(&mut broken, "host", GateState::Failed, &[], &row);
+    assert_eq!(broken.0, 1);
 }

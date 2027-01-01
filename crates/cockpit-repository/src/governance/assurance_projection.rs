@@ -52,8 +52,6 @@ pub struct OperationAssuranceProjection {
     operations: [OperationAssuranceRow; 5],
 }
 
-/// What one product entry guarantees. It holds for calls through that entry
-/// only and never describes the host or the remote around it.
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagedEntryAssurance {

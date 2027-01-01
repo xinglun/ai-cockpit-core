@@ -151,7 +151,9 @@ leaving every execution record, including non-UTF8 stderr, untouched.
 
 **`VerificationCoverageManifest`.** Identity-bound coverage facts for a partitioned project verification.  A
 package node is only meaningful together with the exact source command and
-metadata digest used to derive the partition.
+metadata digest used to derive the partition. Each partition runs the source
+program. Pinning one program identity keeps the manifest's command environment
+consistent with execution.
 
 **`affected_verification_plan`.** Compute the conservative affected-node projection. Complete graphs
 return only the changed nodes and their known descendants. Partial

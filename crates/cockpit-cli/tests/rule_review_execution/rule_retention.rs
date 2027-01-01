@@ -1,7 +1,5 @@
 use super::*;
 
-/// A self-declared Work Item must not clear or weaken an effective rule on its
-/// own judgement: it waits for a recorded decision on the exact change.
 #[test]
 fn removing_or_weakening_an_effective_rule_waits_for_an_exact_human_decision() {
     if run_without_fixture_git_config() {
@@ -10,8 +8,6 @@ fn removing_or_weakening_an_effective_rule_waits_for_an_exact_human_decision() {
     exercise_rule_change(SCHEMA_TWO);
 }
 
-/// Rules that carry a publication budget stay maintainable through the shipped
-/// entry: the responsible person's approval covers the exact change.
 #[test]
 fn budgeted_rules_can_be_maintained_after_an_exact_human_decision() {
     if run_without_fixture_git_config() {
@@ -23,7 +19,6 @@ fn budgeted_rules_can_be_maintained_after_an_exact_human_decision() {
     ));
 }
 
-/// Tightening adds protection, so it is published without a decision.
 #[test]
 fn tightening_an_effective_rule_is_published_without_a_decision() {
     if run_without_fixture_git_config() {
@@ -182,7 +177,6 @@ fn exercise_rule_change(baseline: &str) {
     assert_eq!(remote_tip(), prior);
     let waiting = status();
     assert_eq!(waiting["humanDecisionRequired"], true, "{waiting}");
-    // Asking again is not approval.
     assert_eq!(submit(removal).1["state"], "awaiting_approval");
     assert!(!run(&linked, &["finish", "--id", WI]).status.success());
 
@@ -203,7 +197,6 @@ fn exercise_rule_change(baseline: &str) {
     let (_, second) = submit(&weakened);
     assert_eq!(second["state"], "awaiting_approval", "{second}");
     let weaken_request = second["request"].as_str().unwrap().to_owned();
-    // A decision on another request does not carry over.
     assert!(
         !decide(&removal_request, "approve_rule_change")
             .status

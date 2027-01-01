@@ -920,15 +920,12 @@ fn execute_registered_gate(
             )?,
         );
         if gate.id == cockpit_verification::retirement_policy::GATE_ID {
-            ensure!(
-                gate.command.iter().map(String::as_str).eq(
-                    cockpit_verification::retirement_policy::GATE_COMMAND
-                        .iter()
-                        .copied()
-                ),
-                "retirement gate command differs from its registered authority"
-            );
-            command.arg("--base").arg(&prepared.route.base_revision);
+            let pair = crate::native_gate_execution::retirement_base(
+                gate.command.iter().map(std::ffi::OsStr::new),
+                &prepared.route.base_revision,
+            )
+            .context("retirement gate command differs from its registered authority")?;
+            command.args(pair);
         }
         let workspace_gate = crate::workspace_package_runner::scope_hosted_gate_schedule(
             &mut command,

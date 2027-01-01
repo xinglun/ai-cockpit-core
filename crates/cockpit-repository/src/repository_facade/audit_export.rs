@@ -230,7 +230,6 @@ pub fn export_audit_events(
                     path: path.clone(),
                     message: error.to_string(),
                 })?;
-            // A request nobody has decided yet is not a decision.
             if !name.ends_with(".close.json") && value["structuredDecision"].is_null() {
                 continue;
             }

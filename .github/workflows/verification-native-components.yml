@@ -78,12 +78,26 @@ jobs:
         timeout-minutes: 10
         run: cargo run --locked --manifest-path .verification-control/tests/ci/gate-plan-artifact/Cargo.toml --bin cockpit-ci-stage-release-source -- reject-verification-request
       - name: Checkout exact diagnostic candidate
-        if: env.VERIFICATION_REQUEST_REJECTED == 'false'
+        if: env.VERIFICATION_REQUEST_REJECTED == 'false' && runner.os != 'Windows'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Checkout exact Windows diagnostic candidate
+        if: env.VERIFICATION_REQUEST_REJECTED == 'false' && runner.os == 'Windows'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+      - name: Use committed checkout bytes on the native release host
+        if: env.VERIFICATION_REQUEST_REJECTED == 'false' && runner.os == 'Windows'
+        run: git config --local core.autocrlf false
       - name: Checkout exact workflow tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

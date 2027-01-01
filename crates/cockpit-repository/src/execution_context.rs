@@ -655,11 +655,8 @@ pub(super) fn merge_execution_environment(
 }
 
 struct LocatedExecutable {
-    /// The path as declared, or as found on `PATH`.
     declared: PathBuf,
-    /// The same entry with its directory canonicalized; the file may be a link.
     path: PathBuf,
-    /// The file that would actually run.
     target: PathBuf,
 }
 
@@ -694,8 +691,6 @@ pub(super) fn resolve_executable(root: &Path, program: &str) -> Option<PathBuf> 
     executable_scope_admitted(root, &located).then_some(located.path)
 }
 
-/// A program reached through a link must have a confirmed identity and stay in
-/// its declared scope. Without both, running it by name is refused.
 pub(super) fn executable_link_unconfirmed(root: &Path, program: &str) -> bool {
     locate_executable(root, program).is_some_and(|located| {
         located.target != located.path || !executable_scope_admitted(root, &located)
@@ -722,8 +717,6 @@ fn executable_scope_admitted(root: &Path, located: &LocatedExecutable) -> bool {
     )
 }
 
-/// Whether the operator's `PATH`, ignoring entries inside the repository,
-/// already offers this exact file.
 fn installed_outside_repository(canonical_root: &Path, located: &LocatedExecutable) -> bool {
     let Some(search) = std::env::var_os("PATH") else {
         return false;
@@ -853,11 +846,15 @@ pub(super) fn stage_pinned_executable(
         )
     };
     let target_relative = canonical_target.strip_prefix(prefix).ok()?;
-    let mirrored_parent = if prefix == install_prefix {
-        logical_relative.parent()?
+    let mirror_source = if prefix == install_prefix {
+        logical_relative.as_path()
     } else {
-        target_relative.parent()?
+        target_relative
     };
+    #[cfg(unix)]
+    let mirrored_parent = mirror_source.parent()?;
+    #[cfg(not(unix))]
+    mirror_source.parent()?;
     let component_root = staging.join(format!("component-{index}"));
     let staged_target = component_root.join(target_relative);
     fs::create_dir_all(staged_target.parent()?).ok()?;
@@ -1175,7 +1172,6 @@ pub(super) struct ResolvedExecutableIdentity {
 
 pub(super) struct ExecutableComponent {
     pub(super) path: String,
-    /// The file behind `path`; retargeting a link changes the identity.
     pub(super) target: String,
     #[cfg(unix)]
     pub(super) execution_path: String,
