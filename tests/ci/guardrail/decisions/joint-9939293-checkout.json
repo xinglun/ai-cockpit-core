@@ -1,10 +1,13 @@
 {
   "id": "joint-9939293-checkout",
   "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
-  "requirement": "Joint implementation parent 993929338acf67fc56fcdb07799ebeef7ac364f7 tree c42bdf2c8298703a20a9d4f92034d1c8ee764812, baseline 4941bc76260c85b748c7460c10ec269f7bf4b501. Require independent acceptance of all joint-9939293 plans before editing any target. One detached local line. Codex sole writer except Claude owns only documentation_status.rs after independent source review of the held scan and private interfaces. Preserve all owner, phase, source, physical, proof, refusal, cleanup, authorization, timeout, Gate 328 and prePush 161 duties. No new Gate, retirement, permission, baseline change, external execution or publication. No earlier credit. All results not_run. No earlier content receipt or plan signature is imported. The prior 9cad7a55f51a62c87247e075dbe61e5f85ed0073 decision IDs and blobs below identify requirements and failures for independent comparison only. Retain all their substantive obligations on this new line, not their parents, process status, retired proposals or outcome claims. Exact output blobs below are newly proposed, with parent age and authorizations independently verified. Stop on any unplanned difference. Run original structure, policy, budget, bindings, SSOT, dependency, fmt, strict compile and selected regressions, all corresponding registered positive and designated negative proof phases and actual physical obligations on the final fixed tree. Keep native host, cross-compile, container, diagnostic, Formal and Release facts separate. Reconfirm the 8 open targets together with no individual advance acceptance. Do not merge a sibling chain.\nOnly the two Windows candidate checkout sites, never workflow tools or credentials. Preserve the complete other-platform configuration, event, SHA, fetch, runner, identity and command sequence. No Reader edits.\n.github/workflows/ci.yml e162fd2cd92c606752ed0fe2c0da270057fc0b79 -> review exact resulting bytes after scoped implementation\n.github/workflows/verification-native-components.yml d9ade5c0b8bab32b4d5dba8100fcaac2689e6a75 -> review exact resulting bytes after scoped implementation",
+  "requirement": "Joint implementation parent 993929338acf67fc56fcdb07799ebeef7ac364f7 tree c42bdf2c8298703a20a9d4f92034d1c8ee764812, baseline 4941bc76260c85b748c7460c10ec269f7bf4b501. Require independent acceptance of all joint-9939293 plans before editing any target. One detached local line. Codex sole writer except Claude owns only documentation_status.rs after independent source review of the held scan and private interfaces. Preserve all owner, phase, source, physical, proof, refusal, cleanup, authorization, timeout, Gate 328 and prePush 161 duties. No new Gate, retirement, permission, baseline change, external execution or publication. No earlier credit. All results not_run. No earlier content receipt or plan signature is imported. The prior 9cad7a55f51a62c87247e075dbe61e5f85ed0073 decision IDs and blobs below identify requirements and failures for independent comparison only. Retain all their substantive obligations on this new line, not their parents, process status, retired proposals or outcome claims. Exact output blobs below are newly proposed, with parent age and authorizations independently verified. Stop on any unplanned difference. Run original structure, policy, budget, bindings, SSOT, dependency, fmt, strict compile and selected regressions, all corresponding registered positive and designated negative proof phases and actual physical obligations on the final fixed tree. Keep native host, cross-compile, container, diagnostic, Formal and Release facts separate. Reconfirm the 8 open targets together with no individual advance acceptance. Do not merge a sibling chain.\nOnly the two Windows candidate checkout sites, never workflow tools or credentials. Preserve the complete other-platform configuration, event, SHA, fetch, runner, identity and command sequence. No Reader edits.\n.github/workflows/ci.yml e162fd2cd92c606752ed0fe2c0da270057fc0b79 -> review exact resulting bytes after scoped implementation\n.github/workflows/verification-native-components.yml d9ade5c0b8bab32b4d5dba8100fcaac2689e6a75 -> review exact resulting bytes after scoped implementation\nProspective revision from 770ad624bbd4a6a6cd52741b1c0df614d227d145 only, before any affected target changes. Retain all earlier obligations and negative results, including f4ad815781d959a39dbd0b7f3c24cb4562f510ac. Independent plan receipt before implementation, then independent final review on the new fixed tree. No retrospective credit, new permissions, Gate changes, new runner or extra selection. Retain all five native platform requirements. Final configuration inventory regenerated once after source, decisions and execution inventory are fixed.\nKeep both exact Windows checkout proposals as reviewed inputs. The only additional scope is their strict existing workflow validation, named-path test wiring and the original execution inventory.\n.github/workflows/ci.yml e162fd2cd92c606752ed0fe2c0da270057fc0b79 -> bc50c6410f9c63679d18946884b73ecd2bf01f73\n.github/workflows/verification-native-components.yml d9ade5c0b8bab32b4d5dba8100fcaac2689e6a75 -> 267a2187514b95b7fb0d30ff2972afd3b9439876\ncrates/cockpit-verification/src/workflow_structure.rs 57fafb941b7a35d213e0fee3d61211b8a84b14fb -> review exact result before content acceptance\ncrates/cockpit-verification/src/workflow_structure/cargo_lock_regressions.rs ff9c06632ca51aa806a0030172ec4b0392b59c9e -> review exact result before content acceptance\ntests/ci/workflow-execution-inventory.json 172c18d899a8934706cb467109aba55424f803af -> review exact result before content acceptance",
   "paths": [
     ".github/workflows/ci.yml",
-    ".github/workflows/verification-native-components.yml"
+    ".github/workflows/verification-native-components.yml",
+    "crates/cockpit-verification/src/workflow_structure.rs",
+    "crates/cockpit-verification/src/workflow_structure/cargo_lock_regressions.rs",
+    "tests/ci/workflow-execution-inventory.json"
   ],
   "obligations": [
     {
@@ -24,12 +27,34 @@
         "tests/ci/gate-plan-artifact/src/windows_native_runner.rs",
         "crates/cockpit-verification/src/documentation_reader.rs"
       ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Only the exact two registered candidate checkout locations in the named workflow validator may match. Bind file kind and path, job, host and eligibility, order, pinned action, revision, full fetch, credentials disabled, all three checkout environment pairs and the immediately following unique local command. Preserve the Release-only rule separately. Do not permit other commands, paths, shell, environment or directory overrides, duplicate, displaced, unnamed or ambiguous matches. Preserve all owner and tested revision checks and the original strict direct launch rules.",
+      "evidence": [
+        "crates/cockpit-verification/src/workflow_structure.rs",
+        "crates/cockpit-verification/src/workflow_launch.rs",
+        "crates/cockpit-verification/src/workflow_structure/independent_release_native.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Use original workflow_execution_digests only. Match each original job step to its actual command context, preserve lane and evidence assignment by identity. Review the three additional entries and 31 changed positions against the actual source. All other entries must be byte identical. Do not replace the inventory comparison or suppress findings. Require the original candidate preflight, profile projection and execution inventory checks.",
+      "evidence": [
+        "tests/ci/workflow-execution-inventory.json",
+        "crates/cockpit-verification/src/workflow_structure/execution_inventory.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/workflow_projection.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "For actual checked-in CI positive and unchanged Cargo lock mutation tests provide the real path via the existing named API. Preserve all original assertions including rejection of unlocked commands and no-path refusal. Exercise CI and diagnostic positives and scoped refusal cases, source policy, execution inventory, SSOT projection, strict Clippy and original repository, CLI and revision tests. Recheck exact original Release behavior, native receipt and cleanup. No substitute for hosted observations.",
+      "evidence": [
+        "crates/cockpit-verification/src/workflow_structure.rs",
+        "crates/cockpit-verification/src/workflow_structure/cargo_lock_regressions.rs",
+        "crates/cockpit-verification/src/workflow_launch.rs",
+        "crates/cockpit-verification/tests/ssot_projection_boundary.rs"
+      ]
     }
-  ],
-  "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T16:26:49+09:00",
-    "independentOfImplementer": true,
-    "contentDigest": "0e78d6918a98f9db06c57ae1b7f3a3ab3e59d2ea1a6cbc049b729412108221e3",
-    "report": "tests/ci/guardrail/reviews/joint-9939293-independent-plan-3e69bafb.md"
-  }
+  ]
 }
