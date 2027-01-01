@@ -103,10 +103,15 @@
       ]
     }
   ],
+  "planRevision": "e3d2aca592776409e1c2fddef31a58a5cdf62946",
+  "contents": {
+    "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs": "100644 c17d68f9c3531550fa2a3385f29c2f00343fe1fc",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs": "100644 8da0566a4dd4d841c8ca59303ae6876aa24f290b"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T16:26:49+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T17:30:32+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "ec2ed43fda4b8135eaf373844350262187a45ea32591bbb4d7dd49720d2f3c83",
-    "report": "tests/ci/guardrail/reviews/joint-9939293-independent-plan-3e69bafb.md"
+    "contentDigest": "d4cf86c5ebb9d549ad4cba72005100a0a377390e076210fc93d3dd46bd8511ee",
+    "report": "tests/ci/guardrail/reviews/joint-9939293-registration-and-execution-inventory-independent-content-ee14cef7.md"
   }
 }
