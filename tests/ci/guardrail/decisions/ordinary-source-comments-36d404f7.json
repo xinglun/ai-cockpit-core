@@ -29,7 +29,7 @@
         "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
         "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_ci_proofs.rs",
         "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
-        "tests/ci/repository_gate_manifest.json"
+        "crates/cockpit-verification/src/gate_plan.rs"
       ]
     },
     {
