@@ -31,10 +31,18 @@
       ]
     }
   ],
+  "planRevision": "b84d596b9333101d29f8dcd8c6036d0fa62eb94e",
+  "contents": {
+    "crates/cockpit-cli/src/release_plan_resolution/cold_source.rs": "100644 7370f876eb8d3073b50665da0df5dd965beb8642",
+    "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs": "100644 35e5c9ec7de920f20652e0f7c1e89a0785e1ed1d",
+    "crates/cockpit-verification/src/documentation_reader.rs": "100644 c5915f54f9575e9bc741fe47bd1869a634302b91",
+    "crates/cockpit-verification/src/documentation_reader/markdown_inventory.rs": "100644 b2ed5fee7874e61f6da81111b7998c7da0f0423c",
+    "CONTRIBUTING.md": "100644 0575dfa7483182f45caf3f81d992bebda0feb9a9"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T13:55:37+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T14:10:15+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "632126f981667944b85fff0efa061806e694df12bc715ee3f1510542683c6e12",
-    "report": "tests/ci/guardrail/reviews/source-explanations-three-batches-independent-plan-d86dca0e.md"
+    "contentDigest": "c21a3553e0ce67cedd06c40edc82bdc327369be5270023560e43a7db84a5290b",
+    "report": "tests/ci/guardrail/reviews/source-explanations-readback-reader-independent-content-f65327f0.md"
   }
 }
