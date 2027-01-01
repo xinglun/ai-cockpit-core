@@ -714,6 +714,16 @@ static CAPABILITY_SHOW_PARAMETERS: &[InterfaceParameterSpec] = &[
         aliases: &[],
         description: CAPABILITY_SHOW_LANGUAGE_DESCRIPTION,
     },
+    InterfaceParameterSpec {
+        canonical_name: "document",
+        name: "document",
+        wire_type: "enum",
+        required: false,
+        default: None,
+        enum_values: &["first-start"],
+        aliases: &[],
+        description: "Read the public first-start procedure. Pass document alone.",
+    },
 ];
 
 pub fn work_item_outcome_interface_specs(

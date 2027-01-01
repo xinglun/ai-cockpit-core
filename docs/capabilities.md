@@ -343,7 +343,7 @@ Start the server with an explicit repository binding:
 ai-cockpit mcp --repo /path/to/repository
 ```
 
-The server exposes these 18 tools: `status`, `work_item_get`, `work_item_outcome`, `work_item_status`, `work_item_validate`,
+Examples include `status`, `work_item_get`, `work_item_outcome`, `work_item_status`, `work_item_validate`,
 `work_item_list`, `blockers`, `safe_actions`, `knowledge_query`, `evidence_get`,
 `delegated_evidence_list`, `repository_observe`, `capability_show`, `preflight`,
 `work_item_controls`, `work_item_recover`, `verify`, and `work_item_parallel`. Use `tools/list` to inspect the
@@ -370,6 +370,9 @@ unknowns, evidence, structured human decisions when valid, and next action.
 MCP does not translate Contract source text or invent a human decision.
 The human-facing projection is a presentation layer over validated OutcomeV2;
 it is not a governance authority.
+
+For the first-start procedure, call `capability_show` with only `{"document":"first-start"}`.
+Use only tools listed by `tools/list` and authorized for this connection. Other operations require another authorized channel or a person.
 
 For the Outcome interface discovery trial, `capability show --repo <path>
 --surface work-item-outcome` (or `capability_show` with the same `surface`)
