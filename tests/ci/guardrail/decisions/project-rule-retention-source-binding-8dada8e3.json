@@ -40,10 +40,15 @@
       ]
     }
   ],
+  "planRevision": "383f8b95c89c2290174c059711504435f1cd4c78",
+  "contents": {
+    "crates/cockpit-core/src/governance/project_rule_draft.rs": "100644 b1bc035232e4b2f5d1c87fb9950825cac44e7c27",
+    "crates/cockpit-verification/src/bin/projection_boundary/object_selector_binding.rs": "100644 3eeaa3b5ed86e125a709d6da525540a497219944"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T14:36:20+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T14:48:47+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "0366274bc20c187f156484659526516dd088940c06c039d3cd38503bc9c0de08",
-    "report": "tests/ci/guardrail/reviews/project-rule-retention-binding-independent-plan-78c4c393.md"
+    "contentDigest": "e247406a952a9ccd6f5de1e689ae23a2cafc8ee0bd4649df5541b2c6cf7ea5e4",
+    "report": "tests/ci/guardrail/reviews/project-rule-retention-binding-independent-content-04d68a45.md"
   }
 }
