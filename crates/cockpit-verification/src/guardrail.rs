@@ -131,6 +131,32 @@ pub struct Obligation {
 pub struct GateEntry {
     pub id: String,
     pub registration_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention: Option<RetentionEvidence>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RetentionEvidence {
+    obligation_id: String,
+    subject: String,
+    fact: String,
+    territory: Territory,
+    evidence_path: String,
+    evidence_digest: String,
+    ordinary_coverage_reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    native_observation: Option<crate::gate_plan::NativeEvidenceRequirement>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GateRetention {
+    Reviewed,
+    LegacyDutyUnresolved,
+    UnconfirmedEvidence,
+    ConflictingEvidence,
+    DuplicateObservation,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -226,6 +252,9 @@ pub struct Report {
     pub toolchain_digest: Option<String>,
     pub changed_sources: usize,
     pub frozen_gates: usize,
+    pub gate_retention: BTreeMap<String, GateRetention>,
+    pub formal_gate_set_minimal: bool,
+    pub pre_push_regression_necessity_assessed: bool,
     pub ledger: BTreeMap<LedgerClass, usize>,
     pub admitted_gates: Vec<String>,
     pub retired_gates: Vec<String>,
@@ -785,6 +814,21 @@ fn observes_input(row: &Value, claim: &Responsibility) -> bool {
         }
 }
 
+fn gate_obligation_unique(
+    gates: &BTreeMap<String, Value>,
+    id: &str,
+    row: &Value,
+    claim: &Responsibility,
+) -> bool {
+    let selection = Selection::of(&row["command"]);
+    gates.iter().all(|(other, candidate)| {
+        other == id
+            || (Selection::of(&candidate["command"]) != selection
+                && candidate["responsibility"]["obligationId"].as_str()
+                    != Some(claim.obligation_id.as_str()))
+    })
+}
+
 fn gate_rows(git: &Git<'_>, revision: &str) -> Result<BTreeMap<String, Value>, String> {
     let manifest: Value = serde_json::from_slice(&blob(git, revision, MANIFEST)?)
         .map_err(|error| format!("invalid gate manifest at {revision}: {error}"))?;
@@ -811,6 +855,123 @@ fn all_decisions(git: &Git<'_>, head: &str) -> Result<Vec<Decision>, String> {
         all.push(decision);
     }
     Ok(all)
+}
+
+fn checker_source(path: &str) -> bool {
+    path.starts_with("crates/cockpit-verification/src/guardrail")
+        || path.starts_with("crates/cockpit-verification/src/gate_admission")
+        || path == "crates/cockpit-verification/src/bin/cockpit-guardrail.rs"
+}
+
+fn retention_input_matches(row: &Value, evidence: &RetentionEvidence) -> bool {
+    match (evidence.territory, &evidence.native_observation) {
+        (Territory::PhysicalWitness, Some(observation)) => {
+            !observation.reason.trim().is_empty()
+                && row["nativeEvidence"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|entry| {
+                        serde_json::from_value::<crate::gate_plan::NativeEvidenceRequirement>(
+                            entry.clone(),
+                        )
+                        .is_ok_and(|registered| registered == *observation)
+                    })
+        }
+        (Territory::TcbStructure, None) => row["impactInputs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|pattern| wildcard_match(pattern, &evidence.evidence_path)),
+        _ => false,
+    }
+}
+
+fn check_gate_retention<'a>(
+    git: &Git<'_>,
+    head: &str,
+    tree: &Tree,
+    gates: &BTreeMap<String, Value>,
+    planned: impl Iterator<Item = &'a Decision>,
+) -> BTreeMap<String, GateRetention> {
+    let regular = |path: &str| {
+        tree.get(path)
+            .is_some_and(|entry| entry.starts_with("100644 ") || entry.starts_with("100755 "))
+    };
+    let eligible = planned
+        .filter(|decision| {
+            decision.acceptance.as_ref().is_some_and(|acceptance| {
+                acceptance.report.starts_with("tests/ci/guardrail/reviews/")
+                    && regular(&acceptance.report)
+                    && blob(git, head, &acceptance.report)
+                        .is_ok_and(|bytes| bytes.iter().any(|byte| !byte.is_ascii_whitespace()))
+            }) && !decision.paths.is_empty()
+                && decision.paths.iter().all(|path| {
+                    !checker_source(path)
+                        && decision.contents.get(path) == Some(&tree.get(path).cloned())
+                })
+        })
+        .flat_map(|decision| &decision.gates)
+        .filter_map(|gate| gate.retention.as_ref().map(|evidence| (gate, evidence)))
+        .fold(
+            BTreeMap::<&str, Vec<_>>::new(),
+            |mut entries, (gate, evidence)| {
+                entries.entry(&gate.id).or_default().push((gate, evidence));
+                entries
+            },
+        );
+
+    let mut assessment = BTreeMap::new();
+    let mut observations = BTreeMap::<(&str, &str), Vec<&str>>::new();
+    for (id, row) in gates {
+        let result = match serde_json::from_value::<Responsibility>(row["responsibility"].clone()) {
+            Err(_) => GateRetention::LegacyDutyUnresolved,
+            Ok(claim) => {
+                let matching: Vec<_> = eligible
+                    .get(id.as_str())
+                    .into_iter()
+                    .flatten()
+                    .filter(|(gate, _)| gate.registration_digest == registration_digest(row))
+                    .collect();
+                match matching.as_slice() {
+                    [(_, evidence)]
+                        if !claim.obligation_id.trim().is_empty()
+                            && claim
+                                .admitted(gate_obligation_unique(gates, id, row, &claim), true)
+                            && observes_input(row, &claim)
+                            && evidence.obligation_id == claim.obligation_id
+                            && evidence.subject == claim.subject
+                            && evidence.territory == claim.territory
+                            && retention_input_matches(row, evidence)
+                            && !evidence.fact.trim().is_empty()
+                            && !evidence.ordinary_coverage_reason.trim().is_empty()
+                            && !checker_source(&evidence.evidence_path)
+                            && !evidence.evidence_path.starts_with("tests/ci/guardrail/")
+                            && regular(&evidence.evidence_path)
+                            && blob(git, head, &evidence.evidence_path).is_ok_and(|bytes| {
+                                !bytes.is_empty() && digest(&bytes) == evidence.evidence_digest
+                            }) =>
+                    {
+                        observations
+                            .entry((evidence.subject.trim(), evidence.fact.trim()))
+                            .or_default()
+                            .push(id);
+                        GateRetention::Reviewed
+                    }
+                    [_, _, ..] => GateRetention::ConflictingEvidence,
+                    _ => GateRetention::UnconfirmedEvidence,
+                }
+            }
+        };
+        assessment.insert(id.clone(), result);
+    }
+    for ids in observations.into_values().filter(|ids| ids.len() > 1) {
+        for id in ids {
+            assessment.insert(id.to_owned(), GateRetention::DuplicateObservation);
+        }
+    }
+    assessment
 }
 
 pub fn evaluate(git: &Git<'_>, head: &str, releasing: bool) -> Result<Report, String> {
@@ -1063,12 +1224,7 @@ fn judge(
             ));
             continue;
         }
-        let unique = after.iter().all(|(other, candidate)| {
-            other == id
-                || (Selection::of(&candidate["command"]) != Selection::of(&row["command"])
-                    && candidate["responsibility"]["obligationId"].as_str()
-                        != Some(claim.obligation_id.as_str()))
-        });
+        let unique = gate_obligation_unique(&after, id, row, &claim);
         let registration = registration_digest(row);
         let approved = accepted_decisions().any(|decision| {
             decision
@@ -1122,6 +1278,22 @@ fn judge(
         }
     }
 
+    let gate_retention = check_gate_retention(
+        git,
+        head,
+        &after_tree,
+        &after,
+        decisions
+            .iter()
+            .zip(&planned)
+            .filter_map(|(decision, planned)| planned.then_some(decision)),
+    );
+    let formal_gate_set_minimal = violations.is_empty()
+        && !gate_retention.is_empty()
+        && gate_retention
+            .values()
+            .all(|status| *status == GateRetention::Reviewed);
+
     Ok(Report {
         baseline: baseline.revision.clone(),
         head: head.to_owned(),
@@ -1133,6 +1305,9 @@ fn judge(
             .map(|bytes| digest(&bytes)),
         changed_sources: sources.len(),
         frozen_gates,
+        gate_retention,
+        formal_gate_set_minimal,
+        pre_push_regression_necessity_assessed: false,
         ledger,
         admitted_gates,
         retired_gates,
