@@ -56,5 +56,10 @@
       ]
     }
   ],
-  "acceptance": null
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI joint plan review), 2027-01-01T16:30:27+00:00",
+    "independentOfImplementer": true,
+    "contentDigest": "e0be75c41712912ada99ee12914429647fd826b2069c2f3af2544145650e52cb",
+    "report": "tests/ci/guardrail/reviews/linear-runtime-scheduling-independent-plan-731d28f8.md"
+  }
 }
