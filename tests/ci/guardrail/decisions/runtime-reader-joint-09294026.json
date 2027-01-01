@@ -1,0 +1,60 @@
+{
+  "id": "runtime-reader-joint-09294026",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "paths": [
+    "Cargo.lock",
+    "crates/cockpit-cli/Cargo.toml",
+    "crates/cockpit-cli/src/repository_precheck.rs",
+    "crates/cockpit-cli/src/repository_precheck/runtime_budget.rs",
+    "crates/cockpit-verification/Cargo.toml",
+    "crates/cockpit-verification/src/documentation_budget.rs",
+    "crates/cockpit-verification/src/documentation_budget/scoped_presence.rs",
+    "crates/cockpit-verification/src/documentation_reader.rs",
+    "crates/cockpit-verification/src/documentation_reader/scoped_read.rs"
+  ],
+  "requirement": "Corrected joint advance Decision on exact parent 7ae76945d84fdd3a8c0f0b264d4c394412ca8da4, tree fad559e63b0f2d3c0987b2db682c3310939c76a2. The unchanged source anchor is 0929402607be323ea7506edb14f59bfa6daca697, tree 185682c9af0e94035a287707f438789a25fcad93, with formal baseline 4941bc76260c85b748c7460c10ec269f7bf4b501. Nine targets only. Require independent same-chain plan acceptance before any source edit. Protect the existing worktrees, histories, refs, and evidence. No public update or change to policy, workflow, Gate, trust, or permissions.\n\nThe unchanged source anchor 09294026 is the direct parent of 4053ca27a03f3f1eacc58f4f75840de17faf837c. None of these nine targets was first changed between the formal baseline and this parent. Required baseline and final modes and blobs, in path order:\nCargo.lock | 100644 1ccc29eab8c6397bffa02189d1e2830f2ad6c8b1 -> 100644 91d64bfd22a5770e1fd81e76a320b46c22077607\ncrates/cockpit-cli/Cargo.toml | 100644 5552173213807ee305c5bbaf966713dcc783ca4e -> 100644 cd1f65b39539a1e9140038a2fbcbb547a3b8860c\ncrates/cockpit-cli/src/repository_precheck.rs | 100644 8da93672935d839c4ff1fea1c476e254c448c31f -> 100644 3b59e31e9b9af7ceb21ed236afa15748e2ec16cc\ncrates/cockpit-cli/src/repository_precheck/runtime_budget.rs | absent -> 100644 13d5dc4094f4167f0050d095645213951b873952\ncrates/cockpit-verification/Cargo.toml | 100644 59e4f277c4a4443975314525e6fae0ed294c2cd0 -> 100644 d6a6a0fc88d88b4e48f92042d3abfc7223107718\ncrates/cockpit-verification/src/documentation_budget.rs | 100644 ddc07127703be1ef6f896a36a89b1c823c584628 -> 100644 7021b8cb41e0dd44fb18336837aa0e675aa28822\ncrates/cockpit-verification/src/documentation_budget/scoped_presence.rs | absent -> 100644 d5628e1fb8df05f784395526affcb0a0cb5b4aa9\ncrates/cockpit-verification/src/documentation_reader.rs | 100644 810f92572f773738c5493ec6f53b6a8fc72c2da3 -> 100644 c68ebad1327b3589956a262c508056c85858e09d\ncrates/cockpit-verification/src/documentation_reader/scoped_read.rs | absent -> 100644 dda73e939a06dd2ccda2c9ff7ddd7a2e7a5319db\n\nThe exact carry reference for the current line is 6b2ac8312fdec1be7814a0f9f8ad931523da0f70, tree ac8347ef0d1fa08a9ebece3498bc9a53629082c2. Anchor the 34 linear source and review positions by SHA-256 of git rev-list --reverse over the range from the unchanged source anchor 09294026 to the carry reference: 93f9251c4c1b1858f9e2f56edbb0b0b4dc13400c8d3faedc25833a28a17b2951. The same range's git diff --raw --no-abbrev covers 165 paths, digest 6259f8a466e71d933ce2113c1c7e795a2950571ee92e03058b5b4e369f05c6ce. The exact 129 paths outside tests/ci/guardrail/{decisions,reviews} have digest be58a05d54de4180ed7190e3a9699626e5fa9b7050e095a31c3d47158addb641. The 36 decision/review path differences have digest e48bdfe6d7a96f249358239e7c028d390f5298c969cc57935b0e05acf6b3dcf9 and identify the original independent records only. Preserve every non-target source mode and blob, every outstanding duty, and all existing receipts on their original chain. Obtain independent confirmation of ordered source carry and which approval/receipt bindings require fresh prospective review before touching those paths. No sibling merge with an earlier target edit, no retroactive approval, no copying or rewriting review identity or treating existing receipt records as fresh authorization. Verify the resulting net source against the fixed carry reference plus exactly the nine target objects. Stop on a different target, order, mode, blob, receipt scope, or necessary inventory change.\n\nThe Runtime source reference is 36b326b9ba3ec1577c709dd5aebf68697363dd24, tree cf4bf5cb0d1550be25ad752c971ce9e74c21c10c. Preserve the full scopes and named obligations of runtime-budget-boundary-9939293.json (f845d645a294dcc6e39299eb91db931c23f02b3c), runtime-budget-consumer-b161342.json (f70b0031cb7bbc089f94d9c2635afc18b2a8a593), and runtime-scoped-read-windows-3535103.json (3d53663fe39d387e2a31007493ab79ff33430833). Eight final blobs equal that reference. The formal planning preimage is 810f92572f773738c5493ec6f53b6a8fc72c2da3. After the authorized carry, the later current Reader reference c5915f54f9575e9bc741fe47bd1869a634302b91 supplies including the Git/cold package, role assignment, and documentation/structural evidence behavior. On that file add only the original private scoped_read module declaration, with cfg(any(unix, all(windows, test))), after rule_authority. Retain the accepted Reader phase and declaration conflict resolution order. The old Windows compile failure, original Runtime 20/20, current Reader evidence and scoped receipts stay with their actual identities.\n\nCodex is sole writer for all nine paths on this dedicated successor, including the single documentation_budget.rs consumer. The review role stays independent. First bind the existing Unix dependency and exact lock delta, the current Reader and private scoped reader/presence adapters, and the private CLI holder. Freeze and independently inspect the actual interface before wiring the consumer. Then connect only documentation_budget.rs and obtain independent review of actual consumer source. Last connect the existing Unix CLI dispatch and freeze the whole result. Keep original early checks, first error and exit precedence, deadline, absence and unknown distinctions, read-set bytes and limits, normal and cold Git/index/archive checks and existing non-Unix routes. One already validated directory held by the existing caller, borrowed within its lifetime. Retain before/after identity checks and fail closed on uncertainty. No new entry point, authority, diagnostic suppression, fallback after a failed scoped operation, or changes to scope or underlying business rules.\n\nAfter the source reviews, run one combined fixed-tree verification with project Rust 1.100.1. Retain the named original scoped Reader and presence six/four witnesses, the scoped budget and first-error cases, original CLI Runtime policy/native/dispatch and Git query/order regressions, existing cold package and Reader roles, line endings, fmt, strict lint, dependency direction, source policy and size budgets, exact SSOT/inventory readback and guardrail. Preserve the original five registered proof roots and all designated phases with their original assertion and source bindings. Preserve actual native Linux, macOS and Windows duties (including the original strict Windows path), Windows cross-checks as distinct compilation evidence, and Formal/Release as distinct hosted obligations. No old test, content or physical result transfers. All new verification and implementation not_run.\n\nThis corrects the unaccepted e9d29750 without importing it as an ancestor or changing its record. Preserve accepted checkout/workspace supplements at d12882c6 and their original exact scope. Only the independently accepted companion runtime-scheduling-shared-d12882c6 can permit the scoped registration or generated inventory delta beyond the nine Runtime paths and unchanged source carry. The two Decisions need one exact independent joint receipt before implementation.",
+  "obligations": [
+    {
+      "kind": "permit_type",
+      "reason": "Independently inspect the actual private holder, borrowed directory and original validation lifetime and identity before wiring. Preserve scope and existing ownership. Source anchors only until implemented.",
+      "evidence": [
+        "crates/cockpit-cli/src/repository_precheck/runtime_budget.rs",
+        "crates/cockpit-verification/src/documentation_budget.rs",
+        "crates/cockpit-verification/src/documentation_reader/scoped_read.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify both real source-stage reviews, actual custody and read-only callers, precise old and new modes/blobs, exact source carry and earlier receipt bindings, strict platform compilation and explicit fixed-tree Reader/Runtime correspondence.",
+      "evidence": [
+        "crates/cockpit-cli/src/repository_precheck.rs",
+        "crates/cockpit-verification/src/documentation_budget.rs",
+        "crates/cockpit-verification/src/documentation_reader.rs",
+        "crates/cockpit-cli/src/release_plan_resolution/cold_source.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Preserve original ordinary/native duties, exact actual read and budget/error precedence, path/identity evidence, unchanged cold path and target scope. Report each host and actual source independently. No current witness on the successor.",
+      "evidence": [
+        "crates/cockpit-verification/tests/runtime_budget_observations.rs",
+        "crates/cockpit-cli/tests/repository_precheck_native.rs",
+        "crates/cockpit-cli/tests/repository_precheck_dispatch.rs",
+        "crates/cockpit-cli/tests/repository_prechecks_regression.rs",
+        "crates/cockpit-verification/src/documentation_reader/scoped_read.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "On the bound result retain all five registered original roots, all positive and all designated negative stages and exact registered production inputs. Pure proofs do not witness OS identity.",
+      "evidence": [
+        "crates/cockpit-cli/tests/formal/parallel_candidate_impact_report.rs",
+        "crates/cockpit-verification/tests/formal/windows_repository_shard_receipt.rs",
+        "crates/cockpit-verification/tests/formal/release_version_route.rs",
+        "crates/cockpit-agent/tests/formal/outcome_host_io.rs",
+        "crates/cockpit-repository/tests/formal/logical_retirement_verification.rs"
+      ]
+    }
+  ],
+  "acceptance": null
+}
