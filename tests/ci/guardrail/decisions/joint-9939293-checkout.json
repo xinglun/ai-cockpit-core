@@ -41,9 +41,8 @@
     },
     {
       "kind": "tcb_structure",
-      "reason": "Use original workflow_execution_digests only. Match each original job step to its actual command context, preserve lane and evidence assignment by identity. Review the three additional entries and 31 changed positions against the actual source. All other entries must be byte identical. Do not replace the inventory comparison or suppress findings. Require the original candidate preflight, profile projection and execution inventory checks.",
+      "reason": "Use original workflow_execution_digests only. Match each original job step to its actual command context, preserve lane and evidence assignment by identity. For the Windows checkout change alone, verify three additions and 31 changed positions against source, with every other entry byte identical. Separately compare that Windows-only output to the combined result with the same generator. Reconcile the actual Linux budget delta for every run-component step, including its job_context and step timeout. Preserve every step identity, command, lane and evidence assignment and all other jobs byte for byte. Reject missing, extra or unrelated changes. Do not replace the inventory comparison or suppress findings. Require the original candidate preflight, profile projection and execution inventory checks.",
       "evidence": [
-        "tests/ci/workflow-execution-inventory.json",
         "crates/cockpit-verification/src/workflow_structure/execution_inventory.rs",
         "crates/cockpit-verification/src/bin/projection_boundary/workflow_projection.rs"
       ]
