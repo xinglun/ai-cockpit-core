@@ -1,0 +1,29 @@
+{
+  "id": "joint-9939293-checkout",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Joint implementation parent 993929338acf67fc56fcdb07799ebeef7ac364f7 tree c42bdf2c8298703a20a9d4f92034d1c8ee764812, baseline 4941bc76260c85b748c7460c10ec269f7bf4b501. Require independent acceptance of all joint-9939293 plans before editing any target. One detached local line. Codex sole writer except Claude owns only documentation_status.rs after independent source review of the held scan and private interfaces. Preserve all owner, phase, source, physical, proof, refusal, cleanup, authorization, timeout, Gate 328 and prePush 161 duties. No new Gate, retirement, permission, baseline change, external execution or publication. No earlier credit. All results not_run. No earlier content receipt or plan signature is imported. The prior 9cad7a55f51a62c87247e075dbe61e5f85ed0073 decision IDs and blobs below identify requirements and failures for independent comparison only. Retain all their substantive obligations on this new line, not their parents, process status, retired proposals or outcome claims. Exact output blobs below are newly proposed, with parent age and authorizations independently verified. Stop on any unplanned difference. Run original structure, policy, budget, bindings, SSOT, dependency, fmt, strict compile and selected regressions, all corresponding registered positive and designated negative proof phases and actual physical obligations on the final fixed tree. Keep native host, cross-compile, container, diagnostic, Formal and Release facts separate. Reconfirm the 8 open targets together with no individual advance acceptance. Do not merge a sibling chain.\nOnly the two Windows candidate checkout sites, never workflow tools or credentials. Preserve the complete other-platform configuration, event, SHA, fetch, runner, identity and command sequence. No Reader edits.\n.github/workflows/ci.yml e162fd2cd92c606752ed0fe2c0da270057fc0b79 -> review exact resulting bytes after scoped implementation\n.github/workflows/verification-native-components.yml d9ade5c0b8bab32b4d5dba8100fcaac2689e6a75 -> review exact resulting bytes after scoped implementation",
+  "paths": [
+    ".github/workflows/ci.yml",
+    ".github/workflows/verification-native-components.yml"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Reuse release.yml checkout semantics only for Windows candidate: GIT_CONFIG_COUNT=1, GIT_CONFIG_KEY_0=core.autocrlf, GIT_CONFIG_VALUE_0=false and repository-local false after eligible checkout. Preserve all request refusals, credentials, concurrency and cleanup. No global config. Run workflow structure and exact revision binding checks.",
+      "evidence": [
+        "crates/cockpit-verification/src/workflow_structure.rs",
+        "tests/ci/gate-plan-artifact/src/windows_native_runner.rs",
+        "crates/cockpit-verification/src/documentation_reader.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "CRLF is an unconfirmed hypothesis. Before Reader, independently compare the four original reviewed documents against their reviewed tree, HEAD blob, stage-0 index and unfiltered Windows working bytes, modes and original projection. Preserve exact role and unknown rejection, raw mismatch and actual Reader outcome. All five hosts and actual Formal/Release remain pending.",
+      "evidence": [
+        "crates/cockpit-verification/src/workflow_structure.rs",
+        "tests/ci/gate-plan-artifact/src/windows_native_runner.rs",
+        "crates/cockpit-verification/src/documentation_reader.rs"
+      ]
+    }
+  ]
+}

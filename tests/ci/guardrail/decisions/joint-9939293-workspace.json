@@ -1,0 +1,70 @@
+{
+  "id": "joint-9939293-workspace",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Joint implementation parent 993929338acf67fc56fcdb07799ebeef7ac364f7 tree c42bdf2c8298703a20a9d4f92034d1c8ee764812, baseline 4941bc76260c85b748c7460c10ec269f7bf4b501. Require independent acceptance of all joint-9939293 plans before editing any target. One detached local line. Codex sole writer except Claude owns only documentation_status.rs after independent source review of the held scan and private interfaces. Preserve all owner, phase, source, physical, proof, refusal, cleanup, authorization, timeout, Gate 328 and prePush 161 duties. No new Gate, retirement, permission, baseline change, external execution or publication. No earlier credit. All results not_run. No earlier content receipt or plan signature is imported. The prior 9cad7a55f51a62c87247e075dbe61e5f85ed0073 decision IDs and blobs below identify requirements and failures for independent comparison only. Retain all their substantive obligations on this new line, not their parents, process status, retired proposals or outcome claims. Exact output blobs below are newly proposed, with parent age and authorizations independently verified. Stop on any unplanned difference. Run original structure, policy, budget, bindings, SSOT, dependency, fmt, strict compile and selected regressions, all corresponding registered positive and designated negative proof phases and actual physical obligations on the final fixed tree. Keep native host, cross-compile, container, diagnostic, Formal and Release facts separate. Reconfirm the 8 open targets together with no individual advance acceptance. Do not merge a sibling chain.\nRetain original registered-command equality, exact base and first successfully emitted failure observation. Amend only existing partition mapping, group identity, report attribution, bounded name observations and their existing module tests. Preserve all baseline checks and the current 900 and shared 2700 second limits.\n3. Linux workspace 用现有 amendment_partition::groups 与 is_partition 唯一定义。原 owned_failure::valid_id 三段校验不变，仅认可实际注册三组精确第四段，progress 两处共同消费。workspace_package_runner.rs 在现有计划与捕获处提供同源展开，在 diagnostic.rs 对原选中目标与展开的 group、参数、顺序、唯一性、计时、状态和缺失重复逐项核，未选不展开。拆清 JSON 读取和合法形状归因，原失败和清理、日志界限、原 900 / 2700 秒均不改。不得根据 616945ms report_invalid、35263ms 剩余超时猜卡死用例。原 63+1 Contract 与三语账簿全目标同树重验。\n4. 不增加 Gate 或第二选择表。Linux 已有完整 workspace 目标，workspace_package_runner.rs 原 capture/strict warning 入口对实际 cockpit-repository lib 的完整逐名 libtest 成功结果按已有有界通道保留，仅允许身份与实际状态，拒绝截断、歧义或不可信原始文本，绝不重跑已选组。Windows 原 RepositoryRemaining 互斥分片与 roster 及 Mac role_for/libraries-docs 保留，按已有原始结果核名，无法取得逐名就标 not_run。下列 23 名是复核参考，不作为新增运行名单。Unix 两架构 Linux 与 Mac 均核 8+7+8，Windows 仅 7+8，held_attempt_tests 为 all(test, unix)。原 Windows 15 行成功非全作业通过。若现有 capture 不能给出同次可信逐名，须在真实执行器立项并重新审边界，不以 --list、selected、退出码或聚合数替代。原生身份、两遍、首错、链接等须逐一实测。\nci-registered-base-first-error-9939293 0983d54d6e8c9cc7ad64fa623bca88110ce26783 obligations 2\ncrates/cockpit-cli/src/local_repository_gates/hosted.rs 6678a9a732c1d06595efb28cd5fb76bd96b8b2ae -> 81b6ad25b0a0d4185a538628a91790081ebd4652\ncrates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs cacfacbc94a42612a5cb4fdfb04561a81048f189 -> review exact resulting bytes after scoped implementation\ncrates/cockpit-cli/src/native_gate_execution.rs aa7fe2aa8b16ee6bd1d76a512bb3b0410d28511d -> 763243caec761a6faad9b85ef95574f62fe62cc7\ncrates/cockpit-cli/src/repository_precheck/candidate_effects.rs 42eec57be19a1b4df95abe14fbf0f1402cc85bec -> 0b11d6c53c0fc07b7c5ca93df0156f8b1d7b8bbd\ncrates/cockpit-cli/src/workspace_package_runner.rs 278dddc9ab58caa95e91dc2ed4324a06f5544b94 -> review exact resulting bytes after scoped implementation\ncrates/cockpit-cli/src/workspace_package_runner/amendment_partition.rs 8c3ed296371a22f2f008a000da7fdfdca2d9fb1c -> review exact resulting bytes after scoped implementation\ncrates/cockpit-cli/src/workspace_package_runner/owned_failure.rs 22c0df9bdb5676ee00a6a3e45a236232b1dd2a4e -> review exact resulting bytes after scoped implementation",
+  "paths": [
+    "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
+    "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs",
+    "crates/cockpit-cli/src/native_gate_execution.rs",
+    "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
+    "crates/cockpit-cli/src/workspace_package_runner.rs",
+    "crates/cockpit-cli/src/workspace_package_runner/amendment_partition.rs",
+    "crates/cockpit-cli/src/workspace_package_runner/owned_failure.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew ci-registered-base-first-error-9939293 #1 on this tree. Review exact inputs and final sources under original rules. Verify same registered argv across applicable preflight, diagnostic, formal and release execution, original command identity, independent base selection, all impact and proof obligations, 328 Gates and 161 prePush unchanged. Keep required checks for all five hosts. No rule withdrawal. Pending.",
+      "evidence": [
+        "crates/cockpit-cli/src/native_gate_execution.rs",
+        "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs",
+        "crates/cockpit-verification/src/retirement_policy.rs",
+        "crates/cockpit-verification/src/gate_plan.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew ci-registered-base-first-error-9939293 #2 on this tree. On the fixed candidate run locked offline cockpit-cli --bin ai-cockpit tests including source_checks_use_exact_local_command_and_bound_retirement_base, hosted_gate_route_validation_keeps_existing_bindings_and_diagnostics, native_gate_publishes_cleanup_uncertainty_even_without_output_capture and Linux diagnostic_workspace_readout_preserves_stock_failure_and_withholds_raw_content. Exercise matching and drifted arguments, single suffix, unchanged unrelated commands, first versus subsequent failures and unknown exit with no raw output. Run cockpit-verification --test retirement_policy, existing Linux component join identity tests, format, diff, strict Clippy, SSOT, source budget, dependencies, old checker and independent content review. Check applicable registered proofs. Separate actual five-host and formal/release evidence. All not_run.",
+      "evidence": [
+        "crates/cockpit-cli/src/native_gate_execution.rs",
+        "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs",
+        "crates/cockpit-verification/tests/retirement_policy.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/hosted_component_join_tests.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Both Apple architectures in 53096881486/1 failed workspace_workers_bind_test_launch_policy_in_both_schedules. Only its expected TMPDIR differs. Retain complete environment order, both Git settings, clear_environment, dependencies, all arguments and both schedules. On macOS only, use independent expected canonical nonempty RUNNER_TEMP when GITHUB_ACTIONS equals true, otherwise canonical process temp_dir. Use only the prior 87427e78 test hunk as reference. No production temp selection changes or sibling Gate import. Check existing registered test environment and role lifecycle on both native Macs, local fallback and unchanged Linux/Windows. No credit for skipped cleanup.",
+      "evidence": [
+        "crates/cockpit-cli/src/workspace_package_runner.rs",
+        "crates/cockpit-cli/src/native_gate_execution/registered_test_environment.rs",
+        "tests/ci/workflow-tools/mac_parallel.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Use the existing amendment_partition::groups and is_partition only. Keep original 3-part identity validation, extend only to the three defined complete partition IDs. Check normal and progress identity, package, target, arguments, uniqueness, missing, extra, timing, selection and original failure attribution. Preserve incomplete, timeout and cleanup. Exercise original exact, duplicate, foreign, partial, ignored, unselected and invalid report regressions. Never infer a hung case.",
+      "evidence": [
+        "crates/cockpit-cli/src/workspace_package_runner.rs",
+        "crates/cockpit-cli/src/workspace_package_runner/owned_failure.rs",
+        "crates/cockpit-cli/src/workspace_package_runner/amendment_partition.rs",
+        "crates/cockpit-cli/src/workspace_package_runner/progress.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Use actual selected repository library executions, never a second selector or rerun. Bound output to confirmed test identities and observed states. Require complete trustworthy output, no raw child material. Check held_attempt_tests 8 on Unix, projection_read 7 and documentation_status 8 where applicable, plus real identity, first error, two scans and original separate obligations. No count or discovery alone. Preserve missing evidence, unknown and errors. No new schema or roster.",
+      "evidence": [
+        "crates/cockpit-cli/src/workspace_package_runner.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs",
+        "tests/ci/gate-plan-artifact/src/windows_native_runner.rs",
+        "tests/ci/workflow-tools/mac_parallel.rs"
+      ]
+    }
+  ]
+}

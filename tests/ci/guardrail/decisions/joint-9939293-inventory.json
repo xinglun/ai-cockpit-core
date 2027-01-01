@@ -1,0 +1,28 @@
+{
+  "id": "joint-9939293-inventory",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Joint implementation parent 993929338acf67fc56fcdb07799ebeef7ac364f7 tree c42bdf2c8298703a20a9d4f92034d1c8ee764812, baseline 4941bc76260c85b748c7460c10ec269f7bf4b501. Require independent acceptance of all joint-9939293 plans before editing any target. One detached local line. Codex sole writer except Claude owns only documentation_status.rs after independent source review of the held scan and private interfaces. Preserve all owner, phase, source, physical, proof, refusal, cleanup, authorization, timeout, Gate 328 and prePush 161 duties. No new Gate, retirement, permission, baseline change, external execution or publication. No earlier credit. All results not_run. No earlier content receipt or plan signature is imported. The prior 9cad7a55f51a62c87247e075dbe61e5f85ed0073 decision IDs and blobs below identify requirements and failures for independent comparison only. Retain all their substantive obligations on this new line, not their parents, process status, retired proposals or outcome claims. Exact output blobs below are newly proposed, with parent age and authorizations independently verified. Stop on any unplanned difference. Run original structure, policy, budget, bindings, SSOT, dependency, fmt, strict compile and selected regressions, all corresponding registered positive and designated negative proof phases and actual physical obligations on the final fixed tree. Keep native host, cross-compile, container, diagnostic, Formal and Release facts separate. Reconfirm the 8 open targets together with no individual advance acceptance. Do not merge a sibling chain.\nRemove only the single RUNNER_TEMP prose comment at original line 582. No code or test behavior changes. Final single original generator run by Codex after all source and decision inputs are stable. Preserve the old 542 reference records except demonstrable input changes with exact path, family, count, sorted line hash and order comparisons. Include real decision inputs only, no copied history or hardcoded totals. Verify SSOT again after review.\n5. 生成库存由 Codex 在全部源、计划、三语与测试字节固定后用原生成器一次完成。native_local_gate_dispatch.rs 只删 582，原行族 7→6。ci/verification-native Git 行族原 46/23，若新增三行及本地配置一行预计 50/27。旧新增平台条目属于旧 windows-mirror-parent-b9239d7f.json 而非直接 Rust 文件，禁止复制该旧记录。重新核新决定路径和全部匹配字段，原 542 项按适用变更逐项对照，不预设总数。生成后验证原 SSOT、依赖、源策略、Reader、真实归档、预算、格式与绑定，原检查器、328/161、具体拒绝、证明和真实五宿主一次同树集中验收。正式 impact、Release 全量及诊断独立，保持唯一正式路线。\nwindows-projection-inventory-b9239d7f 367da8832b62fb1f2df016af6e848101c2c0064e obligations 1\ncrates/cockpit-cli/tests/native_local_gate_dispatch.rs ca9210ccf3b785cd5ae2573d01ff65440d0a73af -> beccf297b6726698cc3beedf7069a914e29586b2\ntests/ci/configuration-reference-inventory.json 9c72dbaca234e2744b010226117ead5ce7926ea4 -> review exact resulting bytes after scoped implementation",
+  "paths": [
+    "crates/cockpit-cli/tests/native_local_gate_dispatch.rs",
+    "tests/ci/configuration-reference-inventory.json"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew windows-projection-inventory-b9239d7f #1 on this tree. On the clean fixed tree compare the generated snapshot, run original SSOT and regression target, dependency direction, formatting, diff, original guardrail and source budgets. Check original source bindings and all applicable joint checks, including strict cross compilation, 25 ordinary tests, 44 samples, two identity tests and nine proof roots with designated negatives. Preserve required actual platform witnesses and unknown outcomes. No prior results transferred.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs",
+        "crates/cockpit-verification/tests/ssot_projection_boundary.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Run unchanged native local dispatch and reference inventory checks. Reconcile actual workflow checkout, platform and environment references. No manual inventory edits.",
+      "evidence": [
+        "crates/cockpit-cli/tests/native_local_gate_dispatch.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs"
+      ]
+    }
+  ]
+}

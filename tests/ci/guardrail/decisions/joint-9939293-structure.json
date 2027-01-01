@@ -1,0 +1,106 @@
+{
+  "id": "joint-9939293-structure",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Joint implementation parent 993929338acf67fc56fcdb07799ebeef7ac364f7 tree c42bdf2c8298703a20a9d4f92034d1c8ee764812, baseline 4941bc76260c85b748c7460c10ec269f7bf4b501. Require independent acceptance of all joint-9939293 plans before editing any target. One detached local line. Codex sole writer except Claude owns only documentation_status.rs after independent source review of the held scan and private interfaces. Preserve all owner, phase, source, physical, proof, refusal, cleanup, authorization, timeout, Gate 328 and prePush 161 duties. No new Gate, retirement, permission, baseline change, external execution or publication. No earlier credit. All results not_run. No earlier content receipt or plan signature is imported. The prior 9cad7a55f51a62c87247e075dbe61e5f85ed0073 decision IDs and blobs below identify requirements and failures for independent comparison only. Retain all their substantive obligations on this new line, not their parents, process status, retired proposals or outcome claims. Exact output blobs below are newly proposed, with parent age and authorizations independently verified. Stop on any unplanned difference. Run original structure, policy, budget, bindings, SSOT, dependency, fmt, strict compile and selected regressions, all corresponding registered positive and designated negative proof phases and actual physical obligations on the final fixed tree. Keep native host, cross-compile, container, diagnostic, Formal and Release facts separate. Reconfirm the 8 open targets together with no individual advance acceptance. Do not merge a sibling chain.\nRetain the original four proof registrations exactly once in intake_proofs, preserving definition bodies, order, cfg, selectors, execution, assertions and all duties. Until the four roots are mechanically visible, no claim of proof association. Preserve Systems originals and composition two whitespace-only edits, original use formatting, token-equivalence and full diagnostic location, theorem, assertion and cleanup.\ncomposition-assertion-lines-111b67ee ebe82c41cb04561482707e75cb8fd77c111ce911 obligations 3\nformal-registration-layout-521e15d3 7d04c3ba4ee919f02b10e89e3efbc51221d99758 obligations 1\nsource-explanations-systems-23eec231 643f4484d6c28bae92c9b9bf2f51de4c9e232bfe obligations 3\ncrates/cockpit-repository/src/evidence_store.rs 085daef458ecbd5aa896f85683f99f8e63301d20 -> 35aadb6424cd91be76919711a305d7e9a4ba7920\ncrates/cockpit-repository/src/lib.rs c814416d5233990fb3e305fae068dc07d47ca64b -> e03d81a76b089ff6a6e7ebec9e32ddfca58d2312\ncrates/cockpit-verification/tests/formal/composition_launch_custody.rs 41eeb4ba171703ba898fb7362b414e9dde4ddaae -> 79deb85638b96a420da3e0094407dffda3569f53\ndocs/reference/native-safety-invariants.md ff805eceff55d2c0bf36df894a606baccbef94c7 -> 339427b565f241f64461e535b9f9b689e48b24d6\ndocs/reference/verification-cost.ja.md c8fe578dc21167b16ab1476faf296c62378a79eb -> dcf9ecf9e58125b9815fd27c7bc6b8d7e0da1db1\ndocs/reference/verification-cost.md 6d3e0296fbd7242937d441d0c77f333349016019 -> 57b9f7fa65cd525f28c878671bf8ae0dbd3a8008\ndocs/reference/verification-cost.zh-CN.md 50c8642cfbe8301253c140208a6e539c5153a39c -> eca4dab323516305e83d5eb1c29290d98998856b\ntests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs 2ddacd703d8ad1f490f62313c16b5d7c995c3b79 -> c17d68f9c3531550fa2a3385f29c2f00343fe1fc\ntests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs f8ca8fdf5103244c19b850bf39dd13c1adf91f59 -> 8da0566a4dd4d841c8ca59303ae6876aa24f290b",
+  "paths": [
+    "crates/cockpit-repository/src/evidence_store.rs",
+    "crates/cockpit-repository/src/lib.rs",
+    "crates/cockpit-verification/tests/formal/composition_launch_custody.rs",
+    "docs/reference/native-safety-invariants.md",
+    "docs/reference/verification-cost.ja.md",
+    "docs/reference/verification-cost.md",
+    "docs/reference/verification-cost.zh-CN.md",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew composition-assertion-lines-111b67ee #1 on this tree. Check the fixed tree, exact byte diff and token identity including the shared production rule. Compare before and after rustfmt edition 2024 deltas outside the worktree. Only the identical existing use layout discrepancy is expected. Record actual formatter status without claiming whole-file success. Check original guardrail, source policy and budget, SSOT, dependency, proof inventory, HCI source and phase bindings. Keep exact complete source echo and location checks. All not_run.",
+      "evidence": [
+        "crates/cockpit-verification/src/composition/node_dispatch/launch_rule.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/proof_assertion_span.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/proof_result.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Renew composition-assertion-lines-111b67ee #2 on this tree. Execute compositionLaunchCustody on the fixed candidate with the registered verifier and original inputs. Require positive and all exact positive symbols, then negative, negativeCustodyIdentity, negativeCompositionWrongLaunchNode and negativeCompositionWrongCleanupGroup in registered order. For each designated rejection retain actual raw streams, tool and host, exit 1, exactly one error, actual theorem and cfg, registered assertion, exact path, line, column and complete source echo using the unmodified validator. No truncation tolerance. Keep remaining registered roots and Linux hosted confirmation outstanding until actually run. All not_run.",
+      "evidence": [
+        "crates/cockpit-verification/tests/formal/composition_launch_custody.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew composition-assertion-lines-111b67ee #3 on this tree. On the same tree run the existing ci_hci_composition_launch_custody regression with its original prerequisites and exact persistence_error_after_worktree_creation_cleans_the_temporary_worktree selection. Require one real pass with no ignored case and preserve original cleanup assertions. Keep local, hosted diagnostic, five native targets, formal CI and Release evidence separate. All not_run.",
+      "evidence": [
+        "crates/cockpit-verification/tests/composition.rs",
+        "crates/cockpit-verification/tests/composition/process_worktree_recovery.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew formal-registration-layout-521e15d3 #1 on this tree. Independently reconstruct exact moves and unique resolution, compare complete ordered registration, native producers, phase and impact inventories, all bound files and original assumptions. Run existing HCI manifest/runner bidirectional and exact-tree tests, full release iterator and phase-order tests, affected native registration tests, source bindings, proof inventory, dependency and SSOT checks, fmt, strict Clippy, both source policies and original guardrail. Preserve physical, platform, formal CI and Release duties. All not_run.",
+      "evidence": [
+        "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/proof_schedule.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/negative_coverage.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/proof_impact_regressions.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/run.rs",
+        "crates/cockpit-verification/src/guardrail.rs",
+        "crates/cockpit-verification/src/gate_plan.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew source-explanations-systems-23eec231 #1 on this tree. Keep ownership and release semantics of the receipt index lock, pinned program identity across manifest and partition execution, and existing platform duties. Run original normal receipt lock release including duplicate handle and verification planning and partition command environment tests, preserving applicable native identity, first errors and cleanup. No new authority or real operations. All applicable original assertions and actual platform obligations remain. All not_run.",
+      "evidence": [
+        "crates/cockpit-repository/src/evidence_store.rs",
+        "crates/cockpit-repository/src/lib.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew source-explanations-systems-23eec231 #2 on this tree. Check exact approved blobs, unchanged execution, existing rustdoc inventory, trilingual parity where applicable, documentation acceptance, Git and cold Reader, source policy and green budget delta, fmt, strict warnings, prior and current checker, ledger, SSOT, dependencies, configuration and HCI source bindings. Preserve every assumption, test, rejection and digest constraint. No self acceptance. Stop on drift. All not_run.",
+      "evidence": [
+        "crates/cockpit-repository/src/evidence_store.rs",
+        "crates/cockpit-repository/src/lib.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Renew source-explanations-systems-23eec231 #3 on this tree. Recheck the existing registered sources and all original positive and exact negative phases including intended assertion and location on the final tree. No changed specification or evidence carryover. All not_run. Mandatory association on verified registration before final acceptance: crates/cockpit-repository/tests/formal/optional_verification_cache.rs, crates/cockpit-core/tests/formal/scope_path_classification.rs, crates/cockpit-repository/tests/formal/ordinary_finish_terminal.rs, crates/cockpit-repository/tests/formal/verification_attempt_advisory.rs.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/managed_summary_write.rs",
+        "crates/cockpit-repository/tests/formal/shared_parallel_slot_store.rs",
+        "crates/cockpit-repository/tests/formal/mixed_governance_publication.rs",
+        "crates/cockpit-repository/tests/formal/selected_lineage_record.rs",
+        "crates/cockpit-repository/tests/formal/historical_object_projection.rs",
+        "crates/cockpit-repository/tests/formal/material_review_record.rs",
+        "crates/cockpit-repository/tests/formal/logical_retirement_commit.rs",
+        "crates/cockpit-repository/tests/formal/composition_scope_handoff.rs",
+        "crates/cockpit-repository/tests/formal/discovery_backfill_publication.rs",
+        "crates/cockpit-repository/tests/formal/repository_migration_completion.rs",
+        "crates/cockpit-repository/tests/formal/verification_admission.rs",
+        "crates/cockpit-repository/tests/formal/hosted_agent_attachment.rs",
+        "crates/cockpit-repository/tests/formal/declared_verification_binding.rs",
+        "crates/cockpit-repository/tests/formal/verification_input_observation.rs",
+        "crates/cockpit-repository/tests/formal/test_finding_plan_identity.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_execution_outcome_custody.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_route_metadata_custody.rs",
+        "crates/cockpit-repository/tests/formal/historical_material_finalization.rs",
+        "crates/cockpit-repository/tests/formal/coordination_egress.rs",
+        "crates/cockpit-repository/tests/formal/parallel_slot_authority.rs",
+        "crates/cockpit-repository/tests/formal/parallel_slot_admission.rs",
+        "crates/cockpit-repository/tests/formal/parallel_scope_observation.rs",
+        "crates/cockpit-repository/tests/formal/parallel_slot_quarantine.rs",
+        "crates/cockpit-repository/tests/formal/composition_egress.rs",
+        "crates/cockpit-repository/tests/formal/outcome_publication_observation.rs",
+        "crates/cockpit-repository/tests/formal/protected_archive_settlement.rs",
+        "crates/cockpit-repository/tests/formal/verification_restart.rs"
+      ]
+    }
+  ]
+}
