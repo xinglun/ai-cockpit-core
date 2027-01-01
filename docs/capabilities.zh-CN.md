@@ -279,7 +279,7 @@ verification 生成当前 v2 evidence。
 ai-cockpit mcp --repo /path/to/repository
 ```
 
-服务提供 18 个工具：`status`、`work_item_get`、`work_item_outcome`、`work_item_status`、`work_item_validate`、`work_item_list`、`blockers`、`safe_actions`、
+可用工具包括 `status`、`work_item_get`、`work_item_outcome`、`work_item_status`、`work_item_validate`、`work_item_list`、`blockers`、`safe_actions`、
 `knowledge_query`、`evidence_get`、`delegated_evidence_list`、`repository_observe`、`capability_show`、`preflight`、
 `work_item_controls`、`work_item_recover`、`verify`、`work_item_parallel`。
 用 `tools/list` 查看逐工具的 typed JSON-RPC schema，其中包含必填字段、类型、枚举以及
@@ -297,6 +297,9 @@ CLI 能力面可用 `ai-cockpit --help` 和对应的 `ai-cockpit <group> --help`
 而 `structuredContent.outcome` 仍是稳定的 OutcomeV2 对象。handoff 显示状态标记、unknown、证据、有效的
 结构化人工决定和下一步。MCP 不翻译 Contract 原文，也不擅自生成人类决定。
 面向人的 projection 只是已校验 OutcomeV2 之上的 presentation layer，不是治理授权来源。
+
+要查看首次启动步骤，请调用 `capability_show`，仅传入 `{"document":"first-start"}`。
+只能执行 `tools/list` 列出且已授权的操作。其余操作需通过其他授权渠道或由人工完成。
 
 Outcome 接口试点可以使用 `capability show --repo <path> --surface
 work-item-outcome`，或在 `capability_show` 中传入相同的 `surface`，读取由协议拥有的参数事实。
