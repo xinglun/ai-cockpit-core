@@ -51,5 +51,11 @@
         "crates/cockpit-repository/tests/formal/declared_verification_binding.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T11:46:07+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "6253dd9c3c42e32b44e9bfd76897a77c75f23cba7a9522f970218bf026cf5483",
+    "report": "tests/ci/guardrail/reviews/ordinary-source-comments-independent-plan-56bd62bd.md"
+  }
 }
