@@ -10,13 +10,7 @@
       "kind": "physical_witness",
       "reason": "Run the existing read-only checker on the three actual localized document pairs and keep all existing pure semantic/negative fixtures. Preserve the original hosted Gate and native evidence until separate review of equivalence.",
       "evidence": [
-        "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs",
-        "docs/reference/implementation-knowledge.md",
-        "docs/reference/implementation-knowledge.ja.md",
-        "docs/reference/implementation-knowledge.zh-CN.md",
-        "docs/reference/commands.md",
-        "docs/reference/commands.ja.md",
-        "docs/reference/commands.zh-CN.md"
+        "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs"
       ]
     }
   ],

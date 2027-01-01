@@ -11,10 +11,7 @@
       "reason": "Reuse the original read-only generator on the three actual checked-in command pages using the same-build Runtime. Observe every generated region and the existing ordinary drift and error fixtures; close the per-run byte comparison on the actual host.",
       "evidence": [
         "crates/cockpit-cli/tests/interface_reference_generator.rs",
-        "crates/cockpit-cli/src/interface_reference_generator.rs",
-        "docs/reference/commands.md",
-        "docs/reference/commands.ja.md",
-        "docs/reference/commands.zh-CN.md"
+        "crates/cockpit-cli/src/interface_reference_generator.rs"
       ]
     }
   ],
