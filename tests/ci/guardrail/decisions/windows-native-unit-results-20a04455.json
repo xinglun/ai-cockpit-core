@@ -18,5 +18,11 @@
     }
   ],
   "planRevision": "6c3c4f1cc53b4032690f191ea8dbe90518e30df8",
-  "contents": {}
+  "contents": {},
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI content review)",
+    "independentOfImplementer": true,
+    "contentDigest": "b1d9d686e2cee658610887cf3d612612a55de325ed7443d48c3e72179d63b9ff",
+    "report": "tests/ci/guardrail/reviews/joint-forward-independent-content-608eb2d9.md"
+  }
 }

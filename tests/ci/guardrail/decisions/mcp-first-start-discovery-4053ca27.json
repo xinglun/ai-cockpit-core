@@ -32,5 +32,11 @@
     "crates/cockpit-mcp/src/lib.rs": "100644 d228c5810f7897132bd70852db3d40b0d9fda374",
     "crates/cockpit-mcp/src/tool_schema.rs": "100644 08a41876fdcc1c538351f35bee2c9f70b037a658",
     "crates/cockpit-mcp/tests/rpc.rs": "100644 ee941347b22f891cf97fd20cafb5f42c7400a29e"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI content review)",
+    "independentOfImplementer": true,
+    "contentDigest": "342445e72f9df0bbb1568c3d9e94ddcfaa6c1a2a949525297dd7610ba5dafbb8",
+    "report": "tests/ci/guardrail/reviews/joint-forward-independent-content-608eb2d9.md"
   }
 }

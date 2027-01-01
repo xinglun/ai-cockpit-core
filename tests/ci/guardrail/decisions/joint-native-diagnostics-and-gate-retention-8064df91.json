@@ -33,10 +33,16 @@
       ]
     }
   ],
+  "planRevision": "684d48d2cd0788f3a469b766712522504628a7ba",
+  "contents": {
+    "crates/cockpit-verification/src/guardrail.rs": "100644 e8b313944f51295888831c983e3fb9f20852cab9",
+    "crates/cockpit-verification/src/guardrail/tests.rs": "100644 ffe1f37c55bf6ef698c0890957a118ce3e7864b1",
+    "tests/ci/configuration-reference-inventory.json": "100644 b03d4f747a513516ef1a5a404c8b0dca85d76ca6"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "47c367bb404611581414f0b08da9b7d9faa8c099be715d81fcf66d4ef7aee82e",
-    "report": "tests/ci/guardrail/reviews/joint-native-diagnostics-independent-plan-8ef4fdbc.md"
+    "contentDigest": "da843e049db96f426c739e1bdf7bde537e990243ac041e288effb4e8268b32e2",
+    "report": "tests/ci/guardrail/reviews/joint-forward-independent-content-608eb2d9.md"
   }
 }
