@@ -75,5 +75,11 @@
         "crates/cockpit-verification/src/bin/projection_boundary/workflow_projection.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T19:05:40+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "4c54b3e1f7086d577c86ce6b243459eb47157c7a536be458b285d5b948ecbb46",
+    "report": "tests/ci/guardrail/reviews/joint-9939293-linux-envelope-independent-plan-f36f4cc8.md"
+  }
 }

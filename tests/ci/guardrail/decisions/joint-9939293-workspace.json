@@ -83,5 +83,11 @@
         "crates/cockpit-cli/src/local_repository_gates/hosted/session.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T19:05:40+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "69cb1985e129e723580c8e549e9e5fd4874900c44d4b8fc9fa9046adc1295c23",
+    "report": "tests/ci/guardrail/reviews/joint-9939293-linux-envelope-independent-plan-f36f4cc8.md"
+  }
 }
