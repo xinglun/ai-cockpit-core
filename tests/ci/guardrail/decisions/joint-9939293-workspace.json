@@ -92,5 +92,11 @@
         "crates/cockpit-cli/tests/formal/diagnostic_first_stop.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI local plan review), 2027-01-02T00:05:12+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "f81405349a715e28be6dd5ec2d1c966f0a233e510064e5318976248b2325236c",
+    "report": "tests/ci/guardrail/reviews/scheduling-local-independent-plan-a98c83e0.md"
+  }
 }

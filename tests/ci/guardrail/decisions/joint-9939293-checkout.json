@@ -84,5 +84,11 @@
         "crates/cockpit-verification/tests/formal/linux_diagnostic_budget.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI local plan review), 2027-01-02T00:05:12+09:00",
+    "independentOfImplementer": true,
+    "contentDigest": "153d14630521ded2b03aed41e566223cb2528f7bdee617b5edb58329ad32d7f0",
+    "report": "tests/ci/guardrail/reviews/scheduling-local-independent-plan-a98c83e0.md"
+  }
 }
