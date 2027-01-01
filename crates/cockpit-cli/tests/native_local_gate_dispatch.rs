@@ -579,7 +579,6 @@ fn run_development_with_path(
     }
     clear_governance_hosted_context(&mut command);
     local_test_environment::isolate(&mut command);
-    // Hosted runners always provide RUNNER_TEMP, and their test fixtures live in it.
     let runner_temp = std::env::temp_dir();
     match mode {
         DevelopmentMode::Default => {}

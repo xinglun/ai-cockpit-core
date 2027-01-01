@@ -2808,3 +2808,31 @@ pub(super) const LOGICAL_RETIREMENT_COMMIT_INPUTS: &[&str] = &[
     "crates/cockpit-repository/tests/coordination_store.rs",
     "crates/cockpit-repository/tests/coordination_store/logical_resource_retirement.rs",
 ];
+
+pub(super) const OPTIONAL_VERIFICATION_CACHE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/optional_verification_cache.rs",
+    positive: "optional_verification_cache::keep_exact_or_persisted_id",
+    negative: "optional_verification_cache::unpublished_fresh_cache_id_can_appear",
+    assertion: "assert(visible)",
+};
+
+pub(super) const ORDINARY_FINISH_TERMINAL: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/ordinary_finish_terminal.rs",
+    positive: "ordinary_finish_terminal::select_old_finish_write",
+    negative: "ordinary_finish_terminal::terminal_finish_can_write_its_old_summary",
+    assertion: "assert(route is CommitPendingSummary)",
+};
+
+pub(super) const ATTEMPT_ADVISORY: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/verification_attempt_advisory.rs",
+    positive: "verification_attempt_advisory::project",
+    negative: "verification_attempt_advisory::missing_authoritative_binding_still_produces_advisory_state",
+    assertion: "assert(result is Ok)",
+};
+
+pub(super) const CURRENT_SCOPE_ADMISSION: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-core/tests/formal/scope_path_classification.rs",
+    positive: "scope_path_classification::classify",
+    negative: "scope_path_classification::unknown_exclusion_can_pass",
+    assertion: "assert(!blockers.0 && !blockers.1)",
+};

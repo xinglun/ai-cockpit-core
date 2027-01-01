@@ -65,8 +65,6 @@ macro_rules! frozen_contract_exact {
     };
 }
 
-// With no declared inventory there is nothing to match, so any non-empty
-// explicit request set is admitted. A declared inventory must be matched whole.
 macro_rules! declared_inventory_admitted {
     ($declared:expr, $requested:expr, $unique:expr, $all_match:expr) => {
         ($declared == 0 && $requested > 0)

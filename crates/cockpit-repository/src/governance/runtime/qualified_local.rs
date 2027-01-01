@@ -74,7 +74,6 @@ pub enum QualifiedLocalRuleRefusal {
 pub enum QualifiedLocalRuleSubmission {
     Refused(QualifiedLocalRuleRefusal),
     AwaitingObservation,
-    /// The submitter must stop here and wait for the responsible person.
     AwaitingApproval(Box<RuleChangeRecord>),
     Published(String),
 }
@@ -284,8 +283,6 @@ fn submit_local_project_rule(
     let Some(grant) = boundary.scope(&input, Some(&target)) else {
         return Refused(MissingSubmissionScope);
     };
-    // A delegated submission spends the publication budget it was enrolled in.
-    // An ordinary one publishes only what the responsible person approved.
     let lineage = match (&boundary, target.publication_budget.as_ref()) {
         (SubmissionBoundary::Ordinary, _) | (SubmissionBoundary::Delegated, None) => None,
         (SubmissionBoundary::Delegated, Some(budget)) if budget.is_capacity_only() => {
@@ -369,7 +366,6 @@ fn submit_local_project_rule(
         ) else {
             return Refused(AttemptJournalUnavailable);
         };
-        // Same transition rule as review: an enrolled budget cannot disappear.
         if review_optional_publication_budget(retained.as_ref(), None)
             != ConfiguredPublicationBudgetReview::Unenrolled
         {

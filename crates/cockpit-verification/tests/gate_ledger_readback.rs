@@ -1,4 +1,3 @@
-//! Read the committed migration inputs without deciding admission or retirement.
 use cockpit_verification::{
     gate_plan::GateManifest,
     guardrail::{Answer, LedgerClass, LedgerEntry},

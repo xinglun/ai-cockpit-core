@@ -97,9 +97,13 @@ verus! {
     ensures allowed <==> if active { recorded.is_none() && identity.is_none() } else { recorded == Some(requested) },
     { process_callback_allowed!(active, recorded, identity, requested) }
     #[cfg(cockpit_verus_negative_wrong_node)]
-    fn wrong_expected_node_cannot_spawn() { let allowed=exact_launch_node_and_record("node-b","node-a","attempt-a","attempt-a",Some(5),5,Some("node-b"),None,None::<u32>); proof { assert(allowed); } }
+    fn wrong_expected_node_cannot_spawn() { let allowed=exact_launch_node_and_record("node-b","node-a","attempt-a","attempt-a",Some(5),5,Some("node-b"),None,None::<u32>); proof {
+            assert(allowed);
+        } }
     #[cfg(cockpit_verus_negative_wrong_cleanup_group)]
-    fn wrong_cleanup_group_cannot_be_accepted() { let allowed=exact_callback(false,Some(12),None::<u32>,13); proof { assert(allowed); } }
+    fn wrong_cleanup_group_cannot_be_accepted() { let allowed=exact_callback(false,Some(12),None::<u32>,13); proof {
+            assert(allowed);
+        } }
     fn matching_callback_controls() { let inactive=exact_callback(false,Some(12),Some(1u32),12); let active=exact_callback(true,None,None::<u32>,12); let missing=exact_callback(false,None,None::<u32>,12); let occupied=exact_callback(true,None,Some(1u32),12); proof { assert(inactive && active && !missing && !occupied); } }
 }
 

@@ -16,6 +16,42 @@ management separate; rules belong in the Core and its gates, not in agent
 prompts. Use the project's current documentation and tests, not historical
 work-item records, to determine expected behavior.
 
+Before editing, use the Rust [Required Rules](CONTRIBUTING.md#required-rules),
+[Defaults](CONTRIBUTING.md#defaults) and [architecture guide](docs/architecture.md#the-governed-runtime-path)
+to identify domain terms, input types, the owning layer and dependency direction.
+Trace the production caller to the shared use case and authoritative rule.
+Parse into domain types such as enums and newtypes, reject invalid states,
+preserve unknowns and validate domain invariants. Confirm what each caller
+owns or borrows. Reuse existing capabilities within their granted scope (OCap). For managed file access with cap-std,
+use relative paths under the verified [directory handle](docs/reference/native-safety-invariants.md#file-descriptors-and-os-buffers).
+
+Identify protected sources, proof inputs and the sole writer for shared
+digests and inventories. Reuse the authoritative manifest and execution plan for each check. Apply
+[Gate admission and proof review](docs/reference/ci-release-evidence.md#change-and-proof-review-evidence)
+before changes. Exclude duplicate coverage, preserve necessary physical and
+trusted-code checks, and verify retirement obligations. For Verus, check the
+specification, assumptions, obligations and correspondence to the production
+rule. Obtain independent prior review for changes. Never weaken them to pass.
+Run registered positives and match each negative to its exact assertion and location.
+
+Use LF for project-authored text on every platform. Preserve fixed corpus and
+raw evidence bytes. Keep prose out of Rust comments and doc attributes.
+Move necessary explanations to existing authoritative pages. Preserve notices,
+Rustdoc examples, their modes and test obligations. Start engineering
+pages and current review reports with [role-appropriate frontmatter](docs/reference/documentation-authority-boundary.md).
+Keep confirmed historical and structural evidence under its own checks.
+Keep ordinary builds and business tests independent of explanatory pages
+and historical reports.
+
+Before fixing bytes or digests in a plan, check the proposal with the existing
+formatter outside the worktree, then bind the formatted bytes.
+
+Before committing, inspect the diff, run `git diff --cached --check` and follow
+[Verification](CONTRIBUTING.md#verification). Confirm exact tests ran and run
+the Reader for document edits. Match imports to uses under each applicable
+`cfg` across all five hosts with strict warnings. Check source policy on the
+fixed commit. Report cross-compilation, native runs, formal CI and Release separately.
+
 ## Using AI Cockpit
 
 Before using AI Cockpit in this repository, read [.ai/README.md](.ai/README.md).

@@ -2310,9 +2310,6 @@ fn retry_decision_process_exit_and_resubmission() {
 #[cfg(target_os = "linux")]
 const PUBLICATION_BASELINE: &str = "COCKPIT_TEST_VERIFICATION_PUBLICATION_BASELINE";
 
-/// What the repository held when the interrupted process began to publish.
-/// The verification that precedes publication durably records its processes in
-/// the Summary, so records read before that run are not what recovery restores.
 #[cfg(target_os = "linux")]
 struct PublicationBaseline(tempfile::TempDir);
 
@@ -2359,8 +2356,6 @@ fn write_publication_baseline(root: &Path, id: &str, runtime: &RuntimeContext, d
     .expect("baseline Outcome");
 }
 
-/// The verification that precedes publication may only record its processes in
-/// the Summary. Every other record must still be what it was before that run.
 #[cfg(target_os = "linux")]
 fn assert_verification_only_recorded_processes(
     earlier: &[(&str, Option<Vec<u8>>)],
@@ -2578,6 +2573,22 @@ fn consumed_retry_receipt_remains_valid_after_verification() {
         .output()
         .expect("compile native retry fixture");
     assert!(compilation.status.success(), "{compilation:?}");
+    let native = fixture_executable
+        .to_str()
+        .expect("UTF-8 native retry fixture path");
+    let program = if cfg!(windows) {
+        native.replace('\\', "/")
+    } else {
+        native.to_owned()
+    };
+    assert!(std::path::Path::new(&program).is_absolute());
+    assert_eq!(
+        fs::canonicalize(&program).unwrap(),
+        fs::canonicalize(&fixture_executable).unwrap()
+    );
+    let (parsed, args) = cockpit_protocol::parse_verification_argv(&program).unwrap();
+    assert_eq!(parsed, program);
+    assert!(args.is_empty());
     start_work_item_with_options(
         root,
         work_item_id,
@@ -2588,12 +2599,7 @@ fn consumed_retry_receipt_remains_valid_after_verification() {
             authority: "authorized".into(),
             acceptance_criteria: vec!["retry consumption is identity-bound".into()],
             required_evidence_classes: vec!["verification".into()],
-            verification_commands: vec![
-                fixture_executable
-                    .to_str()
-                    .expect("UTF-8 native retry fixture path")
-                    .into(),
-            ],
+            verification_commands: vec![program],
             ..WorkItemStartOptions::default()
         },
     )

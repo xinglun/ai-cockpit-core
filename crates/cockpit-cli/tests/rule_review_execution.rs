@@ -1533,7 +1533,6 @@ grant = "{digest}"
         let outcome = run(&linked, &["submit-project-rule", "--work-item", WI]);
         assert!(!outcome.status.success());
         let report: Value = serde_json::from_slice(&outcome.stdout).unwrap();
-        // This Work Item is bound to the tip it already replaced.
         assert_eq!(report["reason"], "candidate_check_unavailable");
         let count = format!("{}..HEAD", std::str::from_utf8(&prior).unwrap().trim());
         assert_eq!(git(&bare, ["rev-list", "--count", &count]).stdout, b"1\n");

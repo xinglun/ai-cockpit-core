@@ -196,7 +196,6 @@ pub(super) fn run() -> Result<()> {
     progress.phase("registration", MANIFEST, |deadline| {
         validate_bound_proof_registration(&source, revision, &files, &manifest, deadline)
     })?;
-    // Changed sources and gates must match the accepted change decisions.
     let guardrail = progress.phase("guardrail", revision, |deadline| {
         let mut judge = Command::new("cargo");
         judge
