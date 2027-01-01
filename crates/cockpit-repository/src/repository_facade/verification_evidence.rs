@@ -257,9 +257,16 @@ pub(crate) fn amendment_invalidated_verification_input_ready(
             ),
         });
     }
-    if !historical_attempt_binds_complete_receipt(
+    let attempts = AttemptDirectory {
         root,
-        &evidence_dir,
+        #[cfg(unix)]
+        root_dir: &root_dir,
+        #[cfg(unix)]
+        ai: &ai,
+        evidence: &evidence_dir,
+    };
+    if !historical_attempt_binds_complete_receipt(
+        &attempts,
         &predecessor,
         &envelope,
         raw_receipt,
@@ -270,8 +277,7 @@ pub(crate) fn amendment_invalidated_verification_input_ready(
             && envelope.runtime_digest.as_str() == LEGACY_DESCRIPTOR_PRODUCER
             && typed.nodes_reused == 0
             && historical_attempt_binds_input(
-                root,
-                &evidence_dir,
+                &attempts,
                 &predecessor,
                 &envelope,
                 (raw_receipt, &typed),
@@ -368,17 +374,97 @@ pub(crate) fn complete_historical_execution(
     })
 }
 
-pub(crate) fn historical_attempt_binds_complete_receipt(
-    root: &Path,
-    evidence_dir: &cap_std::fs::Dir,
+struct AttemptDirectory<'a> {
+    root: &'a Path,
+    #[cfg(unix)]
+    root_dir: &'a cap_std::fs::Dir,
+    #[cfg(unix)]
+    ai: &'a cap_std::fs::Dir,
+    evidence: &'a cap_std::fs::Dir,
+}
+
+impl AttemptDirectory<'_> {
+    #[cfg(unix)]
+    fn confirm(&self) -> Result<(), ObserverError> {
+        use crate::legacy_closeout_source::directory_identity;
+        let ai_path = self.root.join(".ai");
+        let evidence_path = ai_path.join("evidence");
+        let ai = open_cap_directory_nofollow_strict(self.root_dir, ".ai", &ai_path)?;
+        let evidence = open_cap_directory_nofollow_strict(&ai, "evidence", &evidence_path)?;
+        for (path, held, current) in [
+            (ai_path, self.ai, &ai),
+            (evidence_path, self.evidence, &evidence),
+        ] {
+            if directory_identity(&path, held)? != directory_identity(&path, current)? {
+                return Err(ObserverError::State {
+                    path,
+                    message: "historical evidence directory identity changed".into(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn scan(
+        &self,
+        directory: &Path,
+        inspect: impl FnOnce(
+            &mut dyn Iterator<Item = Result<std::ffi::OsString, ObserverError>>,
+        ) -> Result<bool, ObserverError>,
+    ) -> Result<bool, ObserverError> {
+        #[cfg(unix)]
+        self.confirm()?;
+        #[cfg(unix)]
+        let entries = self.evidence.entries();
+        #[cfg(not(unix))]
+        let entries = fs::read_dir(directory);
+        let result = entries
+            .map_err(|source| ObserverError::Read {
+                path: directory.into(),
+                source,
+            })
+            .and_then(|entries| {
+                let mut names = entries
+                    .map(|entry| attempt_name(directory, entry.map(|item| item.file_name())));
+                inspect(&mut names)
+            });
+        #[cfg(unix)]
+        let result = finish_attempt_scan(result, self.confirm());
+        result
+    }
+}
+
+fn attempt_name(
+    directory: &Path,
+    name: std::io::Result<std::ffi::OsString>,
+) -> Result<std::ffi::OsString, ObserverError> {
+    name.map_err(|source| ObserverError::Read {
+        path: directory.into(),
+        source,
+    })
+}
+
+#[cfg(unix)]
+fn finish_attempt_scan(
+    result: Result<bool, ObserverError>,
+    check: Result<(), ObserverError>,
+) -> Result<bool, ObserverError> {
+    match (result, check) {
+        (Err(first), Err(_)) | (Err(first), Ok(())) => Err(first),
+        (Ok(_), Err(unconfirmed)) => Err(unconfirmed),
+        (Ok(matched), Ok(())) => Ok(matched),
+    }
+}
+
+fn historical_attempt_binds_complete_receipt(
+    attempts: &AttemptDirectory<'_>,
     predecessor: &contract_amendment::ValidatedAmendmentPredecessor,
     envelope: &VerificationEvidenceEnvelope,
     raw_receipt: &serde_json::Value,
     typed: &cockpit_verification::VerificationReceipt,
 ) -> Result<bool, ObserverError> {
     historical_attempt_binds_input(
-        root,
-        evidence_dir,
+        attempts,
         predecessor,
         envelope,
         (raw_receipt, typed),
@@ -386,9 +472,8 @@ pub(crate) fn historical_attempt_binds_complete_receipt(
     )
 }
 
-pub(crate) fn historical_attempt_binds_input(
-    root: &Path,
-    evidence_dir: &cap_std::fs::Dir,
+fn historical_attempt_binds_input(
+    attempts: &AttemptDirectory<'_>,
     predecessor: &contract_amendment::ValidatedAmendmentPredecessor,
     envelope: &VerificationEvidenceEnvelope,
     receipt: (
@@ -398,7 +483,7 @@ pub(crate) fn historical_attempt_binds_input(
     purpose: HistoricalInputPurpose,
 ) -> Result<bool, ObserverError> {
     let (raw_receipt, typed) = receipt;
-    let directory = root.join(".ai/evidence");
+    let directory = attempts.root.join(".ai/evidence");
     let prefix = format!(
         "{}.verification-attempt.",
         predecessor.contract().work_item_id
@@ -410,134 +495,130 @@ pub(crate) fn historical_attempt_binds_input(
         path: directory.clone(),
         message: error.to_string(),
     })?;
-    for entry in fs::read_dir(&directory).map_err(|source| ObserverError::Read {
-        path: directory.clone(),
-        source,
-    })? {
-        let entry = entry.map_err(|source| ObserverError::Read {
-            path: directory.clone(),
-            source,
-        })?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        let Some(hex) = name
-            .strip_prefix(&prefix)
-            .and_then(|name| name.strip_suffix(".json"))
-        else {
-            continue;
-        };
-        let Ok(id) = format!("sha256:{hex}").parse::<Digest>() else {
-            continue;
-        };
-        let path = directory.join(name);
-        let bytes = read_cap_file_nofollow_bounded(evidence_dir, name, &path, 4 * 1024 * 1024)?;
-        reject_duplicate_json_keys(&bytes).map_err(|message| ObserverError::State {
-            path: path.clone(),
-            message,
-        })?;
-        let attempt: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|error| ObserverError::State {
-                path: path.clone(),
-                message: error.to_string(),
-            })?;
-        let mut unsigned = attempt.clone();
-        let Some(object) = unsigned.as_object_mut() else {
-            continue;
-        };
-        object.remove("attemptId");
-        if attempt["attemptId"] != serde_json::json!(id)
-            || cockpit_protocol::digest_json(&unsigned).ok().as_ref() != Some(&id)
-            || attempt["protocolVersion"] != 1
-            || attempt["schemaVersion"] != 1
-            || attempt["kind"] != "verification_attempt"
-            || attempt["state"] != "execution_completed"
-            || attempt["passed"] != true
-            || attempt["repositoryId"] != envelope.repository_id
-            || attempt["workItemId"] != envelope.work_item_id
-            || attempt["runtimeVersion"] != envelope.runtime_version
-            || attempt["runtimeDigest"] != serde_json::json!(envelope.runtime_digest)
-            || attempt["contractDigest"] != serde_json::json!(predecessor.digest())
-            || attempt["contractExecutionScopeDigest"] != serde_json::json!(scope_digest)
-            || attempt["repositorySnapshotDigest"]
-                != serde_json::json!(envelope.repository_snapshot_digest)
-            || attempt["receipt"] != *raw_receipt
-            || attempt["executionRecords"]
-                != raw_receipt
-                    .get("executionRecords")
-                    .cloned()
-                    .unwrap_or_else(|| serde_json::json!([]))
-            || attempt["processesSpawned"] != serde_json::json!(typed.processes_spawned)
-            || attempt["createdAt"]
-                .as_str()
-                .is_none_or(|value| DateTime::parse_from_rfc3339(value).is_err())
-        {
-            continue;
-        }
-        let Some(commands) = attempt["commands"].as_array() else {
-            continue;
-        };
-        let mut by_id = BTreeMap::new();
-        let valid = commands.iter().all(|command| {
-            let Some(node) = command["nodeId"].as_str() else {
-                return false;
+    let evidence_dir = attempts.evidence;
+    attempts.scan(&directory, |entries| {
+        for entry in entries {
+            let name = entry?;
+            let Some(name) = name.to_str() else {
+                continue;
             };
-            by_id.insert(node, command).is_none()
-                && command["program"]
+            let Some(hex) = name
+                .strip_prefix(&prefix)
+                .and_then(|name| name.strip_suffix(".json"))
+            else {
+                continue;
+            };
+            let Ok(id) = format!("sha256:{hex}").parse::<Digest>() else {
+                continue;
+            };
+            let path = directory.join(name);
+            let bytes = read_cap_file_nofollow_bounded(evidence_dir, name, &path, 4 * 1024 * 1024)?;
+            reject_duplicate_json_keys(&bytes).map_err(|message| ObserverError::State {
+                path: path.clone(),
+                message,
+            })?;
+            let attempt: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|error| ObserverError::State {
+                    path: path.clone(),
+                    message: error.to_string(),
+                })?;
+            let mut unsigned = attempt.clone();
+            let Some(object) = unsigned.as_object_mut() else {
+                continue;
+            };
+            object.remove("attemptId");
+            if attempt["attemptId"] != serde_json::json!(id)
+                || cockpit_protocol::digest_json(&unsigned).ok().as_ref() != Some(&id)
+                || attempt["protocolVersion"] != 1
+                || attempt["schemaVersion"] != 1
+                || attempt["kind"] != "verification_attempt"
+                || attempt["state"] != "execution_completed"
+                || attempt["passed"] != true
+                || attempt["repositoryId"] != envelope.repository_id
+                || attempt["workItemId"] != envelope.work_item_id
+                || attempt["runtimeVersion"] != envelope.runtime_version
+                || attempt["runtimeDigest"] != serde_json::json!(envelope.runtime_digest)
+                || attempt["contractDigest"] != serde_json::json!(predecessor.digest())
+                || attempt["contractExecutionScopeDigest"] != serde_json::json!(scope_digest)
+                || attempt["repositorySnapshotDigest"]
+                    != serde_json::json!(envelope.repository_snapshot_digest)
+                || attempt["receipt"] != *raw_receipt
+                || attempt["executionRecords"]
+                    != raw_receipt
+                        .get("executionRecords")
+                        .cloned()
+                        .unwrap_or_else(|| serde_json::json!([]))
+                || attempt["processesSpawned"] != serde_json::json!(typed.processes_spawned)
+                || attempt["createdAt"]
                     .as_str()
-                    .is_some_and(|value| !value.trim().is_empty())
-                && command["args"]
-                    .as_array()
-                    .is_some_and(|args| args.iter().all(|arg| arg.is_string()))
-                && command["runtimeDigest"] == serde_json::json!(envelope.runtime_digest)
-                && command["baseCommit"] == predecessor.contract().base_revision
-                && command["stage"].as_str()
-                    == typed.plan_receipt.as_ref().map(|plan| plan.stage.as_str())
-                && command["runner"] == "local"
-                && command["commandDigest"]
-                    .as_str()
-                    .is_some_and(|value| value.parse::<Digest>().is_ok())
-                && command["timeoutSeconds"].as_u64().is_some_and(|value| {
-                    value > 0 && value <= cockpit_verification::MAX_ALLOWED_EXECUTION_SECONDS
+                    .is_none_or(|value| DateTime::parse_from_rfc3339(value).is_err())
+            {
+                continue;
+            }
+            let Some(commands) = attempt["commands"].as_array() else {
+                continue;
+            };
+            let mut by_id = BTreeMap::new();
+            let valid = commands.iter().all(|command| {
+                let Some(node) = command["nodeId"].as_str() else {
+                    return false;
+                };
+                by_id.insert(node, command).is_none()
+                    && command["program"]
+                        .as_str()
+                        .is_some_and(|value| !value.trim().is_empty())
+                    && command["args"]
+                        .as_array()
+                        .is_some_and(|args| args.iter().all(|arg| arg.is_string()))
+                    && command["runtimeDigest"] == serde_json::json!(envelope.runtime_digest)
+                    && command["baseCommit"] == predecessor.contract().base_revision
+                    && command["stage"].as_str()
+                        == typed.plan_receipt.as_ref().map(|plan| plan.stage.as_str())
+                    && command["runner"] == "local"
+                    && command["commandDigest"]
+                        .as_str()
+                        .is_some_and(|value| value.parse::<Digest>().is_ok())
+                    && command["timeoutSeconds"].as_u64().is_some_and(|value| {
+                        value > 0 && value <= cockpit_verification::MAX_ALLOWED_EXECUTION_SECONDS
+                    })
+            });
+            let covered = valid
+                && typed.plan_receipt.as_ref().is_some_and(|plan| {
+                    historical_commands_cover_declarations(
+                        &predecessor.contract().verification,
+                        plan.coverage_manifest.as_ref(),
+                        &by_id,
+                    )
                 })
-        });
-        let covered = valid
-            && typed.plan_receipt.as_ref().is_some_and(|plan| {
-                historical_commands_cover_declarations(
-                    &predecessor.contract().verification,
-                    plan.coverage_manifest.as_ref(),
-                    &by_id,
-                )
-            })
-            && by_id.len() == typed.results.len()
-            && typed
-                .results
-                .iter()
-                .all(|result| by_id.contains_key(result.node_id.as_str()));
-        if covered
-            && typed.execution_records.iter().all(|record| {
-                by_id.get(record.node_id.as_str()).is_some_and(|command| {
-                    command["commandDigest"] == record.command_digest
-                        && command["timeoutSeconds"] == record.timeout_seconds
+                && by_id.len() == typed.results.len()
+                && typed
+                    .results
+                    .iter()
+                    .all(|result| by_id.contains_key(result.node_id.as_str()));
+            if covered
+                && typed.execution_records.iter().all(|record| {
+                    by_id.get(record.node_id.as_str()).is_some_and(|command| {
+                        command["commandDigest"] == record.command_digest
+                            && command["timeoutSeconds"] == record.timeout_seconds
+                    })
                 })
-            })
-        {
-            return Ok(purpose == HistoricalInputPurpose::CompleteProof);
+            {
+                return Ok(purpose == HistoricalInputPurpose::CompleteProof);
+            }
+            if purpose == HistoricalInputPurpose::FreshExecutionRequired
+                && covered
+                && typed.execution_records.iter().all(|record| {
+                    by_id.get(record.node_id.as_str()).is_some_and(|command| {
+                        command["commandDigest"] != record.command_digest
+                            && command["timeoutSeconds"] == record.timeout_seconds
+                    })
+                })
+            {
+                return Ok(true);
+            }
         }
-        if purpose == HistoricalInputPurpose::FreshExecutionRequired
-            && covered
-            && typed.execution_records.iter().all(|record| {
-                by_id.get(record.node_id.as_str()).is_some_and(|command| {
-                    command["commandDigest"] != record.command_digest
-                        && command["timeoutSeconds"] == record.timeout_seconds
-                })
-            })
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+        Ok(false)
+    })
 }
 
 pub(crate) fn historical_commands_cover_declarations(
@@ -1620,3 +1701,7 @@ pub(crate) fn contract_evidence_in_view(
     }
     Ok(EvidenceState::Complete)
 }
+
+#[cfg(all(test, unix))]
+#[path = "verification_evidence/held_attempt_tests.rs"]
+mod held_attempt_tests;
