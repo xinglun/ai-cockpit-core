@@ -648,7 +648,18 @@ fn workspace_group_diagnostic(report: &serde_json::Value) -> Option<serde_json::
                     {
                         serde_json::from_value(row["failedObservation"].clone())
                             .ok()
-                            .and_then(|observed| failed_case_projection(&observed))
+                            .and_then(|observed| {
+                                let mut projected = failed_case_projection(&observed)?;
+                                if id == "cockpit-cli/test/workspace_coverage_ordinary"
+                                    && projected["name"]
+                                        == crate::workspace_package_runner::progress::WORKSPACE_PROFILE_CASE
+                                    && observed.panic_position.is_some()
+                                    && let Some(failure) = observed.workspace_profile_failure.as_ref()
+                                {
+                                    projected["workspaceProfileFailure"] = json!(failure);
+                                }
+                                Some(projected)
+                            })
                     } else {
                         None
                     };
@@ -1159,6 +1170,118 @@ fn diagnostic_workspace_scratch_is_private_at_creation() {
         scratch.path().metadata().unwrap().permissions().mode() & 0o777,
         0o700
     );
+}
+
+#[cfg(test)]
+#[test]
+fn workspace_profile_diagnostic_emits_only_the_two_known_labels() {
+    use crate::workspace_package_runner::progress::{WORKSPACE_PROFILE_CASE, failure_observation};
+
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let observed = |case: &str, marker: &str, finished: bool| {
+        let terminal = if finished {
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s"
+        } else {
+            ""
+        };
+        let stdout = format!(
+            "running 1 test\ntest {case} ... FAILED\n\nfailures:\n\n---- {case} stdout ----\n\nthread '{case}' panicked at fixture.rs:12:2:\n{marker}\nDO_NOT_EXPORT\n\nfailures:\n    {case}\n\n{terminal}\n"
+        );
+        failure_observation(
+            &stdout,
+            " Running tests/fixture.rs (target/debug/deps/fixture)\n",
+        )
+    };
+    let known = "COCKPIT_WORKSPACE_PROFILE_FAILURE:minimum:exit_status";
+    let duplicate_block = format!("{known}\n---- {WORKSPACE_PROFILE_CASE} stdout ----");
+    let conflicting_block = format!("{known}\n---- {WORKSPACE_PROFILE_CASE} stderr ----");
+    for (group, case, marker, finished, expect_labels) in [
+        (
+            "workspace_coverage_ordinary",
+            WORKSPACE_PROFILE_CASE,
+            known,
+            true,
+            true,
+        ),
+        ("other", WORKSPACE_PROFILE_CASE, known, true, false),
+        (
+            "workspace_coverage_ordinary",
+            "other_case",
+            known,
+            true,
+            false,
+        ),
+        (
+            "workspace_coverage_ordinary",
+            WORKSPACE_PROFILE_CASE,
+            known,
+            false,
+            false,
+        ),
+        (
+            "workspace_coverage_ordinary",
+            WORKSPACE_PROFILE_CASE,
+            "COCKPIT_WORKSPACE_PROFILE_FAILURE:unknown:exit_status",
+            true,
+            false,
+        ),
+        (
+            "workspace_coverage_ordinary",
+            WORKSPACE_PROFILE_CASE,
+            "COCKPIT_WORKSPACE_PROFILE_FAILURE:minimum:DO_NOT_EXPORT",
+            true,
+            false,
+        ),
+        (
+            "workspace_coverage_ordinary",
+            WORKSPACE_PROFILE_CASE,
+            "COCKPIT_WORKSPACE_PROFILE_FAILURE:minimum:exit_status\nCOCKPIT_WORKSPACE_PROFILE_FAILURE:minimum:exit_status",
+            true,
+            false,
+        ),
+        (
+            "workspace_coverage_ordinary",
+            WORKSPACE_PROFILE_CASE,
+            duplicate_block.as_str(),
+            true,
+            false,
+        ),
+        (
+            "workspace_coverage_ordinary",
+            WORKSPACE_PROFILE_CASE,
+            conflicting_block.as_str(),
+            true,
+            false,
+        ),
+    ] {
+        let id = format!("cockpit-cli/test/{group}");
+        let observation = observed(case, marker, finished);
+        let report = json!({
+            "schemaVersion":1,"state":"failed","metadataDigest":digest,"groupMetadataDigest":digest,
+            "targetInventory":[{"package":"cockpit-cli","kind":"test","name":group,"selected":true}],
+            "timing":{"groups":[{"id":id,"elapsedMs":12}]},
+            "groups":[{"package":"cockpit-cli","kind":"test","name":group,"id":id,
+                "state":"failed","processExitCode":101,"timedOut":false,
+                "failureReason":"command_failed","diagnostic":"DO_NOT_EXPORT",
+                "failedObservation":observation}],
+        });
+        let output = workspace_group_diagnostic(&report).unwrap();
+        assert_eq!(output["state"], "failed");
+        let case = &output["redGroups"][0]["case"];
+        if finished {
+            assert_eq!(case["classification"], "panic_observed");
+        }
+        let labels = &case["workspaceProfileFailure"];
+        if expect_labels {
+            assert_eq!(
+                labels,
+                &json!({"fixtureProfile":"minimum","assertion":"exit_status"})
+            );
+        } else {
+            assert!(labels.is_null());
+        }
+        assert!(!output.to_string().contains("DO_NOT_EXPORT"));
+    }
 }
 
 #[cfg(test)]
