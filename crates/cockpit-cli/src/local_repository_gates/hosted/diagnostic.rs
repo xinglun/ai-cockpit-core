@@ -196,8 +196,6 @@ fn write_row(row: serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-// Report only a committed observation. Never echo child output or let a
-// diagnostic write error affect the result or scratch custody.
 fn report_first_failure(
     stderr: &mut impl Write,
     host: &str,

@@ -26,8 +26,6 @@ pub(crate) mod mixed_governance_paired_gate;
 pub(crate) mod observer_gate;
 pub(crate) mod registered_test_environment;
 
-/// Check the whole logical argv before binding the caller's trusted base.
-/// The preflight caller keeps its separately verified Cargo executable.
 pub(crate) fn retirement_base<'a, 'b>(
     command: impl Iterator<Item = &'a std::ffi::OsStr>,
     base: &'b str,
