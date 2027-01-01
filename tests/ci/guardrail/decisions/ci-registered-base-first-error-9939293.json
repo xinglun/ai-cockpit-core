@@ -35,9 +35,16 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI plan review), 2027-01-01T10:21:49+09:00",
+    "reviewer": "OpenAI Codex (independent AI scoped content review), 2027-01-01T10:36:44+09:00",
     "independentOfImplementer": true,
-    "contentDigest": "f6190ac8467cf13dc7c9d3d26646db60f94221085376b929ab8fb8fb75d45ecc",
-    "report": "tests/ci/guardrail/reviews/ci-registered-base-first-error-independent-plan-0b111f5.md"
+    "contentDigest": "9731edc1e50e599567c45ebdc24a2f1675db1905cfbb22d1c659b7359fa4ebf4",
+    "report": "tests/ci/guardrail/reviews/ci-registered-base-first-error-independent-content-5715569.md"
+  },
+  "planRevision": "26cfcc5759f5d6fcc465e05fb2561b6282391ebd",
+  "contents": {
+    "crates/cockpit-cli/src/native_gate_execution.rs": "100644 763243caec761a6faad9b85ef95574f62fe62cc7",
+    "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs": "100644 0b11d6c53c0fc07b7c5ca93df0156f8b1d7b8bbd",
+    "crates/cockpit-cli/src/local_repository_gates/hosted.rs": "100644 81b6ad25b0a0d4185a538628a91790081ebd4652",
+    "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs": "100644 26857b130970d4db89275d37c8d57614230d2165"
   }
 }
