@@ -446,6 +446,40 @@ pub(super) fn run_diagnostic() -> Result<()> {
     result
 }
 
+fn report_native_unit(
+    evidence: &NativeEvidence,
+    identity: serde_json::Value,
+    output: &mut impl std::io::Write,
+) {
+    let (keys, results): (&[&str], &[&str]) = match identity["kind"].as_str() {
+        Some("native_command") => (&["kind", "role", "check", "part"], &["state", "exitCode"]),
+        Some("native_gate") => (&["kind", "gateId"], &["state"]),
+        Some("native_roster") => (
+            &["kind", "role", "check"],
+            &["state", "fullCount", "exclusiveCount", "complementCount"],
+        ),
+        _ => return,
+    };
+    let snapshot = evidence.phase_rows();
+    let mut matches = snapshot.iter().filter(|row| {
+        keys.iter()
+            .all(|&key| !identity[key].is_null() && row[key] == identity[key])
+    });
+    let Some(row) = matches.next() else { return };
+    if matches.next().is_some() {
+        return;
+    }
+    let mut unit = serde_json::json!({});
+    for &key in keys.iter().chain(results) {
+        let Some(value) = row.get(key) else { return };
+        unit[key] = value.clone();
+    }
+    let line = format!("Windows native unit result {unit}\n");
+    if line.len() <= 1024 {
+        let _ = output.write_all(line.as_bytes());
+    }
+}
+
 fn run_owned_native_checks(
     repo: &Path,
     roles: &[WindowsRole],
@@ -483,6 +517,11 @@ fn run_owned_native_checks(
     );
     if let Some(evidence) = evidence {
         evidence.git_path_gate(&git_gate);
+        report_native_unit(
+            evidence,
+            serde_json::json!({"kind":"native_gate","gateId":WINDOWS_GIT_PATH_GATE}),
+            &mut std::io::stderr(),
+        );
     }
     git_gate?;
     let diagnostics = if evidence.is_some() {
@@ -579,6 +618,11 @@ fn run_owned_native_checks(
                 );
                 if let Some(evidence) = evidence {
                     evidence.roster(role.name(), check.name, &baseline_roster, count);
+                    report_native_unit(
+                        evidence,
+                        serde_json::json!({"kind":"native_roster","role":role.name(),"check":check.name}),
+                        &mut std::io::stderr(),
+                    );
                 }
                 arguments = vec![exclusive, complement];
             }
@@ -588,6 +632,11 @@ fn run_owned_native_checks(
                 let result = command.status();
                 if let Some(evidence) = evidence {
                     evidence.command(role.name(), check.name, part, &result);
+                    report_native_unit(
+                        evidence,
+                        serde_json::json!({"kind":"native_command","role":role.name(),"check":check.name,"part":part}),
+                        &mut std::io::stderr(),
+                    );
                 }
                 let result = result.with_context(|| format!("could not start {}", check.name))?;
                 ensure!(
@@ -800,6 +849,98 @@ mod tests {
                 .len(),
             roles.len()
         );
+    }
+
+    #[test]
+    fn unit_report_selects_the_recorded_part_across_shards() {
+        use serde_json::json;
+        let key = json!({"kind":"native_command","role":"repository-library-remaining","check":"suite","part":1});
+        let mut row = key.clone();
+        row["state"] = json!("failed");
+        row["exitCode"] = json!(101);
+        let mut other = row.clone();
+        other["part"] = json!(0);
+        other["state"] = json!("passed");
+        other["exitCode"] = json!(0);
+        let rows = vec![
+            row.clone(),
+            other.clone(),
+            json!({"kind":"native_command","role":"boundaries","check":"suite","part":1,"state":"not_started","exitCode":null}),
+        ];
+        let evidence = NativeEvidence::from_rows(rows.clone());
+        let mut out = Vec::new();
+        report_native_unit(&evidence, key.clone(), &mut out);
+        let line = std::str::from_utf8(&out)
+            .unwrap()
+            .strip_prefix("Windows native unit result ")
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(line).unwrap(),
+            row
+        );
+        assert_eq!(evidence.phase_rows(), rows);
+        let single = NativeEvidence::from_rows(vec![row.clone()]);
+        let mut partial = key.clone();
+        partial.as_object_mut().unwrap().remove("part");
+        let mut missing = Vec::new();
+        report_native_unit(&single, partial, &mut missing);
+        assert!(missing.is_empty());
+        for records in [vec![other], vec![row.clone(), row]] {
+            let mut out = Vec::new();
+            report_native_unit(&NativeEvidence::from_rows(records), key.clone(), &mut out);
+            assert!(out.is_empty());
+        }
+    }
+
+    #[test]
+    fn unit_report_is_bounded_redacted_and_best_effort() {
+        use serde_json::json;
+        struct Writer(Vec<u8>, usize);
+        impl std::io::Write for Writer {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                if self.1 == 0 {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                let n = bytes.len().min(self.1);
+                self.0.extend_from_slice(&bytes[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let evidence = NativeEvidence::default();
+        evidence.roster("role", "suite", "private\nmaterial", 2);
+        evidence.git_path_gate(&Ok(()));
+        evidence.command(
+            "role",
+            "suite",
+            0,
+            &Err(std::io::ErrorKind::NotFound.into()),
+        );
+        let original = evidence.phase_rows();
+        for key in [
+            json!({"kind":"native_roster","role":"role","check":"suite"}),
+            json!({"kind":"native_gate","gateId":WINDOWS_GIT_PATH_GATE}),
+            json!({"kind":"native_command","role":"role","check":"suite","part":0}),
+        ] {
+            let mut writer = Writer(Vec::new(), 3);
+            report_native_unit(&evidence, key.clone(), &mut writer);
+            let text = String::from_utf8(writer.0).unwrap();
+            assert!(text.ends_with('\n') && text.len() <= 1024);
+            let unit: serde_json::Value =
+                serde_json::from_str(text.strip_prefix("Windows native unit result ").unwrap())
+                    .unwrap();
+            let mut expected = original
+                .iter()
+                .find(|row| row["kind"] == key["kind"])
+                .unwrap()
+                .clone();
+            expected.as_object_mut().unwrap().remove("libtestRecords");
+            assert_eq!(unit, expected);
+            report_native_unit(&evidence, key, &mut Writer(Vec::new(), 0));
+        }
+        assert_eq!(evidence.phase_rows(), original);
     }
 
     #[test]
