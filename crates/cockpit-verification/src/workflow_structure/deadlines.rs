@@ -1,3 +1,4 @@
+#[path = "deadlines/linux_diagnostic_budget_rule.rs"]
 mod linux_diagnostic_budget_rule;
 use linux_diagnostic_budget_rule::linux_diagnostic_budget;
 #[path = "deadlines/release_job_envelopes.rs"]
