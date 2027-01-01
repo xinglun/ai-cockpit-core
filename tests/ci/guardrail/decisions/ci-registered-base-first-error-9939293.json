@@ -1,0 +1,37 @@
+{
+  "id": "ci-registered-base-first-error-9939293",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Core CLI only. Parent 993929338acf67fc56fcdb07799ebeef7ac364f7 tree c42bdf2c8298703a20a9d4f92034d1c8ee764812. Ordered inputs mode 100644 blobs aa7fe2aa8b16ee6bd1d76a512bb3b0410d28511d, 42eec57be19a1b4df95abe14fbf0f1402cc85bec, 6678a9a732c1d06595efb28cd5fb76bd96b8b2ae, cacfacbc94a42612a5cb4fdfb04561a81048f189. Unchanged since baseline. Codex sole writer only after independent prior acceptance under the existing checker. Stop on drift.\n\nConsolidate the repeated ci_retired_feature_policy command check and --base binding inside native_gate_execution.rs. Retain repository_gate_manifest.json afb8d0aba1618ddc29f5764c20ef0cee08125797, gate_plan.rs c71b26f4613d6158d1ba406901df10c4ba45c5c3 and independent retirement_policy.rs ba3c671f13175fccd62c7901825cc91f2f733f71 authority. Compare complete registered argv losslessly before appending exactly one base pair. Preserve each caller's own bound base, original rejection, order, executable identity (including preflight Cargo identity), behavior checks, special commands, environment, supervision, dependencies, cleanup, deadlines, coverage, trusted controller and release boundaries. No re-selection, new wrapper, workflow, registration, change to retirement policy, authority or permission.\n\nIn Linux hosted diagnostic only, after successful original out-row emission identify the first Failed observation once on existing stderr using bounded registered identity, native target, run/attempt, fixed reason, observed exit or unknown, elapsed time. No raw child output, paths, inferred cause or new receipt fields. Preserve original JSON, partial and unknown states, custody stop, cleanup, exit status and formal separation. Keep all existing assertions. No hosted, release or physical credit from local results.",
+  "paths": [
+    "crates/cockpit-cli/src/native_gate_execution.rs",
+    "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
+    "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
+    "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Review exact inputs and final sources under original rules. Verify same registered argv across applicable preflight, diagnostic, formal and release execution, original command identity, independent base selection, all impact and proof obligations, 328 Gates and 161 prePush unchanged. Keep required checks for all five hosts. No rule withdrawal. Pending.",
+      "evidence": [
+        "crates/cockpit-cli/src/native_gate_execution.rs",
+        "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs",
+        "crates/cockpit-verification/src/retirement_policy.rs",
+        "crates/cockpit-verification/src/gate_plan.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "On the fixed candidate run locked offline cockpit-cli --bin ai-cockpit tests including source_checks_use_exact_local_command_and_bound_retirement_base, hosted_gate_route_validation_keeps_existing_bindings_and_diagnostics, native_gate_publishes_cleanup_uncertainty_even_without_output_capture and Linux diagnostic_workspace_readout_preserves_stock_failure_and_withholds_raw_content. Exercise matching and drifted arguments, single suffix, unchanged unrelated commands, first versus subsequent failures and unknown exit with no raw output. Run cockpit-verification --test retirement_policy, existing Linux component join identity tests, format, diff, strict Clippy, SSOT, source budget, dependencies, old checker and independent content review. Check applicable registered proofs. Separate actual five-host and formal/release evidence. All not_run.",
+      "evidence": [
+        "crates/cockpit-cli/src/native_gate_execution.rs",
+        "crates/cockpit-cli/src/repository_precheck/candidate_effects.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs",
+        "crates/cockpit-verification/tests/retirement_policy.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/hosted_component_join_tests.rs"
+      ]
+    }
+  ]
+}
