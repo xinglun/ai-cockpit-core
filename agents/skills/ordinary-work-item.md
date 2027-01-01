@@ -40,9 +40,15 @@ Amend via `work-item amend --request`, reason and current `expectedContractDiges
 
 ## Optional formal verification
 
-Use the same review for every Work Item. Identify the invariant the change could affect, the practical consequence of violating it, and the important combinations ordinary tests miss that formal verification could usefully cover. Clarify missing facts before recommending. For unrelated changes or where a proof adds no useful coverage, continue ordinary checks.
+For every Work Item, check `work-item inspect` (`implementationApproach`).
+Identify the invariant at risk, consequences and combinations tests miss.
+Clarify unknowns before recommending proof. Continue ordinary checks if
+unrelated or proof adds no coverage.
 
-Record the reason for a recommendation through a normal Contract amendment to `/formalVerification`. Record an explicit `decision` of `enabled` or `disabled` separately in the same object. `work-item inspect` shows the review prompt, recorded plan, or decision guidance in `implementationApproach`. When enabled, follow the project's existing tools and process and record the outcome through the ordinary Work Item evidence workflow.
+Record the recommendation rationale through a normal Contract amendment
+to `/formalVerification`. Record an explicit `decision` of `enabled` or
+`disabled` separately in the same object. When enabled, follow existing project
+tools and process and record the result as ordinary Work Item evidence.
 
 ## Bounded task mode
 
