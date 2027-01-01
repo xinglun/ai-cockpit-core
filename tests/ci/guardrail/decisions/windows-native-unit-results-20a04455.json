@@ -17,10 +17,8 @@
       ]
     }
   ],
-  "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
-    "independentOfImplementer": true,
-    "contentDigest": "ea3499e68fece151064211d0dc34eb118f83d24e7b7298f4eb8eaa1e3dc2ef61",
-    "report": "tests/ci/guardrail/reviews/linear-windows-mac-independent-plan-a3685ca3.md"
+  "planRevision": "bc96c0819d38275fb0521935664b80bd510bec5a",
+  "contents": {
+    "tests/ci/gate-plan-artifact/src/windows_native_runner.rs": "100644 49a420b08d8cada3d52f38777f35eebf52d49280"
   }
 }
