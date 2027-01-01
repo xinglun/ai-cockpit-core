@@ -17,5 +17,10 @@
       ]
     }
   ],
-  "acceptance": null
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "007503dc84ef50a754fd6a973378812620f3323377c30f0d4ef785eee1d386ed",
+    "report": "tests/ci/guardrail/reviews/joint-forward-windows-mac-independent-plan-1c397c12.md"
+  }
 }
