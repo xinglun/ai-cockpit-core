@@ -86,6 +86,21 @@ fn registered_git_path_command(controller: &[u8], candidate: &[u8]) -> Result<Ve
     Ok(argv)
 }
 
+fn checkout_git_command(repo: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .current_dir(repo)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        .env_remove("GIT_NAMESPACE")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args(["--no-replace-objects", "--literal-pathspecs"]);
+    command
+}
+
 fn committed_git_path_manifest(repo: &Path, revision: &str) -> Result<Vec<u8>> {
     let full_oid = |value: &str| {
         cockpit_release_platform_verifier::shared_lower_hex::has_width(value, &[40, 64])
@@ -94,20 +109,7 @@ fn committed_git_path_manifest(repo: &Path, revision: &str) -> Result<Vec<u8>> {
         full_oid(revision),
         "Windows Gate tested revision is not exact"
     );
-    let git = |argv: &[&str]| -> std::io::Result<std::process::Output> {
-        Command::new("git")
-            .current_dir(repo)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_COMMON_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_OBJECT_DIRECTORY")
-            .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
-            .env_remove("GIT_NAMESPACE")
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .args(["--no-replace-objects", "--literal-pathspecs"])
-            .args(argv)
-            .output()
-    };
+    let git = |argv: &[&str]| checkout_git_command(repo).args(argv).output();
     let tree = git(&[
         "ls-tree",
         "-lz",
@@ -381,6 +383,165 @@ fn ensure_plain_diagnostic_checkout(repo: &Path) -> Result<()> {
     Ok(())
 }
 
+const REVIEWED_READER_TREE: &str = "01e870560b5a33cff0cc111d5ab900725f46ac94";
+const READER_REVIEW_PATHS: [&str; 4] = [
+    "tests/ci/guardrail/reviews/baseline-e27109b.md",
+    "tests/ci/guardrail/reviews/linux-test-fixes.md",
+    "tests/ci/guardrail/reviews/ordinary-audit-subtotal-aggregation-content.md",
+    "tests/ci/guardrail/reviews/ordinary-audit-subtotal-aggregation.md",
+];
+const MAX_READER_INPUT_BYTES: usize = 1024 * 1024;
+
+fn reader_bytes_digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn reader_git_bytes(repo: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let mut command = checkout_git_command(repo);
+    without_workflow_credentials(&mut command);
+    for (key, _) in env::vars_os() {
+        let name = key.to_string_lossy();
+        if name.to_ascii_uppercase().starts_with("GIT_")
+            && !command.get_envs().any(|(controlled, value)| {
+                value.is_some() && name.eq_ignore_ascii_case(&controlled.to_string_lossy())
+            })
+        {
+            command.env_remove(key);
+        }
+    }
+    let output = command
+        .arg("--no-optional-locks")
+        .args(args)
+        .output()
+        .ok()?;
+    (output.status.success() && output.stderr.is_empty()).then_some(output.stdout)
+}
+
+fn reader_entry_id(listing: &[u8], path: &str, index: bool) -> Option<String> {
+    let record = std::str::from_utf8(listing).ok()?.strip_suffix('\0')?;
+    if record.contains('\0') {
+        return None;
+    }
+    let (metadata, actual) = record.split_once('\t')?;
+    if actual != path {
+        return None;
+    }
+    let words: Vec<_> = metadata.split_ascii_whitespace().collect();
+    let oid = match (index, words.as_slice()) {
+        (true, ["100644", oid, "0"]) | (false, ["100644", "blob", oid]) => *oid,
+        _ => return None,
+    };
+    cockpit_release_platform_verifier::shared_lower_hex::has_width(oid, &[40, 64])
+        .then(|| oid.to_owned())
+}
+
+fn reader_blob_digest(repo: &Path, oid: &str) -> Option<String> {
+    let size = reader_git_bytes(repo, &["cat-file", "-s", oid])?;
+    let size: usize = std::str::from_utf8(&size).ok()?.trim().parse().ok()?;
+    if size > MAX_READER_INPUT_BYTES {
+        return None;
+    }
+    let bytes = reader_git_bytes(repo, &["cat-file", "blob", oid])?;
+    (bytes.len() == size).then(|| reader_bytes_digest(&bytes))
+}
+
+fn reader_worktree_digest(repo: &Path, path: &str) -> Option<String> {
+    use std::io::Read;
+    let file = repo.join(path);
+    if !fs::symlink_metadata(&file).ok()?.is_file() || file.canonicalize().ok()? != file {
+        return None;
+    }
+    let file = fs::File::open(file).ok()?;
+    let size = usize::try_from(file.metadata().ok()?.len()).ok()?;
+    if size > MAX_READER_INPUT_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take((MAX_READER_INPUT_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() == size).then(|| reader_bytes_digest(&bytes))
+}
+
+fn reader_comparison(left: Option<&str>, right: Option<&str>) -> &'static str {
+    match (left, right) {
+        (Some(a), Some(b)) if a == b => "match",
+        (Some(_), Some(_)) => "mismatch",
+        _ => "unknown",
+    }
+}
+
+fn reader_checkout_row(repo: &Path, revision: &str, path: &str) -> serde_json::Value {
+    use serde_json::json;
+    let leaf = path.rsplit_once('/').map_or(path, |(_, leaf)| leaf);
+    let reviewed = reader_git_bytes(repo, &["ls-tree", "-z", REVIEWED_READER_TREE, "--", leaf])
+        .and_then(|bytes| reader_entry_id(&bytes, leaf, false));
+    let head = reader_git_bytes(repo, &["ls-tree", "-z", revision, "--", path])
+        .and_then(|bytes| reader_entry_id(&bytes, path, false));
+    let index = reader_git_bytes(repo, &["ls-files", "--stage", "-z", "--", path])
+        .and_then(|bytes| reader_entry_id(&bytes, path, true));
+    let head_bytes = head
+        .as_deref()
+        .and_then(|oid| reader_blob_digest(repo, oid));
+    let index_bytes = if index == head {
+        head_bytes.clone()
+    } else {
+        index
+            .as_deref()
+            .and_then(|oid| reader_blob_digest(repo, oid))
+    };
+    let worktree = reader_worktree_digest(repo, path);
+    json!({
+        "path":path,"reviewedBlob":reviewed,"headBlob":head,"indexBlob":index,
+        "headSha256":head_bytes,"indexSha256":index_bytes,"worktreeSha256":worktree,
+        "headToReviewed":reader_comparison(head.as_deref(), reviewed.as_deref()),
+        "headToIndex":reader_comparison(head_bytes.as_deref(), index_bytes.as_deref()),
+        "headToWorktree":reader_comparison(head_bytes.as_deref(), worktree.as_deref()),
+        "indexToWorktree":reader_comparison(index_bytes.as_deref(), worktree.as_deref())
+    })
+}
+
+fn observe_reader_checkout(repo: &Path, revision: &str) -> serde_json::Value {
+    use serde_json::json;
+    let line = |args: &[&str]| {
+        let output = reader_git_bytes(repo, args)?;
+        let line = std::str::from_utf8(&output).ok()?.strip_suffix('\n')?;
+        Some(line.strip_suffix('\r').unwrap_or(line).to_owned())
+    };
+    let head_matches = || {
+        line(&["rev-parse", "--show-toplevel"]).is_some_and(|top| {
+            Path::new(&top).is_absolute()
+                && Path::new(&top)
+                    .canonicalize()
+                    .is_ok_and(|path| path == repo)
+        }) && line(&["rev-parse", "--verify", "HEAD"]).as_deref() == Some(revision)
+    };
+    let rows = head_matches()
+        .then(|| READER_REVIEW_PATHS.map(|path| reader_checkout_row(repo, revision, path)))
+        .filter(|_| head_matches());
+    let state = if rows.is_some() { "sampled" } else { "unknown" };
+    let rows = rows.unwrap_or_else(|| {
+        READER_REVIEW_PATHS.map(|path| {
+            json!({
+                "path":path,"headToReviewed":"unknown","headToIndex":"unknown",
+                "headToWorktree":"unknown","indexToWorktree":"unknown"
+            })
+        })
+    });
+    json!({"candidateSha":revision,"state":state,"files":rows})
+}
+
+fn retain_reader_observation(receipt: &mut serde_json::Value, observation: serde_json::Value) {
+    const FIELD: &str = "readerCheckoutBytes";
+    receipt[FIELD] = observation;
+    if !serde_json::to_vec(receipt).is_ok_and(|bytes| bytes.len() < 1024 * 1024) {
+        if let Some(object) = receipt.as_object_mut() {
+            object.remove(FIELD);
+        }
+    }
+}
+
 pub(super) fn run_diagnostic() -> Result<()> {
     const NATIVE: &str = "x86_64-pc-windows-msvc";
     ensure!(
@@ -404,6 +565,7 @@ pub(super) fn run_diagnostic() -> Result<()> {
         "Windows diagnostics require the registered native Rust compiler host"
     );
     ensure_diagnostic_source(&repo, &context.candidate_sha)?;
+    let reader_checkout = observe_reader_checkout(&repo, &context.candidate_sha);
     let roles = [
         WindowsRole::Boundaries,
         WindowsRole::RepositoryLifecycle,
@@ -435,7 +597,8 @@ pub(super) fn run_diagnostic() -> Result<()> {
         )
     });
     let scope = roles.map(WindowsRole::name);
-    let receipt = evidence.render(&context, &scope, result.is_ok());
+    let mut receipt = evidence.render(&context, &scope, result.is_ok());
+    retain_reader_observation(&mut receipt, reader_checkout);
     let provider_temp =
         env::var_os("RUNNER_TEMP").context("missing native diagnostic provider temp")?;
     save_win_native_component(Path::new(&provider_temp), &receipt)?;
@@ -950,4 +1113,74 @@ mod tests {
         assert_eq!(native_slots(2, Some(16384)).get(), 1);
         assert_eq!(native_slots(8, Some(8192)).get(), 2);
     }
+}
+
+#[test]
+fn windows_reader_checkout_reports_raw_bytes_without_exposing_content() {
+    let temporary = tempfile::tempdir().unwrap();
+    let repo = temporary.path().canonicalize().unwrap();
+    let git = |args: &[&str]| reader_git_bytes(&repo, args).unwrap();
+    git(&["init", "-q"]);
+    let path = READER_REVIEW_PATHS[0];
+    let file = repo.join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, b"PRIVATE_FIXTURE\n").unwrap();
+    let stage_raw = || {
+        let object = git(&["hash-object", "--no-filters", "-w", "--", path]);
+        let object = std::str::from_utf8(&object).unwrap().trim();
+        git(&[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{object},{path}"),
+        ]);
+    };
+    stage_raw();
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "-qm",
+        "reader fixture",
+        "--no-gpg-sign",
+    ]);
+    let head = String::from_utf8(git(&["rev-parse", "HEAD"])).unwrap();
+    let sample = || observe_reader_checkout(&repo, head.trim());
+    let first = sample();
+    assert_eq!(first["files"][0]["headToIndex"], "match");
+    assert_eq!(first["files"][0]["headToWorktree"], "match");
+    assert_eq!(first["files"][0]["headToReviewed"], "unknown");
+    assert_eq!(first["files"][1]["headToIndex"], "unknown");
+    assert!(!first.to_string().contains("PRIVATE_FIXTURE"));
+    fs::write(&file, b"PRIVATE_FIXTURE\r\n").unwrap();
+    let dirty = sample();
+    assert_eq!(dirty["files"][0]["headToIndex"], "match");
+    assert_eq!(dirty["files"][0]["headToWorktree"], "mismatch");
+    stage_raw();
+    let staged = sample();
+    assert_eq!(staged["files"][0]["headToIndex"], "mismatch");
+    assert_eq!(staged["files"][0]["indexToWorktree"], "match");
+    assert_eq!(
+        observe_reader_checkout(file.parent().unwrap(), head.trim())["state"],
+        "unknown"
+    );
+    assert_eq!(
+        observe_reader_checkout(&repo, &"0".repeat(40))["files"][0]["headToIndex"],
+        "unknown"
+    );
+}
+
+#[test]
+fn windows_reader_checkout_observation_keeps_existing_receipt_size_bound() {
+    use serde_json::json;
+    let mut receipt = json!({"prior": "x".repeat(1024 * 1024 - 13)});
+    let before = receipt.clone();
+    assert!(serde_json::to_vec(&before).unwrap().len() < 1024 * 1024);
+    retain_reader_observation(&mut receipt, json!({"files":[]}));
+    assert_eq!(receipt, before);
+    let mut receipt = json!({"state":"passed"});
+    retain_reader_observation(&mut receipt, json!({"files":[]}));
+    assert_eq!(receipt["readerCheckoutBytes"]["files"], json!([]));
 }
