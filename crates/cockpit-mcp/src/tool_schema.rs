@@ -724,10 +724,12 @@ pub(super) fn mcp_tool_schema(tool: ToolName) -> Value {
         ),
         ToolName::CapabilityShow => {
             let specs = cockpit_interface::interface_description::capability_show_interface_specs();
-            object_schema(
+            let mut schema = object_schema(
                 capability_parameter_properties(specs),
                 &capability_parameter_required(specs),
-            )
+            );
+            schema["not"] = json!({"required":["document"], "minProperties":2});
+            schema
         }
         ToolName::WorkItemGet => {
             let mut schema = object_schema(id_properties, &[]);

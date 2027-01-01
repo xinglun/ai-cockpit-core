@@ -534,7 +534,7 @@ pub fn handle_request(request: &Value, runtime: &cockpit_protocol::RuntimeContex
                     "version": &runtime.runtime_version,
                     "runtimeDigest": &runtime.runtime_digest,
                 },
-                "instructions": "When composing CLI calls, consult `ai-cockpit help --format json`. For MCP tools, use their declared schemas."
+                "instructions": "When composing CLI calls, consult `ai-cockpit help --format json`. For MCP tools, use their declared schemas. Find capability_show in tools/list and pass only {\"document\":\"first-start\"} for the first-start procedure. Use only listed and authorized tools. Other operations require another authorized channel or a person."
             }
         }),
         Some("tools/list") => json!({
@@ -652,6 +652,10 @@ fn handle_request_for_repo_with_cleanup_discovery(
         ToolCall::GitlabMergeObserve(iid) => {
             require_compatible(repo, runtime).map(|_| observe_host_merge(repo, iid, gitlab_host))
         }
+        ToolCall::CapabilityDocument(document) => Ok(json!({
+            "document": document,
+            "body": cockpit_agent::first_start_procedure()
+        })),
         ToolCall::CapabilityShow {
             surface,
             format,

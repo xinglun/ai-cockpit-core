@@ -501,6 +501,11 @@ fn mcp_initialize_and_tool_list_are_read_only_and_deterministic() {
         &runtime,
     );
     assert_eq!(initialize["result"]["protocolVersion"], "2025-06-18");
+    let instructions = initialize["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("tools/list"));
+    assert!(instructions.contains("capability_show"));
+    assert!(instructions.contains(r#"{"document":"first-start"}"#));
+    assert!(!instructions.contains(cockpit_agent::first_start_procedure()));
     let tools = handle_request(
         &serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
         &runtime,
@@ -943,6 +948,15 @@ fn capability_show_schema_projects_the_exact_protocol_parameter_set() {
         .iter()
         .find(|tool| tool["name"] == "capability_show")
         .expect("capability_show tool");
+    assert_eq!(
+        capability["inputSchema"]["not"],
+        serde_json::json!({"required":["document"], "minProperties":2})
+    );
+    assert_eq!(capability["inputSchema"]["additionalProperties"], false);
+    assert_eq!(
+        capability["inputSchema"]["properties"]["document"]["enum"],
+        serde_json::json!(["first-start"])
+    );
     let properties = capability["inputSchema"]["properties"]
         .as_object()
         .expect("capability_show properties");
@@ -2887,6 +2901,64 @@ fn capability_show_describes_outcome_without_repository_observation() {
             .expect("markdown body")
             .contains("接口事实")
     );
+}
+
+#[test]
+fn capability_show_reads_only_the_canonical_first_start_document() {
+    use serde_json::json;
+    let directory = TestTempDir::new("cockpit-mcp-first-start");
+    let runtime = test_runtime_context();
+    let call = |arguments: serde_json::Value| {
+        handle_request_for_repo(
+            &json!({"jsonrpc":"2.0","id":16,"method":"tools/call",
+            "params":{"name":"capability_show","arguments":arguments}}),
+            directory.path(),
+            &runtime,
+        )
+    };
+    let response = call(json!({"document":"first-start"}));
+    let expected = json!({"document":"first-start","body":cockpit_agent::first_start_procedure()});
+    assert_eq!(response["result"]["isError"], false);
+    assert_eq!(response["result"]["structuredContent"], expected);
+    assert_eq!(
+        response["result"]["content"],
+        json!([{"type":"text","text":expected.to_string()}])
+    );
+    for invalid in [
+        json!(null),
+        json!(false),
+        json!(1),
+        json!([]),
+        json!({}),
+        json!(""),
+        json!("other"),
+    ] {
+        assert_eq!(call(json!({"document":invalid}))["result"]["isError"], true);
+    }
+    for (key, value) in [
+        (
+            "surface",
+            cockpit_interface::interface_description::CAPABILITY_SHOW_SURFACE_VALUES[0],
+        ),
+        (
+            "format",
+            cockpit_interface::interface_description::CAPABILITY_SHOW_DEFAULT_FORMAT,
+        ),
+        (
+            "language",
+            cockpit_interface::interface_description::CAPABILITY_SHOW_DEFAULT_LANGUAGE,
+        ),
+        ("extra", "unknown"),
+    ] {
+        for argument in [json!(value), json!(null)] {
+            assert_eq!(
+                call(json!({"document":"first-start",(key):argument}))["result"]["isError"],
+                true,
+                "{key}"
+            );
+        }
+    }
+    assert!(directory.path().read_dir().unwrap().next().is_none());
 }
 
 #[test]
