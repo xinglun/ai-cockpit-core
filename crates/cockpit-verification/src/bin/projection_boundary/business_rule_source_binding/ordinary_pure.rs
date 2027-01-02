@@ -144,7 +144,7 @@ pub(super) const BINDINGS: &[Binding] = &[
     Binding {
         path: "crates/cockpit-core/src/file_size_exit_rule.rs",
         anchors: &["rule"],
-        digest: "89864b220adb5f67be02ad0705dbf90aeb360aedd0c39532918e801ff9562f68",
+        digest: "e50d5ca95b19cf7553353d597b38366f14e45e9480d3b1d7ecf8088c9af2ab70",
     },
     Binding {
         path: "crates/cockpit-core/src/core_source_file_budget.rs",
