@@ -38,6 +38,20 @@ top-level の `finish`、`archive`、`close` は既存の stdout lifecycle JSON 
 `ai-cockpit work-item outcome --repo <repository> --id <work-item>` で durable handoff
 を決定的に再生できます。
 
+## ライフサイクル時刻を指定のタイムゾーンで表示する
+
+Outcome を読み取るときは、上の CLI コマンドに
+`--display-timezone Asia/Tokyo` を加えるか、MCP の `work_item_outcome` に
+`displayTimezone: "Asia/Tokyo"` を渡します。IANA タイムゾーンが変えるのは
+人向けの引き継ぎ表示だけです。記録済みの UTC は変わらず、記録のない遷移と
+確認できない経過時間は不明のままです。
+
+CLI で `--json` とタイムゾーンを指定すると、Outcome の項目に加えて
+`humanHandoff` と `displayTimezone` を取得できます。MCP の
+`structuredContent` では表示に `humanHandoff`、事実の参照に `outcome`
+を使います。変更不可のアーカイブを `--delivery` または `delivery: true`
+で配信するときは、タイムゾーンの指定を省きます。
+
 ## archive の delivery 境界
 
 `archive` と対応する historical-archive 経路は常に完全な human Outcome を準備します。
