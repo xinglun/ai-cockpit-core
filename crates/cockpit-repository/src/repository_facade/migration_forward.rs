@@ -120,24 +120,34 @@ pub(super) fn require_migration_custody(
     pending: &PendingMigration,
 ) -> Result<(), ObserverError> {
     pinned.require_current()?;
-    for (parent, path, expected) in [
-        (ai, ai_path, pending.checkout_identity),
-        (
-            migrations,
-            migrations_path,
-            pending.migration_directory_identity,
-        ),
-    ] {
-        if directory_identity(path, parent)? != expected
-            || directory_identity(path, &PinnedRoot::open(path)?.directory()?)? != expected
-        {
+    let require_identity = |directory: &Dir, path: &Path, expected: [u64; 2]| {
+        if directory_identity(path, directory)? != expected {
             return Err(state_error(
                 path,
                 "migration directory identity changed; preserve the original transaction",
             ));
         }
-    }
-    Ok(())
+        Ok(())
+    };
+    let reopen_ai = || open_cap_directory_nofollow_strict(&pinned.directory()?, ".ai", ai_path);
+    require_identity(ai, ai_path, pending.checkout_identity)?;
+    require_identity(&reopen_ai()?, ai_path, pending.checkout_identity)?;
+
+    require_identity(
+        migrations,
+        migrations_path,
+        pending.migration_directory_identity,
+    )?;
+    let current_ai = reopen_ai()?;
+    require_identity(&current_ai, ai_path, pending.checkout_identity)?;
+    let current_migrations =
+        open_cap_directory_nofollow_strict(&current_ai, "migrations", migrations_path)?;
+    require_identity(
+        &current_migrations,
+        migrations_path,
+        pending.migration_directory_identity,
+    )?;
+    pinned.require_current()
 }
 
 pub fn resume_pending_migration(
