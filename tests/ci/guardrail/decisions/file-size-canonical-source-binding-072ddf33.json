@@ -15,5 +15,11 @@
         "crates/cockpit-core/tests/formal/file_size_exit.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "fa5112e41e67d1e8e3e5d95da6c7a2e8b8d1063b726fcb64639c9dbfff7a1ec9",
+    "report": "tests/ci/guardrail/reviews/file-size-canonical-source-binding-independent-plan-6c955168.md"
+  }
 }
