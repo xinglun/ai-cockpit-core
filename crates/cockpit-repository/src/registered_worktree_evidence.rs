@@ -743,7 +743,8 @@ pub(crate) fn read_registered_worktree_file_bounded(
     reference: &str,
     maximum_bytes: usize,
 ) -> Result<Vec<u8>, String> {
-    read_bounded_worktree_file(root, reference, maximum_bytes, false)
+    let opened = open_registered_worktree_file_with_context(root, reference)?;
+    read_bounded_worktree_file(opened, maximum_bytes, false)
 }
 
 pub(super) fn read_current_evidence_record(
@@ -751,16 +752,16 @@ pub(super) fn read_current_evidence_record(
     reference: &str,
     maximum_bytes: usize,
 ) -> Result<Vec<u8>, String> {
-    read_bounded_worktree_file(root, reference, maximum_bytes, true)
+    let opened = open_registered_worktree_file_with_context(root, reference)?;
+    read_bounded_worktree_file(opened, maximum_bytes, true)
 }
 
 fn read_bounded_worktree_file(
-    root: &Path,
-    reference: &str,
+    mut opened: OpenedRegisteredWorktreeFile,
     maximum_bytes: usize,
     require_stable_single_link: bool,
 ) -> Result<Vec<u8>, String> {
-    let mut opened = open_registered_worktree_file_with_context(root, reference)?;
+    let reference = opened.reference.as_str();
     let unchanged_single_link = |file: &fs::File| -> Result<DirectoryChangeToken, String> {
         if single_link(file).ok() != Some(true) {
             return Err("evidence does not have a single link".into());
@@ -779,14 +780,8 @@ fn read_bounded_worktree_file(
     if bytes.len() > maximum_bytes {
         return Err(format!("evidence exceeds bounded read limit: {reference}"));
     }
-    verify_opened_directory_chain(
-        &opened.canonical_root,
-        &opened.directory_chain,
-        &opened.reference,
-    )?;
-    opened
-        .mutation_observer
-        .verify_unchanged(&opened.reference)?;
+    verify_opened_directory_chain(&opened.canonical_root, &opened.directory_chain, reference)?;
+    opened.mutation_observer.verify_unchanged(reference)?;
     if let Some(initial) = initial
         && initial != unchanged_single_link(&opened.file)?
     {
@@ -846,4 +841,43 @@ where
         .mutation_observer
         .verify_unchanged(&opened.reference)?;
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod bounded_read_tests {
+    use super::{read_current_evidence_record, read_registered_worktree_file_bounded};
+    use std::fs;
+
+    #[test]
+    fn bounded_entrypoints_preserve_empty_ordinary_and_limit_files() {
+        let directory = tempfile::tempdir().expect("temporary read root");
+        let limit = 4 * 1024 * 1024;
+        for (name, bytes) in [
+            ("empty", Vec::new()),
+            (
+                "ordinary",
+                b"ordinary evidence
+"
+                .to_vec(),
+            ),
+            ("at-limit", vec![b'a'; limit]),
+        ] {
+            let path = directory.path().join(name);
+            fs::write(&path, &bytes).expect("write ordinary fixture");
+            assert_eq!(
+                read_registered_worktree_file_bounded(directory.path(), name, limit)
+                    .expect("bounded evidence"),
+                bytes
+            );
+            assert_eq!(
+                read_current_evidence_record(directory.path(), name, limit)
+                    .expect("bounded current evidence"),
+                bytes
+            );
+            assert_eq!(
+                fs::read(&path).expect("read fixture after observation"),
+                bytes
+            );
+        }
+    }
 }
