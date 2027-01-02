@@ -38,16 +38,19 @@
   "gates": [],
   "retiredGates": [],
   "scopeCorrections": [],
-  "planRevision": null,
-  "contents": {},
+  "planRevision": "6dd70885e8b23a2ee14ed184f1ba6e1e49f40ec7",
+  "contents": {
+    "crates/cockpit-verification/src/guardrail.rs": "100644 7618c14f6dc30607cc0750678eef6d692bed423b",
+    "crates/cockpit-verification/src/guardrail/tests.rs": "100644 22b42de8b4b46cc08377f8955df099cebeb34759"
+  },
   "amendment": {
     "parent": "c1aaa904914d1b8bd4bd5e5b2211a92c09feff66",
     "predecessor": "joint-native-diagnostics-and-gate-retention-8064df91"
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI scoped plan review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "92cba1c428019eb41c60d67b3825afc3241ec4b7cf4b650dfa02e0ccee9c764e",
-    "report": "sha256:5df107b270420ddbc7be4db76bd97ed7df6d48cf99ed26bab986c90bbf7b66e8"
+    "contentDigest": "809621b972722194c60addcb2af4dfb36bb2ba0092a0093e369ec78979d7912b",
+    "report": "sha256:2714ff302950445ba950caf65bcf7b97613cfefb7df868c1c36cb54c492087e1"
   }
 }
