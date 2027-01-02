@@ -34,6 +34,18 @@ capabilityClaims:
 返回的正文或 stderr，人工也可以用 `ai-cockpit work-item outcome --repo <repository> --id <work-item>`
 确定性重放持久交接。
 
+## 按指定时区显示生命周期时间
+
+只读查询 Outcome 时，可在上方 CLI 命令中加上
+`--display-timezone Asia/Tokyo`，或向 MCP `work_item_outcome` 传入
+`displayTimezone: "Asia/Tokyo"`。IANA 时区只影响人工交接的显示。
+记录的 UTC 事实保持不变，缺失的状态转换和无法确认的耗时仍为未知。
+
+CLI 同时指定 `--json` 和时区时，在 Outcome 字段旁读取 `humanHandoff`
+和 `displayTimezone`。MCP 的 `structuredContent` 中，用 `humanHandoff`
+查看展示内容，用 `outcome` 查看事实。使用 `--delivery` 或
+`delivery: true` 交付不可变归档时，省略时区。
+
 ## 归档交付边界
 
 `archive` 和受支持的历史归档入口始终准备完整的人类 Outcome。普通输出在 stderr
