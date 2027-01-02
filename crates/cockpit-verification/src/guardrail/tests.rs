@@ -759,3 +759,159 @@ fn required_test_rows_require_exact_prior_review() {
     .unwrap();
     assert!(compare_fixed(&example_table(), &new).is_err());
 }
+
+fn retained_entry(row: &Value, fact: &str, evidence_digest: &str) -> Value {
+    json!({
+        "id": row["id"],
+        "registrationDigest": registration_digest(row),
+        "retention": {
+            "obligationId": row["responsibility"]["obligationId"],
+            "subject": row["responsibility"]["subject"],
+            "fact": fact,
+            "territory": row["responsibility"]["territory"],
+            "evidencePath": "src/a.rs",
+            "evidenceDigest": evidence_digest,
+            "ordinaryCoverageReason": "The existing ordinary test cannot observe this boundary.",
+            "nativeObservation": if row["responsibility"]["territory"] == "physical_witness" {
+                row["nativeEvidence"][0].clone()
+            } else {
+                Value::Null
+            }
+        }
+    })
+}
+
+fn retention_report(fixture: &Fixture) -> Report {
+    let head = fixture.commit();
+    evaluate(&|args| run(fixture.directory.path(), args), &head, false).unwrap()
+}
+
+#[test]
+fn gate_retention_checks_exact_observations_and_reports_pending_legacy() {
+    let fixture = Fixture::new();
+    let physical = witness("physical", "probe", "PHYSICAL");
+    let mut structure = witness("structure", "inspect", "STRUCTURE");
+    structure["responsibility"]["territory"] = json!("tcb_structure");
+    structure["responsibility"]["q4PhysicalFact"] = json!("no");
+    structure["responsibility"]["q5TrustedStructure"] = json!("yes");
+    structure["responsibility"]["inputEvidence"] = json!("observed_tcb_source_structure");
+    structure["impactInputs"] = json!(["src/a.rs"]);
+    let report = "tests/ci/guardrail/reviews/retention.md";
+    let mut decision = fixture.change(
+        &[MANIFEST],
+        json!({"gates":[
+            retained_entry(&physical, "physical fact", &digest(b"one")),
+            retained_entry(&structure, "structural fact", &digest(b"one")),
+        ]}),
+        |f| {
+            f.manifest(&[legacy_gate(), physical.clone(), structure.clone()]);
+            let path = f.directory.path().join(MANIFEST);
+            let mut manifest: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            manifest["prePushRegressions"] = json!([{"id":"ordinary_regression"}]);
+            f.write(MANIFEST, &manifest.to_string());
+            f.write(report, "Independent observation review");
+        },
+    );
+    decision.acceptance.as_mut().unwrap().report = report.into();
+    fixture.save(&decision);
+    let before = retention_report(&fixture);
+    assert_eq!(before.gate_retention["physical"], GateRetention::Reviewed);
+    assert_eq!(before.gate_retention["structure"], GateRetention::Reviewed);
+    assert_eq!(
+        before.gate_retention["legacy"],
+        GateRetention::LegacyDutyUnresolved
+    );
+    assert!(!before.formal_gate_set_minimal);
+    let report = serde_json::to_value(&before).unwrap();
+    assert_eq!(report["formalGateSetMinimal"], false);
+    assert_eq!(report["prePushRegressionNecessityAssessed"], false);
+    assert!(!before.gate_retention.contains_key("ordinary_regression"));
+    assert!(before.violations.is_empty(), "{:?}", before.violations);
+    fixture.write("src/a.rs", "new bytes");
+    let after = retention_report(&fixture);
+    assert_eq!(
+        after.gate_retention["physical"],
+        GateRetention::UnconfirmedEvidence
+    );
+    assert_eq!(
+        after.gate_retention["structure"],
+        GateRetention::UnconfirmedEvidence
+    );
+}
+
+#[test]
+fn gate_retention_rejects_duplicate_observations_and_checker_self_credit() {
+    for checker_changes in [false, true] {
+        let fixture = Fixture::new();
+        let one = witness("one", "probe-one", "FIRST");
+        let other = witness("other", "probe-other", "SECOND");
+        let checker = "crates/cockpit-verification/src/guardrail.rs";
+        let report = "tests/ci/guardrail/reviews/retention.md";
+        let mut paths = vec![MANIFEST];
+        if checker_changes {
+            paths.push(checker);
+        }
+        let mut decision = fixture.change(
+            &paths,
+            json!({"gates":[
+                retained_entry(&one, "same observed fact", &digest(b"one")),
+                retained_entry(&other, " same observed fact ", &digest(b"one")),
+            ]}),
+            |f| {
+                f.manifest(&[legacy_gate(), one.clone(), other.clone()]);
+                f.write(report, "Independent observation review");
+                if checker_changes {
+                    f.write(checker, "fn sample() {}");
+                }
+            },
+        );
+        decision.acceptance.as_mut().unwrap().report = report.into();
+        fixture.save(&decision);
+        let result = retention_report(&fixture);
+        let expected = if checker_changes {
+            GateRetention::UnconfirmedEvidence
+        } else {
+            GateRetention::DuplicateObservation
+        };
+        assert_eq!(result.gate_retention["one"], expected);
+        assert_eq!(result.gate_retention["other"], expected);
+        assert!(!result.formal_gate_set_minimal);
+    }
+}
+
+#[test]
+fn gate_retention_binds_observation_platform_and_tcb_input() {
+    let physical = witness("physical", "probe", "PHYSICAL");
+    let mut entry: GateEntry =
+        serde_json::from_value(retained_entry(&physical, "ordinary fact", &digest(b"one")))
+            .unwrap();
+    assert!(retention_input_matches(
+        &physical,
+        entry.retention.as_ref().unwrap()
+    ));
+    entry
+        .retention
+        .as_mut()
+        .unwrap()
+        .native_observation
+        .as_mut()
+        .unwrap()
+        .reason = "different".into();
+    assert!(!retention_input_matches(
+        &physical,
+        entry.retention.as_ref().unwrap()
+    ));
+
+    let mut structure = physical.clone();
+    structure["impactInputs"] = json!(["src/other/**"]);
+    let evidence = entry.retention.as_mut().unwrap();
+    evidence.territory = Territory::TcbStructure;
+    evidence.native_observation = None;
+    assert!(!retention_input_matches(&structure, evidence));
+    structure["impactInputs"] = json!(["src/**"]);
+    assert!(retention_input_matches(&structure, evidence));
+
+    let legacy = json!({"id":"legacy","registrationDigest":"old"});
+    let entry: GateEntry = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(serde_json::to_value(entry).unwrap(), legacy);
+}

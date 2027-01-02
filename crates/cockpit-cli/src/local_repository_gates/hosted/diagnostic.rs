@@ -402,6 +402,7 @@ fn run_plan(start: Instant) -> Result<i32> {
         )?;
         let source_only = cockpit_repository::is_source_only_governance_repository(&repo);
         let no_terminal = terminal_unavailable(&repo);
+        let mut test_diagnostic = None;
         let (state, reason, exit) =
             if custody_uncertain || super::interrupted() || Instant::now() >= deadline {
                 (GateState::NotRun, "owner_stopped_or_deadline", None)
@@ -424,7 +425,7 @@ fn run_plan(start: Instant) -> Result<i32> {
                     base,
                     gate,
                     (deadline, mode),
-                    (&candidate, run, attempt),
+                    ((&candidate, run, attempt), &mut test_diagnostic),
                 ) {
                     Ok((GateState::Passed, _, exit)) if gate.id == STATUS && no_terminal => {
                         (GateState::NotApplicable, UNATTACHED_TERMINAL_REASON, exit)
@@ -448,6 +449,9 @@ fn run_plan(start: Instant) -> Result<i32> {
         let mut observation = json!({"kind":"diagnostic_native_gate","phase":"out","id":id,"run":run,"attempt":attempt,"state":state,"reason":reason,"exitCode":exit,"elapsedMs":started.elapsed().as_millis()});
         if state == GateState::NotApplicable && reason == HISTORICAL_UNAVAILABLE_REASON {
             observation["coverageClaimed"] = json!(false);
+        }
+        if let Some(test_diagnostic) = test_diagnostic {
+            observation["testDiagnostic"] = test_diagnostic;
         }
         write_row(observation.clone())?;
         report_first_failure(&mut io::stderr(), host, state, &states, &observation);
@@ -473,7 +477,10 @@ fn run_plan(start: Instant) -> Result<i32> {
     Ok(if complete { 0 } else { 1 })
 }
 
-fn read_workspace_group_diagnostic(path: &Path) -> Result<serde_json::Value, &'static str> {
+fn read_workspace_group_diagnostic(
+    path: &Path,
+    capture_complete: bool,
+) -> Result<serde_json::Value, &'static str> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     const LIMIT: u64 = 2 * 1024 * 1024;
@@ -497,8 +504,16 @@ fn read_workspace_group_diagnostic(path: &Path) -> Result<serde_json::Value, &'s
         return Err("report_changed");
     }
     let receipt = serde_json::from_slice(&bytes).map_err(|_| "report_invalid")?;
-    let summary = workspace_group_diagnostic(&receipt).ok_or("report_binding")?;
+    let mut summary = workspace_group_diagnostic(&receipt).ok_or("report_binding")?;
     if let Some(cases) = crate::workspace_package_runner::observed_repository_passes(&receipt) {
+        if capture_complete {
+            const MAX_REPORTED: usize = 32;
+            summary["observedPassedCases"] = json!({
+                "package":"cockpit-repository", "targetKind":"lib", "state":"passed", "exitCode":0,
+                "names":cases.iter().take(MAX_REPORTED).collect::<Vec<_>>(),
+                "omitted":cases.len().saturating_sub(MAX_REPORTED)
+            });
+        }
         let mut diagnostic = io::stderr().lock();
         for case in cases {
             if writeln!(
@@ -508,6 +523,13 @@ fn read_workspace_group_diagnostic(path: &Path) -> Result<serde_json::Value, &'s
             .is_err()
             {
                 break;
+            }
+        }
+    }
+    if !capture_complete {
+        if let Some(groups) = summary["redGroups"].as_array_mut() {
+            for group in groups {
+                group["case"] = serde_json::Value::Null;
             }
         }
     }
@@ -621,8 +643,20 @@ fn workspace_group_diagnostic(report: &serde_json::Value) -> Option<serde_json::
                     return None;
                 }
                 if failed.len() < 16 {
+                    let case = if !timed_out
+                        && signal.is_none()
+                        && exit.is_some_and(|code| code != 0)
+                        && reason == GroupFailureReason::CommandFailed
+                    {
+                        serde_json::from_value(row["failedObservation"].clone())
+                            .ok()
+                            .and_then(|observed| failed_case_projection(&observed))
+                    } else {
+                        None
+                    };
                     failed.push(json!({"id":id, "reason":reason, "exitCode":exit,
-                        "signal":signal, "timedOut":timed_out, "elapsedMs":elapsed.get(id)}));
+                        "signal":signal, "timedOut":timed_out, "elapsedMs":elapsed.get(id),
+                        "case":case}));
                 }
             }
             _ => return None,
@@ -638,6 +672,106 @@ fn workspace_group_diagnostic(report: &serde_json::Value) -> Option<serde_json::
         "state": receipt_state, "planned": groups.len(), "passed":pass, "failed":red,
         "notRun":not_run, "blocked":blocked, "redGroups":failed, "omittedRedGroups":red-failed.len(),
     }))
+}
+
+fn failed_case_projection(
+    observation: &crate::workspace_package_runner::progress::FailedTestObservation,
+) -> Option<serde_json::Value> {
+    let name = crate::workspace_package_runner::progress::diagnostic_failed_case(observation)?;
+    let classification = if observation.panic_position.is_some() {
+        "panic_observed"
+    } else {
+        "libtest_failure"
+    };
+    Some(json!({"name":name,"state":"failed","classification":classification}))
+}
+
+fn direct_registered_failed_case(
+    command: &[String],
+    exit: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+) -> Option<serde_json::Value> {
+    if exit != Some(101)
+        || !command
+            .iter()
+            .take(2)
+            .map(String::as_str)
+            .eq(["cargo", "test"])
+    {
+        return None;
+    }
+    let separator = command.iter().position(|arg| arg == "--")?;
+    let cargo = &command[..separator];
+    let target = |arg: &str| {
+        matches!(arg, "--lib" | "--test" | "--bin")
+            || arg.starts_with("--test=")
+            || arg.starts_with("--bin=")
+    };
+    let package = |arg: &str| {
+        matches!(arg, "-p" | "--package")
+            || arg.starts_with("--package=")
+            || arg.strip_prefix("-p").is_some_and(|name| !name.is_empty())
+    };
+    if cargo.iter().filter(|arg| package(arg)).count() != 1
+        || cargo.iter().filter(|arg| target(arg)).count() != 1
+        || cargo.iter().any(|arg| arg.contains(['*', '?', '[', ']']))
+        || cargo.iter().any(|arg| {
+            matches!(
+                arg.as_str(),
+                "--workspace"
+                    | "--all"
+                    | "--all-targets"
+                    | "--tests"
+                    | "--bins"
+                    | "--examples"
+                    | "--benches"
+                    | "--doc"
+                    | "--example"
+                    | "--bench"
+            ) || arg.starts_with("--example=")
+                || arg.starts_with("--bench=")
+        })
+    {
+        return None;
+    }
+    let selectors =
+        crate::no_warnings::exact_harness_selectors(&command[separator + 1..]).ok()??;
+    if selectors.len() != 1 {
+        return None;
+    }
+    let mut starts = stdout.lines().filter(|line| line.starts_with("running "));
+    let mut summaries = stdout
+        .lines()
+        .filter(|line| line.starts_with("test result: "));
+    if starts.next() != Some("running 1 test")
+        || starts.next().is_some()
+        || !summaries
+            .next()?
+            .starts_with("test result: FAILED. 0 passed; 1 failed; 0 ignored;")
+        || summaries.next().is_some()
+    {
+        return None;
+    }
+    let observation =
+        crate::workspace_package_runner::progress::failure_observation(stdout, stderr);
+    let name = crate::workspace_package_runner::progress::diagnostic_failed_case(&observation)?;
+    if !selectors.contains(name) {
+        return None;
+    }
+    failed_case_projection(&observation)
+}
+
+fn workspace_case_capture_complete(
+    code: Option<i32>,
+    overflow: bool,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> bool {
+    code.is_some()
+        && !overflow
+        && std::str::from_utf8(stdout).is_ok()
+        && std::str::from_utf8(stderr).is_ok()
 }
 
 fn workspace_start_witness(bytes: &[u8]) -> Option<&'static str> {
@@ -692,7 +826,7 @@ fn execute_gate(
     base: &str,
     gate: &GateDefinition,
     (deadline, mode): (Instant, Mode),
-    identity: (&str, u64, u64),
+    (identity, test_diagnostic): ((&str, u64, u64), &mut Option<serde_json::Value>),
 ) -> Result<(GateState, &'static str, Option<i32>)> {
     use crate::native_gate_execution::mixed_governance_paired_gate as paired;
     if super::interrupted() || Instant::now() >= deadline {
@@ -701,28 +835,41 @@ fn execute_gate(
     let workspace = gate.id == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_ID
         && gate.command == crate::workspace_package_runner::WORKSPACE_PACKAGE_GATE_COMMAND;
     let workspace_report = scratch.join("workspace.json");
-    let observe_workspace = |code, capture_state, can_read| {
+    let mut observe_workspace = |code, capture_state, can_read, capture_complete| {
         if workspace {
             let (report_state, observation) = if can_read {
-                match read_workspace_group_diagnostic(&workspace_report) {
+                match read_workspace_group_diagnostic(&workspace_report, capture_complete) {
                     Ok(report) => ("observed", Some(report)),
                     Err(reason) => (reason, None),
                 }
             } else {
                 ("withheld_unconfirmed_capture", None)
             };
-            let _ = write_row(json!({
+            let cases_observed = observation.as_ref().is_some_and(|report| {
+                !report["observedPassedCases"].is_null()
+                    || report["redGroups"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|row| !row["case"].is_null())
+            });
+            let row = json!({
                 "kind": "diagnostic_native_workspace_groups", "formalEvidence": false,
                 "sourceSha": identity.0, "run": identity.1, "attempt": identity.2,
-                "gateExitCode": code, "caseAttribution": "not_observed",
+                "gateExitCode": code,
+                "caseAttribution": if cases_observed {"partial"} else {"not_observed"},
                 "captureState": capture_state, "reportState": report_state, "observation": observation,
-            }));
+            });
+            let _ = write_row(row.clone());
+            *test_diagnostic = Some(row);
         }
     };
     let source_governance =
         crate::native_governance_integrity::is_registered_gate(&gate.id, &gate.command);
     let governance_report = scratch.join("governance-source-only.json");
-    let (stdout, stderr, exit) = if let Some(profile) = paired::selected(&gate.id, &gate.command)? {
+    let paired_profile = paired::selected(&gate.id, &gate.command)?;
+    let direct = paired_profile.is_none() && !workspace;
+    let (stdout, stderr, exit) = if let Some(profile) = paired_profile {
         let capture = tempfile::Builder::new()
             .prefix("paired-")
             .tempdir_in(scratch)?;
@@ -871,7 +1018,7 @@ fn execute_gate(
                 return Ok((GateState::NotRun, "owner_stopped_or_deadline", None));
             }
             Err(error) => {
-                observe_workspace(None, "custody_unconfirmed", false);
+                observe_workspace(None, "custody_unconfirmed", false, false);
                 return Err(error.context("diagnostic process custody unconfirmed"));
             }
         };
@@ -891,6 +1038,7 @@ fn execute_gate(
                     session::CaptureStop::Drain => "capture_incomplete",
                     _ => "timed_out",
                 },
+                false,
                 false,
             );
             return Ok((
@@ -917,6 +1065,7 @@ fn execute_gate(
                 "completed"
             },
             true,
+            workspace_case_capture_complete(code, overflow, &output.stdout, &output.stderr),
         );
         if overflow {
             return Ok((GateState::Failed, "native_gate_output_limit", code));
@@ -937,6 +1086,10 @@ fn execute_gate(
         ));
     }
     if exit != Some(0) {
+        if direct {
+            *test_diagnostic = direct_registered_failed_case(&gate.command, exit, &stdout, &stderr)
+                .map(|observation| json!({"caseAttribution":"partial","observation":observation}));
+        }
         return Ok((GateState::Failed, "native_gate_nonzero_or_signal", exit));
     }
     if crate::cargo_test_evidence::require_execution(&gate.id, &gate.command, &stdout).is_err() {
@@ -1019,12 +1172,42 @@ fn diagnostic_workspace_readout_preserves_stock_failure_and_withholds_raw_conten
         "targetInventory":[{"package":"fixture","kind":"test","name":"suite","selected":true}],"timing":{"groups":[{"id":"fixture/test/suite","elapsedMs":12}]},
         "groups":[{"package":"fixture","kind":"test","name":"suite","id":"fixture/test/suite",
             "state":"failed","processExitCode":101,"timedOut":false,
-            "failureReason":"command_failed","diagnostic":"DO_NOT_EXPORT"}],
+            "failureReason":"command_failed","diagnostic":"DO_NOT_EXPORT",
+            "failedObservation":{"cargoFinishedMs":null,"libtestFinishedMs":12,
+                                 "reportedFailedCase":"cases::failed", "panicPosition":[12,2]}}],
     });
     let got = workspace_group_diagnostic(&report).unwrap();
     assert_eq!(got["redGroups"][0]["exitCode"], 101);
     assert_eq!(got["redGroups"][0]["elapsedMs"], 12);
+    assert_eq!(
+        got["redGroups"][0]["case"],
+        json!({
+            "name":"cases::failed","state":"failed","classification":"panic_observed"
+        })
+    );
+    let mut invalid = report.clone();
+    invalid["groups"][0]["failedObservation"]["reportedFailedCase"] =
+        json!("/private/DO_NOT_EXPORT");
+    assert!(workspace_group_diagnostic(&invalid).unwrap()["redGroups"][0]["case"].is_null());
     assert!(!got.to_string().contains("DO_NOT_EXPORT"));
+    let mut incomplete = report.clone();
+    incomplete["groups"][0]["failedObservation"]["libtestFinishedMs"] = serde_json::Value::Null;
+    assert!(workspace_group_diagnostic(&incomplete).unwrap()["redGroups"][0]["case"].is_null());
+    assert!(workspace_case_capture_complete(Some(101), false, b"", b""));
+    assert!(!workspace_case_capture_complete(None, false, b"", b""));
+    assert!(!workspace_case_capture_complete(Some(101), true, b"", b""));
+    assert!(!workspace_case_capture_complete(
+        Some(101),
+        false,
+        &[255],
+        b""
+    ));
+    assert!(!workspace_case_capture_complete(
+        Some(101),
+        false,
+        b"",
+        &[255]
+    ));
     let mut pass = report.clone();
     pass["state"] = json!("passed");
     pass["groups"][0]["state"] = json!("passed");
@@ -1042,6 +1225,7 @@ fn diagnostic_workspace_readout_preserves_stock_failure_and_withholds_raw_conten
     let timed = workspace_group_diagnostic(&timed).unwrap();
     assert_eq!(timed["redGroups"][0]["signal"], 9);
     assert_eq!(timed["redGroups"][0]["timedOut"], true);
+    assert!(timed["redGroups"][0]["case"].is_null());
     report["targetInventory"][0]["name"] = json!("other");
     assert!(workspace_group_diagnostic(&report).is_none());
     let setup = json!({"schemaVersion":1,"state":"failed","failurePhase":"runner_setup",
@@ -1186,4 +1370,61 @@ fn first_failure_preserves_unknown_exit_and_never_retries_stderr() {
     let mut broken = Broken(0);
     report_first_failure(&mut broken, "host", GateState::Failed, &[], &row);
     assert_eq!(broken.0, 1);
+}
+
+#[cfg(test)]
+#[test]
+fn diagnostic_direct_cargo_attributes_only_an_exact_single_completed_test() {
+    let command = [
+        "cargo",
+        "test",
+        "-p",
+        "fixture",
+        "--lib",
+        "--",
+        "--exact",
+        "suite::one",
+    ]
+    .map(str::to_owned);
+    let stdout = "\nrunning 1 test\ntest suite::one ... FAILED\n\nfailures:\n\n---- suite::one stdout ----\nPRIVATE_BODY\n\nfailures:\n    suite::one\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
+    let stderr = " Running unittests src/lib.rs (target/debug/deps/fixture)\nPRIVATE_STDERR\n";
+    let result = direct_registered_failed_case(&command, Some(101), stdout, stderr).unwrap();
+    assert_eq!(result["name"], "suite::one");
+    assert!(!result.to_string().contains("PRIVATE_"));
+    for not_completed in [
+        stdout.replace("1 failed;", "2 failed;"),
+        stdout.replace("running 1 test", "running 2 tests"),
+        format!("{stdout}\ntest result: ok. 1 passed; 0 failed;"),
+        stdout.replace("finished in 0.01s", "unfinished"),
+    ] {
+        assert!(
+            direct_registered_failed_case(&command, Some(101), &not_completed, stderr).is_none()
+        );
+    }
+    assert!(direct_registered_failed_case(&command, None, stdout, stderr).is_none());
+    let mut altered = command.clone();
+    altered[1] = "run".into();
+    assert!(direct_registered_failed_case(&altered, Some(101), stdout, stderr).is_none());
+    altered = command.clone();
+    altered[7] = "suite::other".into();
+    assert!(direct_registered_failed_case(&altered, Some(101), stdout, stderr).is_none());
+    assert!(direct_registered_failed_case(&command, Some(101), stdout, "").is_none());
+    altered = command.clone();
+    altered[3] = "fixture*".into();
+    assert!(direct_registered_failed_case(&altered, Some(101), stdout, stderr).is_none());
+    let multiple = [
+        "cargo",
+        "test",
+        "-p",
+        "fixture",
+        "--test",
+        "a",
+        "--test",
+        "b",
+        "--",
+        "--exact",
+        "suite::one",
+    ]
+    .map(str::to_owned);
+    assert!(direct_registered_failed_case(&multiple, Some(101), stdout, stderr).is_none());
 }

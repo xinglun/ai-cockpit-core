@@ -720,6 +720,16 @@ pub(crate) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObser
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn diagnostic_failed_case(observation: &FailedTestObservation) -> Option<&str> {
+    let name = observation.reported_failed_case.as_deref()?;
+    (observation.libtest_finished_ms.is_some()
+        && observation.cleanup_phase.is_none()
+        && valid_failed_case(name)
+        && valid_failed_observation_details(observation))
+    .then_some(name)
+}
+
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn valid_failed_observation_details(observation: &FailedTestObservation) -> bool {
     if observation.panic_position.is_some_and(|position| {
