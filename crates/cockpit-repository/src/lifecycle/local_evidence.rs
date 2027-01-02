@@ -256,26 +256,38 @@ pub(crate) fn local_profile_cache_requires_fresh(
             .as_str()
             .ok_or_else(|| local_node_error(root, "local profile guard WI missing"))?;
         let pinned = super::super::legacy_closeout_source::PinnedRoot::open(root)?;
-        let ai = super::super::evidence_store::open_cap_directory_nofollow_strict(
-            &pinned.directory()?,
-            ".ai",
-            &root.join(".ai"),
-        )?;
-        let evidence = super::super::evidence_store::open_cap_directory_nofollow_strict(
-            &ai,
-            "evidence",
-            &root.join(".ai/evidence"),
-        )?;
+        let evidence_path = root.join(".ai/evidence");
+        let open_evidence = || {
+            let ai = super::super::evidence_store::open_cap_directory_nofollow_strict(
+                &pinned.directory()?,
+                ".ai",
+                &root.join(".ai"),
+            )?;
+            super::super::evidence_store::open_cap_directory_nofollow_strict(
+                &ai,
+                "evidence",
+                &evidence_path,
+            )
+        };
+        let evidence = open_evidence()?;
         let catalog =
             read_local_json_directory(root, &evidence, &format!("{wi}.verification-attempt."))?;
-        let facts = local_facts(root, wi)?;
+        let facts = super::local_node::local_facts_under_evidence(root, wi, &evidence)?;
         let fresh = local_causal_gap(root, &catalog, &facts, expected, own_run).is_some()
             || facts.iter().any(|fact| {
                 fact["identity"] == *expected
                     && !local_fact_has_execution_pair(&catalog, fact, expected)
             });
         pinned.require_current()?;
-        Ok(fresh)
+        if fresh {
+            return Ok(true);
+        }
+        let identity = |directory: &cap_std::fs::Dir| {
+            super::super::legacy_closeout_source::directory_identity(&evidence_path, directory)
+        };
+        let same_evidence = identity(&evidence)? == identity(&open_evidence()?)?;
+        pinned.require_current()?;
+        Ok(!same_evidence)
     };
     check().unwrap_or(true)
 }

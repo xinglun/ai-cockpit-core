@@ -162,15 +162,25 @@ pub(super) fn local_facts(root: &Path, wi: &str) -> Result<Vec<serde_json::Value
         "evidence",
         &root.join(".ai/evidence"),
     )?;
+    let facts = local_facts_under_evidence(root, wi, &evidence)?;
+    pinned.require_current()?;
+    Ok(facts)
+}
+
+pub(super) fn local_facts_under_evidence(
+    root: &Path,
+    wi: &str,
+    evidence: &cap_std::fs::Dir,
+) -> Result<Vec<serde_json::Value>, ObserverError> {
+    validate_work_item_id(wi)?;
     let admission_name = format!("{wi}.verification-admissions");
     let admission_path = root.join(".ai/evidence").join(&admission_name);
     let Some(admissions) = super::super::evidence_store::open_optional_cap_directory_nofollow(
-        &evidence,
+        evidence,
         &admission_name,
         &admission_path,
     )?
     else {
-        pinned.require_current()?;
         return Ok(Vec::new());
     };
     let Some(directory) = super::super::evidence_store::open_optional_cap_directory_nofollow(
@@ -179,12 +189,9 @@ pub(super) fn local_facts(root: &Path, wi: &str) -> Result<Vec<serde_json::Value
         &admission_path.join("local-node-facts"),
     )?
     else {
-        pinned.require_current()?;
         return Ok(Vec::new());
     };
-    let facts = read_local_json_directory(root, &directory, "")?;
-    pinned.require_current()?;
-    Ok(facts)
+    read_local_json_directory(root, &directory, "")
 }
 
 pub(crate) fn capture_local_node_input(
