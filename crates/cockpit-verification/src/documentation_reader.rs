@@ -8,6 +8,8 @@ mod editorial_values;
 mod markdown_inventory;
 mod publication_rules;
 mod rule_authority;
+#[cfg(any(unix, all(windows, test)))]
+pub(crate) mod scoped_read;
 
 const ROUTE_READMES: &[&str] = &[
     "docs/current/README.md",
