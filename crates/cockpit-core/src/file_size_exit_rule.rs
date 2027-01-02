@@ -1,3 +1,25 @@
+macro_rules! classify_file_size {
+    ($yellow:expr, $red:expr, $current:expr, $same_path:expr, $action:expr) => {
+        if $current < $yellow {
+            FileSizeDisposition::Green
+        } else if $current <= $red {
+            FileSizeDisposition::Yellow
+        } else if match $same_path {
+            Some(previous) => previous >= $current,
+            None => false,
+        } {
+            FileSizeDisposition::RedGrandfathered
+        } else {
+            match $action {
+                FileSizeRedAction::ReportOnly => FileSizeDisposition::RedReported,
+                FileSizeRedAction::Block => FileSizeDisposition::RedBlocking,
+            }
+        }
+    };
+}
+
+pub(crate) use classify_file_size;
+
 macro_rules! file_size_exit {
     ($action:expr, $unavailable:expr, $blocked:expr) => {
         match $action {

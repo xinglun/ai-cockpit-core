@@ -64,18 +64,13 @@ impl FileSizeLimits {
         same_existing_path_bytes: Option<u64>,
         action: FileSizeRedAction,
     ) -> FileSizeDisposition {
-        if current_bytes < self.yellow_bytes {
-            FileSizeDisposition::Green
-        } else if current_bytes <= self.red_bytes {
-            FileSizeDisposition::Yellow
-        } else if same_existing_path_bytes.is_some_and(|previous| previous >= current_bytes) {
-            FileSizeDisposition::RedGrandfathered
-        } else {
-            match action {
-                FileSizeRedAction::ReportOnly => FileSizeDisposition::RedReported,
-                FileSizeRedAction::Block => FileSizeDisposition::RedBlocking,
-            }
-        }
+        crate::file_size_exit_rule::classify_file_size!(
+            self.yellow_bytes,
+            self.red_bytes,
+            current_bytes,
+            same_existing_path_bytes,
+            action
+        )
     }
 }
 
@@ -95,6 +90,14 @@ mod tests {
             (1001, Some(1001), Block, RedGrandfathered),
             (1001, Some(1002), Block, RedGrandfathered),
             (1002, Some(1001), Block, RedBlocking),
+            (799, Some(1002), ReportOnly, Green),
+            (800, Some(1002), ReportOnly, Yellow),
+            (1000, Some(1002), ReportOnly, Yellow),
+            (1001, None, ReportOnly, RedReported),
+            (1001, Some(1000), ReportOnly, RedReported),
+            (1001, Some(1001), ReportOnly, RedGrandfathered),
+            (1001, Some(1002), ReportOnly, RedGrandfathered),
+            (1002, Some(1001), ReportOnly, RedReported),
             (1002, None, ReportOnly, RedReported),
         ] {
             assert_eq!(limits.classify(size, debt, action), expected);

@@ -3,10 +3,52 @@ use vstd::prelude::*;
 #[path = "../../src/file_size_exit_rule.rs"]
 mod rule;
 
-use rule::{core_identity_observed, core_identity_paths, file_size_exit, retains_core_size_policy};
+use rule::{
+    classify_file_size, core_identity_observed, core_identity_paths, file_size_exit,
+    retains_core_size_policy,
+};
 
 verus! {
     enum FileSizeRedAction { ReportOnly, Block }
+
+    enum FileSizeDisposition {
+        Green,
+        Yellow,
+        RedReported,
+        RedGrandfathered,
+        RedBlocking,
+    }
+
+    spec fn same_path_debt_covers(previous: Option<u64>, current: u64) -> bool {
+        match previous {
+            Some(bytes) => bytes >= current,
+            None => false,
+        }
+    }
+
+    fn classify_file_size(
+        yellow: u64,
+        red: u64,
+        current: u64,
+        previous: Option<u64>,
+        action: FileSizeRedAction,
+    ) -> (disposition: FileSizeDisposition)
+        requires 0 < yellow < red,
+        ensures
+            (disposition is Green) <==> current < yellow,
+            (disposition is Yellow) <==> yellow <= current <= red,
+            (disposition is RedGrandfathered) <==> current > red
+                && same_path_debt_covers(previous, current),
+            (disposition is RedReported) <==> current > red
+                && !same_path_debt_covers(previous, current)
+                && action == FileSizeRedAction::ReportOnly,
+            (disposition is RedBlocking) <==> current > red
+                && !same_path_debt_covers(previous, current)
+                && action == FileSizeRedAction::Block,
+            action == FileSizeRedAction::ReportOnly ==> !(disposition is RedBlocking),
+    {
+        classify_file_size!(yellow, red, current, previous, action)
+    }
 
     enum FileSizeExit {
         Continue,
