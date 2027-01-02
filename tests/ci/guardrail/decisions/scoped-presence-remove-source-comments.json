@@ -1,0 +1,80 @@
+{
+  "id": "scoped-presence-remove-source-comments",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective scoped correction on actual independently accepted V2 receipt parent e6bba66c7bf7a2bc4383cfc4bdb83d435836d8b7, formal baseline 4941bc76260c85b748c7460c10ec269f7bf4b501; before committing this plan require actual final V2 checker proves exact original 32 violations and 328 frozen gates. Original independent plan 7cc30839479a67ade01378b125e0f48182b6add1, original decision runtime-reader-joint-09294026, selected source was planned but not content-accepted; preserve all original duties and historical receipts, including unrelated pending production/physical/native/Release obligations. No claim of old product content acceptance. Delete exactly 6 inherited Rust comments from the single source only; no executable token, type, authority, held root, error ordering, threshold, time budget, platform, rule, proof, Gate/prePush or baseline change. Original preview SHA256 79ace197c697d58a5e94ef27c5fb8a5819eee2b48a4be70ac368e580aa0daecb; exact section SHA256 9d122ecdd0d956ed7a341e01f1dee843de720ba0d84e3a7b3c9ab1008358e3d9. Exact mode/blob crates/cockpit-verification/src/documentation_budget/scoped_presence.rs 100644 d5628e1fb8df05f784395526affcb0a0cb5b4aa9 -> 100644 4075b3a38401b8382cf19c6aba5d24922c47a9de. Fresh independent prior before source change and independent scoped final actual source review. Run applicable existing combined ordinary targets, original registered proof phases and source-policy/SSOT/fmt/strict dependency and guardrail on the actual fixed common source; expect aggregate eight comment removals, existing two yellow findings remain. Keep other original red/open obligations; ordinary comments-only review is not production/native/Release admission. No new source, deletion of paths, new authority, Gate retirement or scope correction.",
+  "paths": [
+    "crates/cockpit-verification/src/documentation_budget/scoped_presence.rs"
+  ],
+  "obligations": [
+    {
+      "evidence": [
+        "crates/cockpit-cli/src/repository_precheck/runtime_budget.rs",
+        "crates/cockpit-verification/src/documentation_budget.rs",
+        "crates/cockpit-verification/src/documentation_reader/scoped_read.rs"
+      ],
+      "kind": "permit_type",
+      "reason": "Independently inspect the actual private holder, borrowed directory and original validation lifetime and identity before wiring. Preserve scope and existing ownership. Source anchors only until implemented."
+    },
+    {
+      "evidence": [
+        "crates/cockpit-cli/src/repository_precheck.rs",
+        "crates/cockpit-verification/src/documentation_budget.rs",
+        "crates/cockpit-verification/src/documentation_reader.rs",
+        "crates/cockpit-cli/src/release_plan_resolution/cold_source.rs"
+      ],
+      "kind": "tcb_structure",
+      "reason": "Verify both real source-stage reviews, actual custody and read-only callers, precise old and new modes/blobs, exact source carry and earlier receipt bindings, strict platform compilation and explicit fixed-tree Reader/Runtime correspondence."
+    },
+    {
+      "evidence": [
+        "crates/cockpit-verification/tests/runtime_budget_observations.rs",
+        "crates/cockpit-cli/tests/repository_precheck_native.rs",
+        "crates/cockpit-cli/tests/repository_precheck_dispatch.rs",
+        "crates/cockpit-cli/tests/repository_prechecks_regression.rs",
+        "crates/cockpit-verification/src/documentation_reader/scoped_read.rs"
+      ],
+      "kind": "physical_witness",
+      "reason": "Preserve original ordinary/native duties, exact actual read and budget/error precedence, path/identity evidence, unchanged cold path and target scope. Report each host and actual source independently. No current witness on the successor."
+    },
+    {
+      "evidence": [
+        "crates/cockpit-cli/tests/formal/parallel_candidate_impact_report.rs",
+        "crates/cockpit-verification/tests/formal/windows_repository_shard_receipt.rs",
+        "crates/cockpit-verification/tests/formal/release_version_route.rs",
+        "crates/cockpit-agent/tests/formal/outcome_host_io.rs",
+        "crates/cockpit-repository/tests/formal/logical_retirement_verification.rs"
+      ],
+      "kind": "verus_proof",
+      "reason": "On the bound result retain all five registered original roots, all positive and all designated negative stages and exact registered production inputs. Pure proofs do not witness OS identity."
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Independent exact before/after mode/blob and comment-only delta; retain all executable source and original obligations; verify existing source-policy and ordinary regressions on the fixed candidate.",
+      "evidence": [
+        "crates/cockpit-verification/src/documentation_budget/scoped_presence.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "amendment": {
+    "parent": "e6bba66c7bf7a2bc4383cfc4bdb83d435836d8b7",
+    "predecessor": "runtime-reader-joint-09294026",
+    "origin": {
+      "kind": "planned_pending",
+      "planRevision": "7cc30839479a67ade01378b125e0f48182b6add1",
+      "preimages": {
+        "crates/cockpit-verification/src/documentation_budget/scoped_presence.rs": "100644 d5628e1fb8df05f784395526affcb0a0cb5b4aa9"
+      }
+    }
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "21ada84028302f8fd877b793486ad66887ceaa740e282b58076fbdde7c261ae9",
+    "report": "sha256:0c4f6d1e69486a6ffcea1da28c3096051a359a3be095ecde8850ec5d8bfa003b"
+  }
+}

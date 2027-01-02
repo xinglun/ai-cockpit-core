@@ -1,0 +1,59 @@
+{
+  "id": "workspace-runner-remove-source-comment",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective scoped correction on actual independently accepted V2 receipt parent e6bba66c7bf7a2bc4383cfc4bdb83d435836d8b7, formal baseline 4941bc76260c85b748c7460c10ec269f7bf4b501; before committing this plan require actual final V2 checker proves exact original 32 violations and 328 frozen gates. Original independent plan 7cc30839479a67ade01378b125e0f48182b6add1, original decision joint-native-diagnostics-and-gate-retention-8064df91, selected source was planned but not content-accepted; preserve all original duties and historical receipts, including unrelated pending production/physical/native/Release obligations. No claim of old product content acceptance. Delete exactly 1 inherited Rust comments from the single source only; no executable token, type, authority, held root, error ordering, threshold, time budget, platform, rule, proof, Gate/prePush or baseline change. Original preview SHA256 79ace197c697d58a5e94ef27c5fb8a5819eee2b48a4be70ac368e580aa0daecb; exact section SHA256 938f939486eff5ad3f4041701e6a5a4100d98e1c7da99303a420a62a488cb7e7. Exact mode/blob crates/cockpit-cli/src/workspace_package_runner.rs 100644 0a46f12eac5399a5c2b25f97dd53ca62ed0fecc2 -> 100644 66c559c4976ab36d2cd21f50dc5e1eb01df068d0. Fresh independent prior before source change and independent scoped final actual source review. Run applicable existing combined ordinary targets, original registered proof phases and source-policy/SSOT/fmt/strict dependency and guardrail on the actual fixed common source; expect aggregate eight comment removals, existing two yellow findings remain. Keep other original red/open obligations; ordinary comments-only review is not production/native/Release admission. No new source, deletion of paths, new authority, Gate retirement or scope correction.",
+  "paths": [
+    "crates/cockpit-cli/src/workspace_package_runner.rs"
+  ],
+  "obligations": [
+    {
+      "evidence": [
+        "crates/cockpit-verification/src/guardrail/tests.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs",
+        "crates/cockpit-cli/src/workspace_package_runner/progress.rs",
+        "tests/ci/gate-plan-artifact/src/windows_native_runner.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs"
+      ],
+      "kind": "tcb_structure",
+      "reason": "Verify the full before-and-after object bindings, reporting-only retention and preserved exact registered paths. Verify preserved original inventories and final regeneration with the existing SSOT and regression checks."
+    },
+    {
+      "evidence": [
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs",
+        "crates/cockpit-cli/src/workspace_package_runner/progress.rs",
+        "tests/ci/gate-plan-artifact/src/windows_native_runner.rs"
+      ],
+      "kind": "physical_witness",
+      "reason": "Separately record each ordinary regression, actual Linux diagnostic coverage and Windows native byte and directory observations. Prior local tests and static compatibility cannot settle the hosted failure or the original native duties."
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Independent exact before/after mode/blob and comment-only delta; retain all executable source and original obligations; verify existing source-policy and ordinary regressions on the fixed candidate.",
+      "evidence": [
+        "crates/cockpit-cli/src/workspace_package_runner.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "amendment": {
+    "parent": "e6bba66c7bf7a2bc4383cfc4bdb83d435836d8b7",
+    "predecessor": "joint-native-diagnostics-and-gate-retention-8064df91",
+    "origin": {
+      "kind": "planned_pending",
+      "planRevision": "7cc30839479a67ade01378b125e0f48182b6add1",
+      "preimages": {
+        "crates/cockpit-cli/src/workspace_package_runner.rs": "100644 0a46f12eac5399a5c2b25f97dd53ca62ed0fecc2"
+      }
+    }
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "90f1522d1afa49c25e98116aef95075dac9ce809a51c320a05b400bd6dd31c67",
+    "report": "sha256:a48aa9362df657223812a2ed061ec5208b8454c136891aa40b3994f17afc7a5b"
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "id": "contract-history-remove-source-comment",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective scoped correction on actual independently accepted V2 receipt parent e6bba66c7bf7a2bc4383cfc4bdb83d435836d8b7, formal baseline 4941bc76260c85b748c7460c10ec269f7bf4b501; before committing this plan require actual final V2 checker proves exact original 32 violations and 328 frozen gates. Original independent plan 60ba25d10cd1008fa6b9abb3095d74878afc42e7, original decision contract-amendment-held-scan-47f93291, selected source was planned but not content-accepted; preserve all original duties and historical receipts, including unrelated pending production/physical/native/Release obligations. No claim of old product content acceptance. Delete exactly 1 inherited Rust comments from the single source only; no executable token, type, authority, held root, error ordering, threshold, time budget, platform, rule, proof, Gate/prePush or baseline change. Original preview SHA256 79ace197c697d58a5e94ef27c5fb8a5819eee2b48a4be70ac368e580aa0daecb; exact section SHA256 355764f447b92b308c559abf20ac702cde97aaa5dff238a4836ff0770f9c8ad1. Exact mode/blob crates/cockpit-repository/src/contract_amendment/amendment_history.rs 100644 705a8d42c22b7e3f26205dd9dadac5ae2487ab9e -> 100644 fae8adb382cadb25ad25a59a03361e3ab63bcbf8. Fresh independent prior before source change and independent scoped final actual source review. Run applicable existing combined ordinary targets, original registered proof phases and source-policy/SSOT/fmt/strict dependency and guardrail on the actual fixed common source; expect aggregate eight comment removals, existing two yellow findings remain. Keep other original red/open obligations; ordinary comments-only review is not production/native/Release admission. No new source, deletion of paths, new authority, Gate retirement or scope correction.",
+  "paths": [
+    "crates/cockpit-repository/src/contract_amendment/amendment_history.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Trace both predecessor queries and resource_transition to the same held reader and back. Inspect wrappers, aliases and cfg. No fresh root or name-derived authority. Keep 328 Gate and 161 prePush and all original selectors including ci_hci_protected_archive_historical_authority, ci_hci_activation_publication_prefix, ci_hci_execution_checklist_preparation and ci_hci_prepared_start_cli. Preserve broad impact selection and native responsibilities. Unknown mapping blocks release.",
+      "evidence": [
+        "crates/cockpit-repository/src/contract_amendment/amendment_history.rs",
+        "crates/cockpit-repository/src/contract_amendment/resource_transition.rs",
+        "crates/cockpit-verification/src/gate_plan.rs",
+        "crates/cockpit-verification/src/guardrail.rs"
+      ]
+    },
+    {
+      "kind": "permit_type",
+      "reason": "Private borrow of an already opened strict directory for one scan. No stored capability, owner substitution, alternate source or public option. Original validated callers and root acquisition remain unchanged and independently reviewable. Never infer a permit from journal data.",
+      "evidence": [
+        "crates/cockpit-repository/src/evidence_store.rs",
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/contract_amendment/amendment_history.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Preserve contractAmendmentSourceBinding and activation publication and historical archive obligations including registered positives, negatives and original source correspondence. Verify unchanged production rule consumers. No new pure predicate proposed. If a decision changes, stop for separate review. Formal rules cannot prove filesystem identity. All evidence on this future tree pending.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/contract_amendment_source_binding.rs",
+        "crates/cockpit-repository/tests/formal/historical_archive_authority.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Mandatory activationPublicationPrefix positive and designated negative with real producer, selection and source binding. Leave unresolved until independently verified in the actual registry. No content acceptance without this evidence.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/activation_publication_prefix.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Future cockpit-repository --lib contract_amendment::amendment_history::held_scan_tests:: exact suffixes empty_directory_is_empty, original_names_and_record_bytes, ordinary_nonfile_keeps_state_path, entry_error_preserves_directory_source, metadata_error_preserves_item_source, uncertain_identity_overrides_scan. Use only benign isolated fixture files and inert errors through the actual private helper. No actual activation or journal transactions. Require six distinct hits with zero ignored per supported Unix host. Preserve existing full tests and selection separately. Independent Linux/macOS native held-directory identity, original name and terminal checks, Windows and other platform original regressions and same-tree content verification remain not_run. No simulated evidence substitutes for native.",
+      "evidence": [
+        "crates/cockpit-repository/src/contract_amendment/tests.rs",
+        "crates/cockpit-repository/src/contract_amendment/amendment_history.rs",
+        "crates/cockpit-repository/src/evidence_store.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Independent exact before/after mode/blob and comment-only delta; retain all executable source and original obligations; verify existing source-policy and ordinary regressions on the fixed candidate.",
+      "evidence": [
+        "crates/cockpit-repository/src/contract_amendment/amendment_history.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "amendment": {
+    "parent": "e6bba66c7bf7a2bc4383cfc4bdb83d435836d8b7",
+    "predecessor": "contract-amendment-held-scan-47f93291",
+    "origin": {
+      "kind": "planned_pending",
+      "planRevision": "60ba25d10cd1008fa6b9abb3095d74878afc42e7",
+      "preimages": {
+        "crates/cockpit-repository/src/contract_amendment/amendment_history.rs": "100644 705a8d42c22b7e3f26205dd9dadac5ae2487ab9e"
+      }
+    }
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "75fc9a505ac90043e796fe6f797d5e8b9155ce369a56a1ad23bc67ba81b41159",
+    "report": "sha256:ed2dc1c46d8df7d548d0f193e1fc8ebf218dacaf4b8556070a71f36d0ce3373f"
+  }
+}
