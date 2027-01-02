@@ -1539,52 +1539,42 @@ fn post_merge_sync_v4_uses_the_configured_base_without_unbinding_scope() {
 
 #[test]
 fn finalization_error_wire_codes_match_the_published_protocol() {
-    let known = [
-        (FinalizationErrorCode::ContractMissing, "contract_missing"),
-        (FinalizationErrorCode::ContractInvalid, "contract_invalid"),
-        (FinalizationErrorCode::ReceiptMissing, "receipt_missing"),
-        (
-            FinalizationErrorCode::ReceiptUnreadable,
-            "receipt_unreadable",
-        ),
-        (FinalizationErrorCode::RecordCorrupt, "record_corrupt"),
-        (
-            FinalizationErrorCode::UnsupportedSchema,
-            "unsupported_schema",
-        ),
-        (FinalizationErrorCode::EmptyField, "empty_field"),
-        (FinalizationErrorCode::InvalidDigest, "invalid_digest"),
-        (FinalizationErrorCode::InvalidCode, "invalid_code"),
-        (FinalizationErrorCode::IdentityMismatch, "identity_mismatch"),
-        (FinalizationErrorCode::InvalidState, "invalid_state"),
-        (
-            FinalizationErrorCode::InvalidDisposition,
-            "invalid_disposition",
-        ),
-        (FinalizationErrorCode::ReplayMismatch, "replay_mismatch"),
-        (FinalizationErrorCode::TransitionForked, "transition_forked"),
-        (FinalizationErrorCode::TransitionStale, "transition_stale"),
-        (FinalizationErrorCode::CleanupPending, "cleanup_pending"),
-        (FinalizationErrorCode::RuntimeMismatch, "runtime_mismatch"),
-        (FinalizationErrorCode::BaseMismatch, "base_mismatch"),
-        (
-            FinalizationErrorCode::HistoricalRecoveryRequired,
-            "historical_recovery_required",
-        ),
-        (
-            FinalizationErrorCode::HistoricalMaterialRecipeUnsupported,
-            "historical_material_recipe_unsupported",
-        ),
-        (
-            FinalizationErrorCode::HistoricalArchiveAuthorityUnavailable,
-            "historical_archive_authority_unavailable",
-        ),
-        (
-            FinalizationErrorCode::ObservationUnavailable,
-            "observation_unavailable",
-        ),
-        (FinalizationErrorCode::Unknown, "unknown"),
-    ];
+    macro_rules! published_codes {
+        ($($variant:ident => $wire:literal),+ $(,)?) => {{
+            fn expected_wire(code: FinalizationErrorCode) -> &'static str {
+                match code {
+                    $(FinalizationErrorCode::$variant => $wire,)+
+                }
+            }
+            [$(FinalizationErrorCode::$variant),+].map(|code| (code, expected_wire(code)))
+        }};
+    }
+
+    let known = published_codes! {
+        ContractMissing => "contract_missing",
+        ContractInvalid => "contract_invalid",
+        ReceiptMissing => "receipt_missing",
+        ReceiptUnreadable => "receipt_unreadable",
+        RecordCorrupt => "record_corrupt",
+        UnsupportedSchema => "unsupported_schema",
+        EmptyField => "empty_field",
+        InvalidDigest => "invalid_digest",
+        InvalidCode => "invalid_code",
+        IdentityMismatch => "identity_mismatch",
+        InvalidState => "invalid_state",
+        InvalidDisposition => "invalid_disposition",
+        ReplayMismatch => "replay_mismatch",
+        TransitionForked => "transition_forked",
+        TransitionStale => "transition_stale",
+        CleanupPending => "cleanup_pending",
+        RuntimeMismatch => "runtime_mismatch",
+        BaseMismatch => "base_mismatch",
+        HistoricalRecoveryRequired => "historical_recovery_required",
+        HistoricalMaterialRecipeUnsupported => "historical_material_recipe_unsupported",
+        HistoricalArchiveAuthorityUnavailable => "historical_archive_authority_unavailable",
+        ObservationUnavailable => "observation_unavailable",
+        Unknown => "unknown",
+    };
     for (code, wire) in known {
         assert_eq!(code.as_str(), wire);
         assert_eq!(FinalizationErrorCode::from_wire(wire), Some(code));
