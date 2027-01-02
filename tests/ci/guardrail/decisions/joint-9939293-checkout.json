@@ -91,9 +91,10 @@
     "crates/cockpit-verification/tests/formal/linux_diagnostic_budget.rs": "100644 8fc6045d4c7ebfbf54ebbf213ecbf493084f5398"
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "f38e390171978e648ca4b8d5377ff3e920b7262c8ed88c0603a575361eb16fbc",
-    "report": "tests/ci/guardrail/reviews/audit-outcome-carryover-independent-plan-e5677464.md"
-  }
+    "contentDigest": "450acf0b153bf3633d9ac2f8f4a95ab42c242102b93a161f5bf3143a47e997e3",
+    "report": "tests/ci/guardrail/reviews/audit-outcome-independent-content-88e54c5b.md"
+  },
+  "planRevision": "7cc30839479a67ade01378b125e0f48182b6add1"
 }

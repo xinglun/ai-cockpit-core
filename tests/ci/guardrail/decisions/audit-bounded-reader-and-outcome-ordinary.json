@@ -27,9 +27,10 @@
     "crates/cockpit-repository/src/outcome_render/render_tests.rs": "100644 1b53f6ada748271d50859ecf77b0649a2ec7bfdc"
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "f756b3f6d18314828527c7313ea3708b55aa459c8782bd8e7238d7775b45e1c2",
-    "report": "tests/ci/guardrail/reviews/audit-bounded-reader-outcome-independent-plan-95e391f5.md"
-  }
+    "contentDigest": "61f5c392f0bcbbbfd016e2fdb8b23b0b63742404cfa4bcf62aa7064504638e29",
+    "report": "tests/ci/guardrail/reviews/audit-outcome-independent-content-88e54c5b.md"
+  },
+  "planRevision": "b5b701257153d16eed7737c90e57bd452e2e6799"
 }
