@@ -1,0 +1,26 @@
+{
+  "id": "local-profile-cache-held-evidence-e346c890",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective two-file change directly after independently accepted Review Ledger successor e346c890815d723760917faf8ef8350d10cc6e94. The current and formal preimages are repository lifecycle local_node.rs 5136106406fa58d9ad73b38bafcf0a10dc0ffb26 and local_evidence.rs 9410cb020db4bd38d3a5ac1c91c5dd842e922fc0. During the existing local profile-cache freshness check, pass the already-held evidence directory used for the attempt catalog into the existing node fact traversal. Keep the ordinary local_facts wrapper, work item identifier validation, existing optional absence distinction, evidence parser, file and total size checks, strict relative traversal and retained root verification. Keep the existing causal and proof-eligibility rules before reuse. When those rules would otherwise permit reuse, reopen the relative evidence chain under the same original repository capability, compare the resulting directory identity to the held one and confirm the root still current; uncertainty continues to require a fresh execution. No cache write, launcher, approval, policy, formal source binding, new Gate or extra root is part of this change. Formatted local_node.rs postimage 2d20ba1f3d306c0fb73e99ddbb6d27ef882ee5bf and local_evidence.rs postimage f37f6b617a887232e56ad5abf2ad241cfaccf346; unified diff SHA-256 6e8dce388a6697e9727c3927465feae4291ca895dea4c74ea648fc7037ec89d9. After an independent prior receipt, run the existing prepared real execution shadows old success and current profile denies stale reuse public cases on applicable local Unix, plus format, strict Clippy, existing dependency and source binding verifier, SSOT, inventory and guardrail. The complete legacy profile causal fallback and genuine positive cache-reuse effect require applicable native Linux, whose existing tests may not compile on Intel Mac. Preserve those unexecuted obligations and do not dispatch additional hosted CI in this change.",
+  "paths": [
+    "crates/cockpit-repository/src/lifecycle/local_evidence.rs",
+    "crates/cockpit-repository/src/lifecycle/local_node.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Trace the existing local profile-cache guard. Its attempt catalog and node facts now use the same already-held evidence directory. Existing scope, input validation, budgets, missing-entry behavior, conservative cache classification and unchanged normalized source anchors must pass review.",
+      "evidence": [
+        "crates/cockpit-repository/src/lifecycle/local_evidence.rs",
+        "crates/cockpit-repository/src/lifecycle/local_node.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Run original isolated Unix fixtures through the normal declared verification and profile cache entry with its existing authorization setup, and verify outcomes stay unchanged. Keep the applicable Linux-only causal-cache regression and other native duties pending unless actually run.",
+      "evidence": [
+        "crates/cockpit-repository/tests/verification_attempts.rs"
+      ]
+    }
+  ]
+}
