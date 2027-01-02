@@ -32,9 +32,14 @@
     }
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "41dfeaf3c58d1081881f557615e9c8394183ec0833c02a2135194a5597365119",
-    "report": "tests/ci/guardrail/reviews/terminal-retirement-held-areas-independent-plan-e5803da.md"
+    "contentDigest": "ad3d2fa7a00e4d5a5a109d4f635810b33ebe6f7101b48fe1dcb3d1f9cae989b1",
+    "report": "tests/ci/guardrail/reviews/terminal-retirement-held-areas-independent-content-91d9501.md"
+  },
+  "planRevision": "1ce0c47aa8f2b62db3eeee095f55e41a3477b627",
+  "contents": {
+    "crates/cockpit-repository/src/lifecycle_lock_guard/archive_transaction/terminal_observation.rs": "100644 34ea34fa888d2ff161835a1b586f077532f5e2f1",
+    "crates/cockpit-repository/src/retirement_archive.rs": "100644 f5b27d9536047e1e0b8bec55f5b5af0c060b0858"
   }
 }
