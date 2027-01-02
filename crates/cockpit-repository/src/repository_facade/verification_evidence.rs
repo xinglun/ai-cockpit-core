@@ -259,9 +259,7 @@ pub(crate) fn amendment_invalidated_verification_input_ready(
     }
     let attempts = AttemptDirectory {
         root,
-        #[cfg(unix)]
         root_dir: &root_dir,
-        #[cfg(unix)]
         ai: &ai,
         evidence: &evidence_dir,
     };
@@ -376,15 +374,12 @@ pub(crate) fn complete_historical_execution(
 
 struct AttemptDirectory<'a> {
     root: &'a Path,
-    #[cfg(unix)]
     root_dir: &'a cap_std::fs::Dir,
-    #[cfg(unix)]
     ai: &'a cap_std::fs::Dir,
     evidence: &'a cap_std::fs::Dir,
 }
 
 impl AttemptDirectory<'_> {
-    #[cfg(unix)]
     fn confirm(&self) -> Result<(), ObserverError> {
         use crate::legacy_closeout_source::directory_identity;
         let ai_path = self.root.join(".ai");
@@ -412,12 +407,8 @@ impl AttemptDirectory<'_> {
             &mut dyn Iterator<Item = Result<std::ffi::OsString, ObserverError>>,
         ) -> Result<bool, ObserverError>,
     ) -> Result<bool, ObserverError> {
-        #[cfg(unix)]
         self.confirm()?;
-        #[cfg(unix)]
         let entries = self.evidence.entries();
-        #[cfg(not(unix))]
-        let entries = fs::read_dir(directory);
         let result = entries
             .map_err(|source| ObserverError::Read {
                 path: directory.into(),
@@ -428,9 +419,7 @@ impl AttemptDirectory<'_> {
                     .map(|entry| attempt_name(directory, entry.map(|item| item.file_name())));
                 inspect(&mut names)
             });
-        #[cfg(unix)]
-        let result = finish_attempt_scan(result, self.confirm());
-        result
+        finish_attempt_scan(result, self.confirm())
     }
 }
 
@@ -444,7 +433,6 @@ fn attempt_name(
     })
 }
 
-#[cfg(unix)]
 fn finish_attempt_scan(
     result: Result<bool, ObserverError>,
     check: Result<(), ObserverError>,
@@ -1702,6 +1690,6 @@ pub(crate) fn contract_evidence_in_view(
     Ok(EvidenceState::Complete)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "verification_evidence/held_attempt_tests.rs"]
 mod held_attempt_tests;
