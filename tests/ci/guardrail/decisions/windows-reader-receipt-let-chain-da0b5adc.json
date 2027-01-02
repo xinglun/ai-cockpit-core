@@ -13,5 +13,11 @@
         "tests/ci/gate-plan-artifact/src/windows_native_runner.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "1b46965e4332824351fc54ed1e4374b8648ef13502d3ca4fe5d26be3ca21fe99",
+    "report": "tests/ci/guardrail/reviews/windows-reader-receipt-let-chain-independent-plan-bb83a933.md"
+  }
 }
