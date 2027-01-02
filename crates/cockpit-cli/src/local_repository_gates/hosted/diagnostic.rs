@@ -717,7 +717,43 @@ fn direct_registered_failed_case(
     {
         return None;
     }
-    let separator = command.iter().position(|arg| arg == "--")?;
+    let Some(separator) = command.iter().position(|arg| arg == "--") else {
+        let args = command.iter().map(String::as_str).collect::<Vec<_>>();
+        let [
+            "cargo",
+            "test",
+            "--locked",
+            "--offline",
+            "-p",
+            package,
+            "--test",
+            target,
+        ] = args.as_slice()
+        else {
+            return None;
+        };
+        if [package, target].iter().any(|name| {
+            name.is_empty()
+                || name.len() > 100
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        }) {
+            return None;
+        }
+        let name = whole_target_failed_case(stdout)?;
+        let observation =
+            crate::workspace_package_runner::progress::failure_observation(stdout, stderr);
+        let mut result = failed_case_projection(&observation)?;
+        if result["name"] != name {
+            return None;
+        }
+        result["target"] = json!({"package":package,"kind":"test","name":target});
+        if let Some((line, column)) = observation.panic_position {
+            result["panicPosition"] = json!({"line":line,"column":column});
+        }
+        return Some(result);
+    };
     let cargo = &command[..separator];
     let target = |arg: &str| {
         matches!(arg, "--lib" | "--test" | "--bin")
@@ -776,6 +812,74 @@ fn direct_registered_failed_case(
         return None;
     }
     failed_case_projection(&observation)
+}
+
+fn whole_target_failed_case(stdout: &str) -> Option<&str> {
+    let mut starts = stdout.lines().filter(|line| line.starts_with("running "));
+    let header = starts.next()?;
+    if starts.next().is_some() {
+        return None;
+    }
+    let (results, remaining) = stdout
+        .trim_start_matches('\n')
+        .strip_prefix(header)?
+        .strip_prefix('\n')?
+        .split_once("\nfailures:\n")?;
+    let (details, rollup) = remaining.rsplit_once("\nfailures:\n")?;
+    let mut rows = BTreeMap::new();
+    let mut failed = None;
+    let mut passed = 0;
+    let mut ignored = 0;
+    for row in results.lines().filter(|row| !row.is_empty()) {
+        let (name, state) = row.strip_prefix("test ")?.split_once(" ... ")?;
+        if name.is_empty() || rows.insert(name, state).is_some() {
+            return None;
+        }
+        match state {
+            "ok" => passed += 1,
+            "ignored" => ignored += 1,
+            "FAILED" if failed.is_none() => failed = Some(name),
+            _ => return None,
+        }
+    }
+    let failed = failed?;
+    if header
+        != format!(
+            "running {} {}",
+            rows.len(),
+            if rows.len() == 1 { "test" } else { "tests" }
+        )
+    {
+        return None;
+    }
+    let (listed, summary) = rollup.trim_start_matches('\n').split_once("\n\n")?;
+    let expected_title = format!("---- {failed} stdout ----");
+    let mut detail_titles = details.lines().filter(|line| line.starts_with("---- "));
+    if listed.strip_prefix("    ") != Some(failed)
+        || detail_titles.next() != Some(expected_title.as_str())
+        || detail_titles.next().is_some()
+        || stdout
+            .lines()
+            .filter(|line| line.starts_with("test result: "))
+            .count()
+            != 1
+    {
+        return None;
+    }
+    let expected = format!(
+        "test result: FAILED. {passed} passed; 1 failed; {ignored} ignored; 0 measured; 0 filtered out; finished in "
+    );
+    let elapsed = summary
+        .strip_suffix('\n')?
+        .trim_end_matches('\n')
+        .strip_prefix(&expected)?
+        .strip_suffix('s')?;
+    let (seconds, fraction) = elapsed.split_once('.')?;
+    (!seconds.is_empty()
+        && seconds.bytes().all(|byte| byte.is_ascii_digit())
+        && fraction.len() == 2
+        && fraction.bytes().all(|byte| byte.is_ascii_digit()))
+    .then_some(failed)
 }
 
 fn workspace_case_capture_complete(
@@ -1498,6 +1602,67 @@ fn first_failure_preserves_unknown_exit_and_never_retries_stderr() {
     let mut broken = Broken(0);
     report_first_failure(&mut broken, "host", GateState::Failed, &[], &row);
     assert_eq!(broken.0, 1);
+}
+
+#[cfg(test)]
+#[test]
+fn diagnostic_whole_target_requires_one_consistent_completed_failure() {
+    let command = [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "-p",
+        "fixture",
+        "--test",
+        "suite",
+    ]
+    .map(str::to_owned);
+    let stdout = "\nrunning 2 tests\ntest suite::one ... ok\ntest suite::two ... FAILED\n\nfailures:\n\n---- suite::two stdout ----\nthread 'suite::two' panicked at /PRIVATE_PATH/suite.rs:74:9:\nPRIVATE_BODY\n\nfailures:\n    suite::two\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
+    let stderr = " Running tests/suite.rs (target/debug/deps/suite)\nPRIVATE_STDERR\n";
+    let classify =
+        |output: &str| direct_registered_failed_case(&command, Some(101), output, stderr);
+    let result = classify(stdout).unwrap();
+    assert_eq!(result["name"], "suite::two");
+    assert_eq!(
+        result["target"],
+        json!({"package":"fixture","kind":"test","name":"suite"})
+    );
+    assert_eq!(result["panicPosition"], json!({"line":74,"column":9}));
+    assert!(!result.to_string().contains("PRIVATE_"));
+
+    let (without_terminal, _) = stdout.split_once("test result: ").unwrap();
+    assert!(classify(without_terminal).is_none());
+    for ambiguous in [
+        stdout.replace("test suite::one ... ok", "test suite::two ... ok"),
+        stdout.replace("    suite::two\n", "    suite::two\n    suite::two\n"),
+        stdout.replace("1 passed;", "0 passed;"),
+        stdout.replace("    suite::two\n", "    suite::one\n"),
+        stdout.replace("finished in 0.01s\n", "finished in "),
+        stdout.trim_end_matches('\n').to_owned(),
+        stdout.replace(
+            "---- suite::two stdout ----\n",
+            "---- suite::two stdout ----\n---- suite::two stdout ----\n",
+        ),
+        stdout.replace(
+            "---- suite::two stdout ----\n",
+            "---- suite::two stdout ----\n---- suite::one stdout ----\n",
+        ),
+        format!("{stdout}{stdout}"),
+    ] {
+        assert!(classify(&ambiguous).is_none());
+    }
+    let no_position = stdout.replace(
+        "thread 'suite::two' panicked at /PRIVATE_PATH/suite.rs:74:9:\n",
+        "",
+    );
+    let result = classify(&no_position).unwrap();
+    assert_eq!(result["name"], "suite::two");
+    assert!(result["panicPosition"].is_null());
+
+    let mut run = command.clone();
+    run[1] = "run".into();
+    assert!(direct_registered_failed_case(&run, Some(101), stdout, stderr).is_none());
 }
 
 #[cfg(test)]
