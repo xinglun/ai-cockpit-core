@@ -526,11 +526,9 @@ fn read_workspace_group_diagnostic(
             }
         }
     }
-    if !capture_complete {
-        if let Some(groups) = summary["redGroups"].as_array_mut() {
-            for group in groups {
-                group["case"] = serde_json::Value::Null;
-            }
+    if !capture_complete && let Some(groups) = summary["redGroups"].as_array_mut() {
+        for group in groups {
+            group["case"] = serde_json::Value::Null;
         }
     }
     Ok(summary)
