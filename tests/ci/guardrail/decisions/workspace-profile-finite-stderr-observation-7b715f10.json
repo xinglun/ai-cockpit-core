@@ -19,5 +19,11 @@
   "contents": {
     "crates/cockpit-cli/tests/workspace_coverage_ordinary.rs": "100644 e4e3e29da519322ce521e9e19649f35779cf90c2",
     "crates/cockpit-cli/src/workspace_package_runner/progress.rs": "100644 b6066b5c5ea55d3a4b2a627664763e1591373966"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "afed921a782d7993ac7beb364ff1e0ada18ded06183373b8d566cd6cc3f9a1e7",
+    "report": "tests/ci/guardrail/reviews/workspace-finite-stderr-readback-independent-plan-401b4a8f.md"
   }
 }
