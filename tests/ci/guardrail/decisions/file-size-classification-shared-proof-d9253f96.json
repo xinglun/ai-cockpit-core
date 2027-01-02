@@ -31,9 +31,10 @@
     "crates/cockpit-core/tests/formal/file_size_exit.rs": "100644 35b52f5791c3bade1d3a822bb2ad1446d77257b4"
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "310605c9e66fc82b3e18291613fda9934c6b3f431c587f4969d0baf42dd1956b",
-    "report": "tests/ci/guardrail/reviews/file-size-classification-independent-plan-b38519bc.md"
-  }
+    "contentDigest": "999c0d67774a2a2e4db1b86c0de8ddd12a4c9c4034ae215c755911e810064c69",
+    "report": "tests/ci/guardrail/reviews/file-size-classification-independent-content-a614a0a8.md"
+  },
+  "planRevision": "4a27a329fd67ceb5c966869800e567843c939aca"
 }
