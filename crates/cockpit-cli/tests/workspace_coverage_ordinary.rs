@@ -799,24 +799,37 @@ fn records_execution() {
             .args(flags)
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        assert!(output.stdout.is_empty(), "{output:?}");
-        assert!(output.stderr.is_empty(), "{output:?}");
+        macro_rules! check {
+            ($condition:expr, $label:literal) => {
+                assert!(
+                    $condition,
+                    "COCKPIT_WORKSPACE_PROFILE_FAILURE:{}:{}",
+                    profile, $label,
+                );
+            };
+        }
+        check!(output.status.code() == Some(0), "exit_status");
+        check!(output.stdout.is_empty(), "stdout_empty");
+        check!(output.stderr.is_empty(), "stderr_empty");
 
         let report = read_json(&report_path);
-        assert_eq!(report["reportPath"], json!(report_path));
-        assert_eq!(report["state"], "passed");
-        assert_eq!(report["workers"], workers);
-        assert_eq!(report["testThreads"], threads);
-        assert_eq!(report["groupTimeoutSeconds"], timeout);
-        assert_eq!(report["processesSpawned"], 2);
-        assert_eq!(report["maxConcurrentProcesses"], workers);
-        assert_eq!(report["executed"], json!(["alpha", "beta"]));
+        check!(report["reportPath"] == json!(report_path), "report_path");
+        check!(report["state"] == "passed", "report_state");
+        check!(report["workers"] == workers, "workers");
+        check!(report["testThreads"] == threads, "test_threads");
+        check!(report["groupTimeoutSeconds"] == timeout, "group_timeout");
+        check!(report["processesSpawned"] == 2, "spawned");
+        check!(
+            report["maxConcurrentProcesses"] == workers,
+            "peak_concurrency"
+        );
+        check!(report["executed"] == json!(["alpha", "beta"]), "executed");
         for package in ["alpha", "beta"] {
             let marker = repo.join(package).join("ran");
-            assert_eq!(
-                fs::read_to_string(&marker).unwrap(),
-                format!("{package} --test-threads={threads}")
+            check!(
+                fs::read_to_string(&marker).unwrap()
+                    == format!("{package} --test-threads={threads}"),
+                "thread_marker"
             );
             fs::remove_file(marker).unwrap();
         }
