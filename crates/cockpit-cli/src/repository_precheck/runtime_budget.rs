@@ -24,7 +24,6 @@ pub(super) fn start(repository: &Path, budget_mode: BudgetMode) -> Result<PathBu
 
 #[cfg(unix)]
 mod unix {
-    //! Single-call Unix host handoff for the existing Runtime source precheck.
     use super::super::{SOURCE_WORKFLOW_INPUT, validated_source_root};
     use cap_std::fs::{Dir, MetadataExt as _};
     use cockpit_verification::documentation_budget::{

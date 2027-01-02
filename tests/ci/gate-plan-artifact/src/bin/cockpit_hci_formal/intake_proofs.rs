@@ -1429,6 +1429,13 @@ const COMMITTED_CLOSE_OUTCOME_HANDOFF_INPUTS: &[&str] = &[
     "crates/cockpit-repository/src/outcome_render.rs",
 ];
 
+pub(super) const QUARANTINED_CLOSE_USAGE: ProofRegistration = ProofRegistration {
+    path: "crates/cockpit-repository/tests/formal/quarantined_close_usage.rs",
+    positive: "quarantined_close_usage::use_live_usage",
+    negative: "quarantined_close_usage::quarantined_close_can_reread_live_usage",
+    assertion: "assert(use_live || !unbound || !measured)",
+};
+
 pub(super) const EXACT_CLOSE_REPLAY: ProofRegistration = ProofRegistration {
     path: "crates/cockpit-repository/tests/formal/exact_close_replay.rs",
     positive: "exact_close_replay::replay_exact_close",

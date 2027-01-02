@@ -271,12 +271,6 @@ const COMPOSITION_PRODUCERS: &[&str] = &[
     "crates/cockpit-verification/tests/owned_windows_command.rs",
     "crates/cockpit-verification/src/composition/node_dispatch.rs",
 ];
-const QUARANTINED_CLOSE_USAGE: ProofRegistration = ProofRegistration {
-    path: "crates/cockpit-repository/tests/formal/quarantined_close_usage.rs",
-    positive: "quarantined_close_usage::use_live_usage",
-    negative: "quarantined_close_usage::quarantined_close_can_reread_live_usage",
-    assertion: "assert(use_live || !unbound || !measured)",
-};
 const QUARANTINED_CLOSE_USAGE_PRODUCERS: &[&str] = &[
     "crates/cockpit-repository/src/repository_facade/close_usage_rule.rs",
     "crates/cockpit-repository/src/repository_facade/work_item_close.rs",

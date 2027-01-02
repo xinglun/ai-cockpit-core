@@ -203,9 +203,16 @@ fn dependency_boundary_rejects_concrete_io_added_to_existing_protocol_rules() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains(
-            "closeout_rules -> std::fs::read: dependency is outside the permitted module boundary"
-        ),
+        stderr.lines().any(|line| {
+            line.strip_suffix(
+                ": production pure business -> std::fs::read: dependency is outside the permitted module boundary",
+            )
+            .is_some_and(|path| {
+                Path::new(&path.replace('\\', "/")).ends_with(
+                    "crates/cockpit-protocol/src/superseded_review/competing_adapter.rs",
+                )
+            })
+        }),
         "{stderr}"
     );
 }
