@@ -1,0 +1,234 @@
+{
+  "id": "verification-attempt-held-native-enumeration",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective exact pending-source correction on 4cb63f2aac2eaf4fe81216a21394c09e976c86db tree bbde191e2990b9a5ba04a21eeec18c318004a766. Selected production source 100644 85c7f2fe635e28b8e7bb7f6083114f0fa93fdd5d. Replace the remaining non-Unix ambient verification-attempt directory enumeration with the already acquired held evidence directory and shared existing identity confirmation and error precedence. Preserve the original Unix flow unchanged, use the existing Windows-capability directory-open implementation and its cross-platform identity helper, keep separate repeated scans and streaming early stop. Original eight ordinary fixtures remain byte-identical; only the production module test registration expands to all supported hosts. Source-only candidate, current Windows native not_run; no old content acceptance; no change to existing query-scoped evidence reads, observation purposes, proof or business rule, Gate, baseline, permission, or historical records. The original pending twenty obligations remain exact.",
+  "paths": [
+    "crates/cockpit-repository/src/repository_facade/verification_evidence.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew capstd-documentation-status-query-b9239d7f #1 on this tree. Independent inspection of root acquisition, lifetime, confinement, relative inputs, raw byte and error fidelity. Parent declaration only. Compare original consumer requirements against the full new child at content review. Existing anchors only; not_run. Only the two legacy projection readers change how they reach repository files, through the accepted read only root borrowed from one query. The cited source holds the current path checks and reads that must be preserved.",
+      "evidence": [
+        "crates/cockpit-repository/src/registered_worktree_evidence.rs",
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/documentation_status.rs"
+      ]
+    },
+    {
+      "kind": "permit_type",
+      "reason": "Renew capstd-documentation-status-query-b9239d7f #2 on this tree. Existing PinnedRoot and caller evidence only at planning. Require actual private ProjectionRoot, acquisition, scoped borrowing and lifetime in crates/cockpit-repository/src/registered_worktree_evidence/projection_read.rs on the implementation tree at source review and final content acceptance. Record that actual path and object in final evidence. No prior type proof or execution permission.",
+      "evidence": [
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/registered_worktree_evidence.rs",
+        "crates/cockpit-repository/src/documentation_status.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Renew capstd-documentation-status-query-b9239d7f #3 on this tree. Retain the original evidenceObservation and materialReviewRecord obligations on the bound parent, including existing positive and negative selections. No new business rule. Neither model proves native directory handling. Independent fixed-tree evidence required, not_run.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/evidence_observation.rs",
+        "crates/cockpit-repository/tests/formal/material_review_record.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew capstd-documentation-status-query-b9239d7f #4 on this tree. On isolated synthetic temporary data only, cockpit-repository --lib registered_worktree_evidence::projection_read::tests:: exact suffixes root_display_and_relative_read, metadata_missing_and_present, bounded_bytes_exact_and_excess, unbounded_bytes_preserve_content, directory_names_and_missing, entry_error_is_preserved, observations_leave_fixture_unchanged. Use inert in-memory errors for error projection. Record exact discovery, no missing or ignored case, platform and logs. Existing promotion_evidence_input synthetic legacy matrix stays separate. Linux, macOS, Windows native identity and entry semantics independently pending; no simulated result counts as native. All not_run. Ordinary synthetic inputs and unchanged tree on applicable native platforms, original matrix retained. No new results yet. Require actual single-query zero and one open observations on the new complete tree, as specified above. No native credit.",
+      "evidence": [
+        "crates/cockpit-repository/tests/promotion_evidence_input.rs",
+        "crates/cockpit-repository/src/registered_worktree_evidence.rs",
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/documentation_status.rs"
+      ]
+    },
+    {
+      "kind": "permit_type",
+      "reason": "Renew execution-context-source-binding-b7d61b3d #1 on this tree. Preserve the existing pinned file input and caller scope, no acquisition or execution change. Verify the original guarded call and return types.",
+      "evidence": [
+        "crates/cockpit-repository/src/execution_context.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew execution-context-source-binding-b7d61b3d #2 on this tree. Verify the sole caller, both early returns before staging, unchanged Unix mirror call and non-Unix staging selection, original executable identity anchors and no new authority. Recompute exact custody independently, preserve all twelve anchors, and require the original dependency and HCI input checks and complete eleven-test regression.",
+      "evidence": [
+        "crates/cockpit-repository/src/execution_context.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/business_rule_source_binding/next_wave.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/business_rule_source_binding.rs",
+        "crates/cockpit-verification/tests/ssot_projection_boundary.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew execution-context-source-binding-b7d61b3d #3 on this tree. Preserve the original installed executable and external prefix observations, actual host suites and Windows strict build. Test references are obligations, not run results.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/environment_identity_tests.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Renew execution-context-source-binding-b7d61b3d #4 on this tree. Keep all four registered source associations, original positives and designated negatives, separate from host observations.",
+      "evidence": [
+        "crates/cockpit-core/tests/formal/executable_link.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_execution_outcome_custody.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_route_metadata_custody.rs",
+        "crates/cockpit-repository/tests/formal/delegated_scope_protected_paths.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew held-attempt-enumeration-b9239d7f #1 on this tree. Trace both existing callers in both directions with original held-directory lifetime and no additional authority. Preserve full repository_facade extracted selection, real bound inputs, existing manifest, 328 Gate and 161 prePush, all architecture and native obligations. No new registry input unless separately approved. Stop on unresolved source mapping.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/verification_evidence.rs",
+        "crates/cockpit-repository/src/lib.rs",
+        "crates/cockpit-repository/src/evidence_store.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/declared_verification_binding_proof.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/ordinary_execution_outcome_proof.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/ordinary_route_metadata_proof.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/verification_input_observation_proof.rs"
+      ]
+    },
+    {
+      "kind": "permit_type",
+      "reason": "Renew held-attempt-enumeration-b9239d7f #2 on this tree. Directory borrow, not execution authority. Only already-held handles for the originating call. Confirm original parent and object correspondence on all returns. No new permission, issuer or external effect.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/verification_evidence.rs",
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/evidence_store.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Renew held-attempt-enumeration-b9239d7f #3 on this tree. Keep evidenceClassRecord, declaredVerificationBinding, ordinaryExecutionOutcomeCustody, ordinaryRouteMetadataCustody and verificationInputObservation including every exact positive, negative and source input. These roots cover existing rules, not physical enumeration. Require independent unchanged rule correspondence and normal selection on a future fixed tree. No new pure decision. Not run.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/evidence_class_record.rs",
+        "crates/cockpit-repository/tests/formal/declared_verification_binding.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_execution_outcome_custody.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_route_metadata_custody.rs",
+        "crates/cockpit-repository/tests/formal/verification_input_observation.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew held-attempt-enumeration-b9239d7f #4 on this tree. Proposed cockpit-repository --lib verification_evidence::held_attempt_tests:: exact suffixes empty_scan_has_no_match, names_and_bytes_preserved, two_scans_start_at_first_entry, first_match_stops_stream, entry_error_keeps_directory, uncertain_chain_overrides_match, scan_error_precedes_postcheck_error, confirmed_scan_preserves_both_results. Isolated harmless temporary entries and inert injected errors at the real private iterator only. No actual receipt or transaction, no lifecycle or authority invocation. Eight distinct hits with zero ignored required. Independently confirm Unix identity and native iteration semantics including two complete scans and unchanged first error before release. Keep non-Unix and all existing effect-dependent obligations open, no execution of them here.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/verification_evidence.rs",
+        "crates/cockpit-repository/src/contract_amendment/tests.rs",
+        "crates/cockpit-repository/src/evidence_store.rs"
+      ]
+    },
+    {
+      "kind": "permit_type",
+      "reason": "Renew windows-mirror-parent-b9239d7f #1 on this tree. Preserve the existing pinned file input and caller scope, no acquisition or execution change. Verify the original guarded call and return types.",
+      "evidence": [
+        "crates/cockpit-repository/src/execution_context.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew windows-mirror-parent-b9239d7f #2 on this tree. Verify the sole caller, both early returns before staging, unchanged Unix mirror call and non-Unix staging selection, original executable identity anchors and no new authority.",
+      "evidence": [
+        "crates/cockpit-repository/src/execution_context.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/business_rule_source_binding/next_wave.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew windows-mirror-parent-b9239d7f #3 on this tree. Preserve the original installed executable and external prefix observations, actual host suites and Windows strict build. Test references are obligations, not run results.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/environment_identity_tests.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Renew windows-mirror-parent-b9239d7f #4 on this tree. Keep all four registered source associations, original positives and designated negatives, separate from host observations.",
+      "evidence": [
+        "crates/cockpit-core/tests/formal/executable_link.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_execution_outcome_custody.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_route_metadata_custody.rs",
+        "crates/cockpit-repository/tests/formal/delegated_scope_protected_paths.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew windows-projection-import-b9239d7f #1 on this tree. Independent inspection of root acquisition, lifetime, confinement, relative inputs, raw byte and error fidelity. Parent declaration only. Compare original consumer requirements against the full new child at content review. Existing anchors only; not_run. Only the two legacy projection readers change how they reach repository files, through the accepted read only root borrowed from one query. The cited source holds the current path checks and reads that must be preserved.",
+      "evidence": [
+        "crates/cockpit-repository/src/registered_worktree_evidence.rs",
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/documentation_status.rs"
+      ]
+    },
+    {
+      "kind": "permit_type",
+      "reason": "Renew windows-projection-import-b9239d7f #2 on this tree. Existing PinnedRoot and caller evidence only at planning. Require actual private ProjectionRoot, acquisition, scoped borrowing and lifetime in crates/cockpit-repository/src/registered_worktree_evidence/projection_read.rs on the implementation tree at source review and final content acceptance. Record that actual path and object in final evidence. No prior type proof or execution permission.",
+      "evidence": [
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/registered_worktree_evidence.rs",
+        "crates/cockpit-repository/src/documentation_status.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Renew windows-projection-import-b9239d7f #3 on this tree. Retain the original evidenceObservation and materialReviewRecord obligations on the bound parent, including existing positive and negative selections. No new business rule. Neither model proves native directory handling. Independent fixed-tree evidence required, not_run.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/evidence_observation.rs",
+        "crates/cockpit-repository/tests/formal/material_review_record.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew windows-projection-import-b9239d7f #4 on this tree. On isolated synthetic temporary data only, cockpit-repository --lib registered_worktree_evidence::projection_read::tests:: exact suffixes root_display_and_relative_read, metadata_missing_and_present, bounded_bytes_exact_and_excess, unbounded_bytes_preserve_content, directory_names_and_missing, entry_error_is_preserved, observations_leave_fixture_unchanged. Use inert in-memory errors for error projection. Record exact discovery, no missing or ignored case, platform and logs. Existing promotion_evidence_input synthetic legacy matrix stays separate. Linux, macOS, Windows native identity and entry semantics independently pending; no simulated result counts as native. All not_run. Ordinary synthetic inputs and unchanged tree on applicable native platforms, original matrix retained. No new results yet. Require actual single-query zero and one open observations on the new complete tree, as specified above. No native credit.",
+      "evidence": [
+        "crates/cockpit-repository/tests/promotion_evidence_input.rs",
+        "crates/cockpit-repository/src/registered_worktree_evidence.rs",
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/documentation_status.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Preserve the existing retained root, ai and evidence directory identity checks and original native iterator structure on the same current capability; apply the existing cross-platform directory_identity and error precedence on all supported hosts. Preserve streaming early stop, independent repeated enumeration, original byte reads and existing proof/route identity. No added authority, root, limit, business rule, registry or historical document dependency.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/verification_evidence.rs",
+        "crates/cockpit-repository/src/repository_facade/verification_evidence/held_attempt_tests.rs",
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/evidence_store.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Run the original eight exact held_attempt_tests in the real fixed source: empty_scan_has_no_match, names_and_bytes_preserved, two_scans_start_at_first_entry, first_match_stops_stream, entry_error_keeps_directory, uncertain_chain_overrides_match, scan_error_precedes_postcheck_error, confirmed_scan_preserves_both_results. Retain originals unchanged and enable their ordinary Windows compilation and execution through the existing test module. Independently record native Windows as not_run until actual native complete results exist, and preserve all other original duties and original nine proof roots. No product/native effect or content acceptance from this plan.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/verification_evidence.rs",
+        "crates/cockpit-repository/src/repository_facade/verification_evidence/held_attempt_tests.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "amendment": {
+    "parent": "4cb63f2aac2eaf4fe81216a21394c09e976c86db",
+    "predecessor": "joint-9939293-repository",
+    "origin": {
+      "kind": "planned_pending",
+      "planRevision": "9bfbd8d3488aabe959ea401f647b2219ae550273",
+      "preimages": {
+        "crates/cockpit-repository/src/repository_facade/verification_evidence.rs": "100644 85c7f2fe635e28b8e7bb7f6083114f0fa93fdd5d"
+      }
+    }
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "9332930e6e485f55e5a00d668d9fb85c20940b8ab6237a52de7a397ad6015aa2",
+    "report": "sha256:beed11e0f4596153a684d671f116f94ff56660ee424ea2b74a5d44a470568658"
+  }
+}
