@@ -526,6 +526,13 @@ fn read_workspace_group_diagnostic(
             }
         }
     }
+    if capture_complete {
+        let targets = crate::workspace_package_runner::observed_test_target_passes(&receipt);
+        if !targets.is_empty() {
+            summary["observedPassedCases"]["targets"] = json!(targets);
+            summary["observedPassedCases"]["unlistedTargets"] = json!("unknown");
+        }
+    }
     if !capture_complete && let Some(groups) = summary["redGroups"].as_array_mut() {
         for group in groups {
             group["case"] = serde_json::Value::Null;

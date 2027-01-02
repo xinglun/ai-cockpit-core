@@ -55,6 +55,64 @@ const CLOSEOUT_RULES: &[&str] = &["closeout_rules"];
 const CLOSEOUT_USE_CASE: &[&str] = &["closeout_use_case"];
 const CLOSEOUT_STORAGE: &[&str] = &["closeout_storage"];
 
+const PURE_BUSINESS: &[&str] = &["production pure business"];
+
+fn pure_path_observes_files(name: &str) -> bool {
+    matches!(
+        name,
+        "canonicalize"
+            | "exists"
+            | "try_exists"
+            | "is_file"
+            | "is_dir"
+            | "is_symlink"
+            | "metadata"
+            | "symlink_metadata"
+            | "read_dir"
+            | "read_link"
+    )
+}
+
+fn pure_effect_macro(name: &str) -> bool {
+    matches!(
+        name,
+        "include"
+            | "include_str"
+            | "include_bytes"
+            | "env"
+            | "option_env"
+            | "print"
+            | "println"
+            | "eprint"
+            | "eprintln"
+            | "dbg"
+            | "asm"
+            | "global_asm"
+    )
+}
+
+fn pure_effect_path(path: &[String]) -> bool {
+    let mut parts = path.iter().map(String::as_str);
+    (match parts.next() {
+        Some("std") => match parts.next() {
+            Some("collections" | "fmt" | "num" | "str" | "string" | "vec") => false,
+            Some("path") => !matches!(
+                parts.next(),
+                Some(
+                    "Path" | "PathBuf" | "Component" | "Components" | "Prefix" | "PrefixComponent"
+                )
+            ),
+            _ => true,
+        },
+        Some("cap_std" | "cap_fs_ext" | "cap_primitives" | "libc" | "windows_sys") => true,
+        _ => false,
+    }) || path.last().is_some_and(|name| {
+        path.iter()
+            .any(|part| matches!(part.as_str(), "Path" | "PathBuf"))
+            && pure_path_observes_files(name)
+    })
+}
+
 const GOVERNANCE_DOMAIN: &[&str] = &["governance", "domain"];
 const GOVERNANCE_APPLICATION: &[&str] = &["governance", "application"];
 const GOVERNANCE_RUNTIME: &[&str] = &["governance", "runtime"];
@@ -367,6 +425,14 @@ pub(super) fn validate(repo: &Path) -> Result<(), String> {
         &[],
         Some(repo),
     )?;
+    for krate in ["cockpit-core", "cockpit-protocol"] {
+        check_directory(
+            &repo.join("crates").join(krate).join("src"),
+            PURE_BUSINESS,
+            &[],
+            Some(repo),
+        )?;
+    }
     validate_hardened(repo)?;
     validate_governance(repo)
 }
@@ -656,6 +722,12 @@ impl Check<'_> {
         let Some(first) = path.first().map(String::as_str) else {
             return;
         };
+        if self.boundary == PURE_BUSINESS {
+            if pure_effect_path(path) {
+                self.violations.insert(path.join("::"));
+            }
+            return;
+        }
         if self.boundary == RELEASE_WORKTREE_OWNERSHIP {
             let std_effect =
                 |name: &str| first == "std" && path.get(1).is_some_and(|part| part == name);
@@ -849,6 +921,14 @@ impl Check<'_> {
             {
                 self.violations.insert("generated module source".into());
             }
+            if self.boundary == PURE_BUSINESS
+                && ((pure_effect_macro(&first.to_string())
+                    && matches!(tokens.get(index + 1), Some(TokenTree::Punct(mark)) if mark.as_char() == '!'))
+                    || (pure_path_observes_files(&first.to_string())
+                        && matches!(index.checked_sub(1).and_then(|i| tokens.get(i)), Some(TokenTree::Punct(mark)) if mark.as_char() == '.')))
+            {
+                self.violations.insert(first.to_string());
+            }
             let guarded_root = self.boundary == RELEASE_WORKTREE_OWNERSHIP
                 && matches!(
                     first.to_string().as_str(),
@@ -965,6 +1045,9 @@ impl<'ast> Visit<'ast> for Check<'_> {
     }
 
     fn visit_expr_method_call(&mut self, item: &'ast syn::ExprMethodCall) {
+        if self.boundary == PURE_BUSINESS && pure_path_observes_files(&item.method.to_string()) {
+            self.violations.insert(item.method.to_string());
+        }
         if !scoped_read_boundary(self.boundary) {
             syn::visit::visit_expr_method_call(self, item);
             return;
@@ -995,6 +1078,10 @@ impl<'ast> Visit<'ast> for Check<'_> {
     }
 
     fn visit_expr_unsafe(&mut self, item: &'ast syn::ExprUnsafe) {
+        if self.boundary == PURE_BUSINESS {
+            self.violations
+                .insert("unsafe pure business operation".into());
+        }
         if scoped_read_boundary(self.boundary) {
             self.violations.insert("unsafe reader operation".into());
         }
@@ -1035,6 +1122,58 @@ impl<'ast> Visit<'ast> for Check<'_> {
     }
 
     fn visit_item_mod(&mut self, item: &'ast ItemMod) {
+        if self.boundary == PURE_BUSINESS {
+            if item.content.is_some()
+                && scoped_read_test_only(&item.attrs)
+                && !item.attrs.iter().any(|attribute| {
+                    attribute.path().is_ident("path") || attribute.path().is_ident("cfg_attr")
+                })
+            {
+                return;
+            }
+            if item
+                .attrs
+                .iter()
+                .any(|attribute| attribute.path().is_ident("cfg_attr"))
+            {
+                self.violations
+                    .insert("conditional pure module source".into());
+            }
+            for attribute in item
+                .attrs
+                .iter()
+                .filter(|attribute| attribute.path().is_ident("path"))
+            {
+                let valid = match &attribute.meta {
+                    syn::Meta::NameValue(syn::MetaNameValue {
+                        value:
+                            syn::Expr::Lit(syn::ExprLit {
+                                lit: syn::Lit::Str(path),
+                                ..
+                            }),
+                        ..
+                    }) => {
+                        let path = path.value();
+                        item.content.is_none()
+                            && self.module.len() == self.file_module_depth
+                            && path.strip_suffix(".rs").is_some_and(|base| {
+                                !base.is_empty()
+                                    && base
+                                        .bytes()
+                                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                            })
+                    }
+                    _ => false,
+                };
+                if !valid {
+                    self.violations.insert("nonlocal pure module source".into());
+                }
+            }
+            self.module.push(item.ident.to_string());
+            syn::visit::visit_item_mod(self, item);
+            self.module.pop();
+            return;
+        }
         if item.attrs.iter().any(|attribute| {
             attribute.path().is_ident("path") || attribute.path().is_ident("cfg_attr")
         }) {
@@ -1061,8 +1200,20 @@ impl<'ast> Visit<'ast> for Check<'_> {
         self.module.pop();
     }
 
+    fn visit_item_foreign_mod(&mut self, item: &'ast syn::ItemForeignMod) {
+        if self.boundary == PURE_BUSINESS {
+            self.violations
+                .insert("foreign pure business interface".into());
+        }
+        syn::visit::visit_item_foreign_mod(self, item);
+    }
+
     fn visit_item_extern_crate(&mut self, item: &'ast syn::ItemExternCrate) {
         let name = item.ident.to_string();
+        if self.boundary == PURE_BUSINESS {
+            self.path(std::slice::from_ref(&name), true);
+            return;
+        }
         if if hardened_boundary(self.boundary) {
             forbidden_hardened_path(self.boundary, std::slice::from_ref(&name))
         } else {
@@ -1104,6 +1255,26 @@ impl<'ast> Visit<'ast> for Check<'_> {
     }
 
     fn visit_macro(&mut self, item: &'ast syn::Macro) {
+        if self.boundary == PURE_BUSINESS {
+            if item
+                .path
+                .segments
+                .last()
+                .is_some_and(|segment| pure_effect_macro(&segment.ident.to_string()))
+            {
+                self.violations.insert(
+                    item.path
+                        .segments
+                        .last()
+                        .expect("macro path")
+                        .ident
+                        .to_string(),
+                );
+            }
+            self.macro_paths(item.tokens.clone());
+            syn::visit::visit_macro(self, item);
+            return;
+        }
         if scoped_read_boundary(self.boundary) && !item.path.is_ident("matches") {
             self.violations.insert("unreviewed reader macro".into());
         }
@@ -1123,6 +1294,29 @@ impl<'ast> Visit<'ast> for Check<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pure_business_accepts_values_and_rejects_ambient_syntax() {
+        let source = r#"
+            use std::{collections::BTreeSet, path::PathBuf};
+            fn path_value() -> PathBuf { PathBuf::from("value").join("name") }
+            macro_rules! values { () => { vec![1, 2] } }
+            #[cfg(test)] mod tests { use std::fs; }
+        "#;
+        assert!(check_source(source, PURE_BUSINESS, &[]).is_ok());
+        for source in [
+            "use std::fs;",
+            "use std::process;",
+            "use std::env;",
+            "use cap_std::fs::Dir;",
+            "fn observe(path: std::path::PathBuf) { let _ = path.exists(); }",
+        ] {
+            assert!(
+                check_source(source, PURE_BUSINESS, &[]).is_err(),
+                "{source}"
+            );
+        }
+    }
 
     #[test]
     fn rejects_imports_reexports_and_qualified_callbacks() {
