@@ -110,6 +110,10 @@ impl ProjectionRoot {
     }
 
     pub(crate) fn open(root: &Path) -> io::Result<Self> {
+        Self::open_checked(root).map_err(root_error)
+    }
+
+    fn open_checked(root: &Path) -> Result<Self, ObserverError> {
         #[cfg(test)]
         QUERY_OPENS.with_borrow_mut(|opens| {
             if let Some(paths) = opens {
@@ -117,14 +121,40 @@ impl ProjectionRoot {
             }
         });
         let canonical = root.to_path_buf();
-        let pin = PinnedRoot::open(&canonical).map_err(root_error)?;
-        let directory = pin.directory().map_err(root_error)?;
-        pin.require_current().map_err(root_error)?;
+        let pin = PinnedRoot::open(&canonical)?;
+        let directory = pin.directory()?;
+        pin.require_current()?;
         Ok(Self {
             canonical,
             pin,
             directory,
         })
+    }
+
+    pub(crate) fn open_for_project_config(root: &Path) -> Result<Self, ObserverError> {
+        crate::tracked_development_base::check_project_config_path(root)?;
+        Self::open_checked(root)
+    }
+
+    pub(crate) fn read_project_config(&self) -> Result<Option<String>, ObserverError> {
+        use crate::tracked_development_base::{
+            project_config_directory_present, read_project_config_from_root,
+        };
+
+        let root = self.canonical_path();
+        let present = project_config_directory_present(
+            root,
+            self.directory
+                .symlink_metadata(".ai")
+                .map(|meta| meta.file_type().is_dir()),
+        )?;
+        let config = if present {
+            read_project_config_from_root(root, &self.directory)?
+        } else {
+            None
+        };
+        self.pin.require_current()?;
+        Ok(config)
     }
 
     pub(crate) fn canonical_path(&self) -> &Path {

@@ -1,4 +1,7 @@
-use super::{Digest, ObserverError, repository_id, tracked_development_base};
+use super::{
+    Digest, ObserverError, registered_worktree_evidence::projection_read::ProjectionRoot,
+    repository_id, tracked_development_base,
+};
 use cockpit_core::file_size_policy::{
     FileSizeDisposition, FileSizeExit, FileSizeLimits, FileSizeRedAction, select_file_size_exit,
 };
@@ -96,7 +99,8 @@ fn assess_file_size_policy(
         }));
     }
     let primary = tracked_development_base::project_checkout(root)?;
-    let Some(stored) = tracked_development_base::read_project_config(&primary)? else {
+    let settings = ProjectionRoot::open_for_project_config(&primary)?;
+    let Some(stored) = settings.read_project_config()? else {
         return Ok(None);
     };
     let config: RepositoryConfig = toml::from_str(&stored).map_err(|error| state(root, error))?;
@@ -125,17 +129,25 @@ fn assess_file_size_policy(
             findings: Vec::new(),
         },
     };
-    if tracked_development_base::read_project_config(&primary)?.as_deref() != Some(stored.as_str())
-    {
-        return Err(state(
-            root,
-            "file-size policy changed during observation; rerun the check",
-        ));
-    }
+    require_unchanged_file_size_settings(root, &settings, &stored)?;
     Ok(Some(FileSizeAssessment {
         policy_action: FileSizeRedAction::ReportOnly,
         report,
     }))
+}
+
+fn require_unchanged_file_size_settings(
+    root: &Path,
+    settings: &ProjectionRoot,
+    stored: &str,
+) -> Result<(), ObserverError> {
+    if settings.read_project_config()?.as_deref() == Some(stored) {
+        return Ok(());
+    }
+    Err(state(
+        root,
+        "file-size policy changed during observation; rerun the check",
+    ))
 }
 
 fn enforce_file_size_report(
@@ -306,6 +318,43 @@ fn limits_for(path: &[u8], policy: &RepositoryFileSizePolicy) -> Option<FileSize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_file_size_settings_are_reread_on_the_held_root() {
+        let fixture = tempfile::tempdir().expect("temporary project settings");
+        let root = fixture
+            .path()
+            .canonicalize()
+            .expect("canonical fixture root");
+
+        let settings = ProjectionRoot::open_for_project_config(&root).unwrap();
+        assert!(settings.read_project_config().unwrap().is_none());
+        std::fs::create_dir(root.join(".ai")).unwrap();
+        assert!(settings.read_project_config().unwrap().is_none());
+
+        let path = root.join(".ai/cockpit.toml");
+        let initial = "sample = 1\r\n";
+        std::fs::write(&path, initial).unwrap();
+        let stored = settings.read_project_config().unwrap().unwrap();
+        assert_eq!(stored.as_bytes(), initial.as_bytes());
+        require_unchanged_file_size_settings(&root, &settings, &stored).unwrap();
+
+        std::fs::write(&path, "sample = 2\n").unwrap();
+        let Err(ObserverError::State { path, message }) =
+            require_unchanged_file_size_settings(&root, &settings, &stored)
+        else {
+            panic!("expected the file-size observation error for changed settings");
+        };
+        assert_eq!(path, root);
+        assert_eq!(
+            message,
+            concat!(
+                "repository file-size check unavailable: ",
+                "file-size policy changed during observation; rerun the check; ",
+                "restore the declared inputs, then rerun verification in the same work item"
+            ),
+        );
+    }
 
     #[test]
     fn fixed_core_budget_tracks_committed_identity_when_checkout_has_no_markers() {

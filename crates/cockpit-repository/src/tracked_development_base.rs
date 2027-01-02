@@ -54,23 +54,8 @@ pub(super) fn configured_development_base(
 }
 
 pub(super) fn read_project_config(root: &Path) -> Result<Option<String>, ObserverError> {
-    use super::{
-        MAX_VERIFICATION_IDENTITY_FILE_BYTES, open_cap_directory_nofollow_strict,
-        read_cap_file_nofollow_bounded,
-    };
-
-    let ai_path = root.join(".ai");
-    let config_path = ai_path.join("cockpit.toml");
-    match std::fs::symlink_metadata(&ai_path) {
-        Ok(meta) if meta.file_type().is_dir() => {}
-        Ok(_) => return Err(base_error(root, ".ai must be a regular directory")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => {
-            return Err(ObserverError::Read {
-                path: ai_path,
-                source,
-            });
-        }
+    if !check_project_config_path(root)? {
+        return Ok(None);
     }
     let root_dir = cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority()).map_err(
         |source| ObserverError::Read {
@@ -78,7 +63,42 @@ pub(super) fn read_project_config(root: &Path) -> Result<Option<String>, Observe
             source,
         },
     )?;
-    let ai = open_cap_directory_nofollow_strict(&root_dir, ".ai", &ai_path)?;
+    read_project_config_from_root(root, &root_dir)
+}
+
+pub(super) fn check_project_config_path(root: &Path) -> Result<bool, ObserverError> {
+    project_config_directory_present(
+        root,
+        std::fs::symlink_metadata(root.join(".ai")).map(|meta| meta.file_type().is_dir()),
+    )
+}
+
+pub(super) fn project_config_directory_present(
+    root: &Path,
+    entry: std::io::Result<bool>,
+) -> Result<bool, ObserverError> {
+    match entry {
+        Ok(true) => Ok(true),
+        Ok(false) => Err(base_error(root, ".ai must be a regular directory")),
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(ObserverError::Read {
+            path: root.join(".ai"),
+            source,
+        }),
+    }
+}
+
+pub(super) fn read_project_config_from_root(
+    root: &Path,
+    directory: &cap_std::fs::Dir,
+) -> Result<Option<String>, ObserverError> {
+    use super::{
+        MAX_VERIFICATION_IDENTITY_FILE_BYTES, open_cap_directory_nofollow_strict,
+        read_cap_file_nofollow_bounded,
+    };
+    let ai_path = root.join(".ai");
+    let config_path = ai_path.join("cockpit.toml");
+    let ai = open_cap_directory_nofollow_strict(directory, ".ai", &ai_path)?;
     match ai.symlink_metadata("cockpit.toml") {
         Ok(meta) if meta.file_type().is_file() => {}
         Ok(_) => return Err(base_error(root, "cockpit.toml must be a regular file")),
