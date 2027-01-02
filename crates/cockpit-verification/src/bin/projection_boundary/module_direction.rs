@@ -60,6 +60,115 @@ const GOVERNANCE_APPLICATION: &[&str] = &["governance", "application"];
 const GOVERNANCE_RUNTIME: &[&str] = &["governance", "runtime"];
 const GOVERNANCE_RUNTIME_TEST: &[&str] = &["governance", "runtime_test"];
 
+const DOCUMENT_READER: &[&str] = &["documentation_reader", "scoped_read"];
+const DOCUMENT_READER_SOURCE: &str =
+    "crates/cockpit-verification/src/documentation_reader/scoped_read.rs";
+
+const BUDGET_PRESENCE: &[&str] = &["documentation_budget", "scoped_presence"];
+const BUDGET_PRESENCE_SOURCE: &str =
+    "crates/cockpit-verification/src/documentation_budget/scoped_presence.rs";
+
+fn scoped_read_boundary(boundary: &[&str]) -> bool {
+    matches!(boundary, DOCUMENT_READER | BUDGET_PRESENCE)
+}
+
+fn scoped_read_test_only(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        attribute.path().is_ident("cfg")
+            && attribute
+                .parse_args::<syn::Ident>()
+                .is_ok_and(|predicate| predicate == "test")
+    })
+}
+
+fn document_reader_path_allowed(path: &[String]) -> bool {
+    let mut parts = path.iter().map(String::as_str);
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (
+            Some("cap_std"),
+            Some("fs"),
+            Some("Dir" | "OpenOptions"),
+            None
+        ) | (Some("cap_fs_ext"), Some("OpenOptionsExt"), None, None)
+            | (Some("libc"), Some("O_NONBLOCK"), None, None)
+            | (Some("std"), Some("io"), None | Some("Read"), None)
+            | (Some("std"), Some("path"), Some("Component" | "Path"), None)
+            | (Some("io"), Some("Result"), None, None)
+            | (Some("Component"), Some("Normal"), None, None)
+            | (Some("OpenOptions" | "String"), Some("new"), None, None)
+            | (Some("io"), Some("Error"), Some("new"), None)
+            | (Some("io"), Some("ErrorKind"), Some("InvalidInput"), None)
+    )
+}
+
+fn budget_presence_path_allowed(path: &[String]) -> bool {
+    let mut parts = path.iter().map(String::as_str);
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (
+            Some("cap_std"),
+            Some("fs"),
+            Some("Dir" | "Metadata" | "MetadataExt"),
+            None
+        ) | (Some("std"), Some("ffi"), Some("OsStr"), None)
+            | (Some("std"), Some("io"), None, None)
+            | (
+                Some("std"),
+                Some("path"),
+                Some("Component" | "Path" | "PathBuf"),
+                None
+            )
+            | (Some("io"), Some("Error" | "Result"), None, None)
+            | (Some("io"), Some("Error"), Some("new" | "other"), None)
+            | (
+                Some("io"),
+                Some("ErrorKind"),
+                Some("InvalidInput" | "NotFound"),
+                None
+            )
+            | (Some("Component"), Some("Normal"), None, None)
+            | (Some("PathBuf"), Some("new"), None, None)
+            | (
+                Some("Presence"),
+                Some("Present" | "ConfirmedAbsent" | "Unresolved"),
+                None,
+                None
+            )
+    )
+}
+
+fn budget_presence_method_allowed(method: &str) -> bool {
+    matches!(
+        method,
+        "and_then"
+            | "any"
+            | "as_os_str"
+            | "as_ref"
+            | "components"
+            | "dev"
+            | "dir_metadata"
+            | "entries"
+            | "file_name"
+            | "file_type"
+            | "ino"
+            | "is_empty"
+            | "is_file"
+            | "is_none"
+            | "is_symlink"
+            | "kind"
+            | "metadata"
+            | "next"
+            | "ok_or_else"
+            | "open_dir"
+            | "peek"
+            | "peekable"
+            | "push"
+            | "symlink_metadata"
+            | "unwrap_or"
+    )
+}
+
 fn hardened_boundary(boundary: &[&str]) -> bool {
     matches!(
         boundary,
@@ -166,6 +275,43 @@ fn validate_hardened(repo: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn check_scoped_read_attachment(source: &str, module: &str, cfg: &str) -> Result<(), String> {
+    let declarations = module_declarations(source)?;
+    let mut modules = declarations.iter().filter(|item| item.ident == module);
+    let expected = cfg
+        .parse::<TokenStream>()
+        .map_err(|error| error.to_string())?
+        .to_string();
+    if modules.next().is_some_and(|item| {
+        item.content.is_none()
+            && matches!(item.attrs.as_slice(), [attribute]
+                if attribute.path().is_ident("cfg")
+                    && attribute.meta.require_list().is_ok_and(|list| list.tokens.to_string() == expected))
+    }) && modules.next().is_none()
+    {
+        Ok(())
+    } else if module == DOCUMENT_READER[1] {
+        Err("documentation reader must keep its local scoped reader declaration".into())
+    } else {
+        Err(format!("expected a single local {module} declaration with cfg({cfg})"))
+    }
+}
+
+fn validate_scoped_read(
+    repo: &Path,
+    owner: &str,
+    leaf: &str,
+    boundary: &[&str],
+    cfg: &str,
+) -> Result<(), String> {
+    reviewed_module_sources::require_regular_module(repo, owner)?;
+    let owner = repo.join(owner);
+    let source =
+        fs::read_to_string(&owner).map_err(|error| format!("{}: {error}", owner.display()))?;
+    check_scoped_read_attachment(&source, boundary[1], cfg)?;
+    check_file(&repo.join(leaf), boundary, boundary, Some(repo))
+}
+
 pub(super) fn validate(repo: &Path) -> Result<(), String> {
     scope_matcher_binding::validate(repo)?;
     exact_review_close_binding::validate(repo)?;
@@ -173,6 +319,20 @@ pub(super) fn validate(repo: &Path) -> Result<(), String> {
     object_selector_binding::validate(repo)?;
     intake_dependency_binding::validate(repo)?;
     runtime_observation_binding::validate(repo)?;
+    validate_scoped_read(
+        repo,
+        "crates/cockpit-verification/src/documentation_reader.rs",
+        DOCUMENT_READER_SOURCE,
+        DOCUMENT_READER,
+        "any(unix, all(windows, test))",
+    )?;
+    validate_scoped_read(
+        repo,
+        "crates/cockpit-verification/src/documentation_budget.rs",
+        BUDGET_PRESENCE_SOURCE,
+        BUDGET_PRESENCE,
+        "unix",
+    )?;
     business_rule_source_binding::validate(repo)?;
     for boundary in [
         REPORT,
@@ -545,6 +705,17 @@ impl Check<'_> {
             }
             return;
         }
+        if scoped_read_boundary(self.boundary) {
+            let allowed = if self.boundary == DOCUMENT_READER {
+                document_reader_path_allowed(path)
+            } else {
+                budget_presence_path_allowed(path)
+            };
+            if !allowed {
+                self.violations.insert(path.join("::"));
+            }
+            return;
+        }
         if hardened_boundary(self.boundary) {
             let upward = matches!(self.boundary, GOVERNANCE_DOMAIN | GOVERNANCE_APPLICATION)
                 && path.iter().take_while(|part| *part == "super").count() >= self.module.len();
@@ -755,6 +926,81 @@ impl Check<'_> {
 }
 
 impl<'ast> Visit<'ast> for Check<'_> {
+    fn visit_attribute(&mut self, attribute: &'ast syn::Attribute) {
+        if scoped_read_boundary(self.boundary) && !attribute.path().is_ident("cfg") {
+            self.violations.insert("unreviewed reader attribute".into());
+        }
+        syn::visit::visit_attribute(self, attribute);
+    }
+
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        if scoped_read_boundary(self.boundary) {
+            let attributes = match item {
+                syn::Item::Enum(item) => &item.attrs,
+                syn::Item::Fn(item) => &item.attrs,
+                syn::Item::Impl(item) => &item.attrs,
+                syn::Item::Mod(item) => &item.attrs,
+                syn::Item::Struct(item) => &item.attrs,
+                syn::Item::Use(item) => &item.attrs,
+                _ => {
+                    self.violations.insert("unreviewed reader item".into());
+                    return;
+                }
+            };
+            if scoped_read_test_only(attributes) {
+                return;
+            }
+            if matches!(item, syn::Item::Mod(_)) {
+                self.violations.insert("nested reader module".into());
+                return;
+            }
+        }
+        syn::visit::visit_item(self, item);
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        if !scoped_read_boundary(self.boundary) || !scoped_read_test_only(&item.attrs) {
+            syn::visit::visit_impl_item_fn(self, item);
+        }
+    }
+
+    fn visit_expr_method_call(&mut self, item: &'ast syn::ExprMethodCall) {
+        if !scoped_read_boundary(self.boundary) {
+            syn::visit::visit_expr_method_call(self, item);
+            return;
+        }
+        let method = item.method.to_string();
+        let allowed = match self.boundary {
+            DOCUMENT_READER => matches!(
+                method.as_str(),
+                "as_os_str"
+                    | "is_empty"
+                    | "components"
+                    | "all"
+                    | "read"
+                    | "custom_flags"
+                    | "open_with"
+                    | "metadata"
+                    | "is_file"
+                    | "read_to_string"
+            ),
+            BUDGET_PRESENCE => budget_presence_method_allowed(&method),
+            _ => true,
+        };
+        if !allowed {
+            self.violations
+                .insert(format!("unreviewed reader method {}", item.method));
+        }
+        syn::visit::visit_expr_method_call(self, item);
+    }
+
+    fn visit_expr_unsafe(&mut self, item: &'ast syn::ExprUnsafe) {
+        if scoped_read_boundary(self.boundary) {
+            self.violations.insert("unsafe reader operation".into());
+        }
+        syn::visit::visit_expr_unsafe(self, item);
+    }
+
     fn visit_visibility(&mut self, _: &'ast syn::Visibility) {}
 
     fn visit_lit_str(&mut self, literal: &'ast syn::LitStr) {
@@ -858,6 +1104,9 @@ impl<'ast> Visit<'ast> for Check<'_> {
     }
 
     fn visit_macro(&mut self, item: &'ast syn::Macro) {
+        if scoped_read_boundary(self.boundary) && !item.path.is_ident("matches") {
+            self.violations.insert("unreviewed reader macro".into());
+        }
         if item
             .path
             .segments
@@ -1645,6 +1894,45 @@ mod hardened_tests {
                 "governance"
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn document_reader_accepts_the_existing_borrowed_read_module() {
+        let owner = include_str!("../../documentation_reader.rs");
+        assert_eq!(
+            check_scoped_read_attachment(owner, "scoped_read", "any(unix, all(windows, test))"),
+            Ok(())
+        );
+        let source = include_str!("../../documentation_reader/scoped_read.rs");
+        assert_eq!(
+            check_source(source, DOCUMENT_READER, DOCUMENT_READER),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn document_reader_rejects_direct_unscoped_dependencies() {
+        for source in ["use std::fs;", "use cap_std::ambient_authority;"] {
+            let error = check_source(source, DOCUMENT_READER, DOCUMENT_READER).unwrap_err();
+            assert!(
+                error.contains("dependency is outside the permitted module boundary"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn budget_presence_accepts_the_existing_borrowed_metadata_module() {
+        let owner = include_str!("../../documentation_budget.rs");
+        assert_eq!(
+            check_scoped_read_attachment(owner, "scoped_presence", "unix"),
+            Ok(())
+        );
+        let source = include_str!("../../documentation_budget/scoped_presence.rs");
+        assert_eq!(
+            check_source(source, BUDGET_PRESENCE, BUDGET_PRESENCE),
+            Ok(())
         );
     }
 

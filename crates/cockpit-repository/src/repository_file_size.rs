@@ -477,4 +477,61 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn core_inventory_uses_class_specific_warning_and_block_limits() {
+        use FileSizeDisposition::{RedBlocking, Yellow};
+        use cockpit_core::core_source_file_budget::BudgetClass;
+
+        for (path, class) in [
+            ("src/lib.rs", BudgetClass::Rust),
+            ("tests/check.rs", BudgetClass::RustTest),
+            ("docs/guide.md", BudgetClass::Markdown),
+            ("AGENTS.md", BudgetClass::AgentGuidance),
+            (
+                "docs/reference/commands.md",
+                BudgetClass::GeneratedReference,
+            ),
+        ] {
+            assert_eq!(BudgetClass::for_path(path.as_bytes()), Some(class));
+            let maximum = class.maximum() as u64;
+            let warning = maximum - maximum / 5;
+            for (bytes, expected) in [
+                (warning - 1, None),
+                (warning, Some(Yellow)),
+                (maximum, Some(Yellow)),
+                (maximum + 1, Some(RedBlocking)),
+            ] {
+                let inventory = Inventory::from([
+                    (path.as_bytes().to_vec(), bytes),
+                    (b"ignored.bin".to_vec(), u64::MAX),
+                ]);
+                let report = report_inventory(
+                    &inventory,
+                    "candidate",
+                    "base",
+                    Digest::sha256_bytes(b"core"),
+                    FileSizeRedAction::Block,
+                    |key| BudgetClass::for_path(key).map(|class| class.limits()),
+                    |_, _| None,
+                );
+                assert_eq!(report.candidate, "candidate");
+                assert_eq!(report.comparison_base, "base");
+                assert_eq!(report.policy_digest, Digest::sha256_bytes(b"core"));
+                assert!(report.unavailable.is_none());
+                assert_eq!(report.warnings, usize::from(expected == Some(Yellow)));
+                assert_eq!(report.blocked, usize::from(expected == Some(RedBlocking)));
+                assert_eq!((report.advisory_red, report.grandfathered), (0, 0));
+                assert_eq!(report.findings.len(), usize::from(expected.is_some()));
+                if let Some(disposition) = expected {
+                    let finding = &report.findings[0];
+                    assert_eq!(finding.path, path);
+                    assert_eq!(finding.disposition, disposition);
+                    assert_eq!(finding.bytes, bytes);
+                    assert_eq!(finding.limit_bytes, maximum);
+                    assert_eq!(finding.green_max_bytes, warning - 1);
+                }
+            }
+        }
+    }
 }
