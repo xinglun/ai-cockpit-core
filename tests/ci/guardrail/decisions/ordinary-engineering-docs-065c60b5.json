@@ -1,0 +1,40 @@
+{
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "contents": {
+    "docs/reference/ci-quality-gates.ja.md": "100644 3926a03079639767478e63b8cd5333aa93508bad",
+    "docs/reference/ci-quality-gates.md": "100644 eefe99ce61a5a7d59fc09d5b6307a0edb42bf398",
+    "docs/reference/ci-quality-gates.zh-CN.md": "100644 75a47a8c3a8d08a7b7a0fdde9db6c70dc4ca488d",
+    "docs/reference/collaboration-invariant-coverage.ja.md": "100644 d4bd2393ce41b25dd216195ef2d80ee3013d5dcd",
+    "docs/reference/collaboration-invariant-coverage.md": "100644 01ffee23d38918090ded52eb7de4c381f5171db3",
+    "docs/reference/collaboration-invariant-coverage.zh-CN.md": "100644 f769bd12a9c41036e605910f5c04d26103bd0f0c",
+    "docs/reference/repository-workflow.ja.md": "100644 e5b71df50b9efcdf508010ab92c8115e379dafb3",
+    "docs/reference/repository-workflow.md": "100644 c3169ac1e7a90f01770ba5bbf01ec69007f372bc",
+    "docs/reference/repository-workflow.zh-CN.md": "100644 b745f47c3e7e8b4ef70f4c93ed271b2c4f119846"
+  },
+  "id": "ordinary-engineering-docs-065c60b5",
+  "obligations": [
+    {
+      "evidence": [],
+      "kind": "not_required",
+      "reason": "Only existing engineering documentation changes. Existing independent review, Reader, budget, promotion and Gate duties are preserved."
+    }
+  ],
+  "paths": [
+    "docs/reference/ci-quality-gates.ja.md",
+    "docs/reference/ci-quality-gates.md",
+    "docs/reference/ci-quality-gates.zh-CN.md",
+    "docs/reference/collaboration-invariant-coverage.ja.md",
+    "docs/reference/collaboration-invariant-coverage.md",
+    "docs/reference/collaboration-invariant-coverage.zh-CN.md",
+    "docs/reference/repository-workflow.ja.md",
+    "docs/reference/repository-workflow.md",
+    "docs/reference/repository-workflow.zh-CN.md"
+  ],
+  "requirement": "Prospective documentation-only plan on 065c60b52ef796d15573900b0dea58cf05042caf, tree cb5e23e994ebbf24aa26b7a3174cde59bf1a70a0. Require committed independent prior review before editing any target and separate independent content review on the final fixed clean tree. Apply only the nine exact postimages below. Unified diff SHA-256 7e1bd5e3b33c1d69636f5b73191a86810714be58e53be2f45c6fb27658e49674. The collaboration coverage pages carry the verified textual correction from 756683ec: report the assertions and bounds of the existing named tests, including distinct language fixtures and the difference between a fixture step and an assertion. The repository workflow pages carry the correction from 83025e6d: distinguish current-checkout Contract reads, linked worktree listing, actual start binding conflicts, advisory warnings and the explicit recovery/supersede decision. Preserve the stated limits of the historical CLI evidence. The CI quality pages describe the current guardrail behavior corresponding to the useful part of 80852808: display-only renames preserve the ID, accepted replacements are recorded against the original ID and retain the original coverage, and retired IDs cannot be reused. Keep guide frontmatter, links, published invocations and language roles. Source, authority, Gate inventory, retirement decisions, tests and prior evidence are unchanged. Preserve the existing ordered prePush ID test. The separate lifecycle design and Gate necessity supplement remain governed by their original prerequisites. After prior review, run the existing Core documentation Reader, link checks, document size checks and applicable ordinary documentation tests against the same fixed tree; check three-language meaning and exact intake postimages, then run existing SSOT, inventory and guardrail. Use the registered documentation acceptance path only with a genuine applicable promotion receipt. Missing preconditions, attached promotion and unrun proof or platform duties remain open. No hosted run or remote action is part of this plan. Exact preimages: docs/reference/ci-quality-gates.ja.md eb297d4d8156e2d1b1274ce140d455c86c33e6d9, docs/reference/ci-quality-gates.md 276111590a2599c197b039f9b639f0a09f85c732, docs/reference/ci-quality-gates.zh-CN.md 27ecf6ce139c4eb7939f6296091572ec60ebc2ad, docs/reference/collaboration-invariant-coverage.ja.md 474a50b3a0b41570d2c5d51a1ce42077c365645b, docs/reference/collaboration-invariant-coverage.md 3436a26727e336dcb4da1d3a0881a9c61c2253b9, docs/reference/collaboration-invariant-coverage.zh-CN.md 9a21352b88a88ca7fc08c53c25e04216a9dd0ea7, docs/reference/repository-workflow.ja.md a9eb835dfc91be3bfdde930b451d374afda23cd0, docs/reference/repository-workflow.md 1003899f9dcacff96d6c3fe939db664dd27533bc, docs/reference/repository-workflow.zh-CN.md 89051e17b545b10ec32f7e3529981f9725f7f715.",
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "3a0437f3dde03a1de6e959d1bcb98b1669ddc179f3ba1622a07c7f1aa7a5230b",
+    "report": "tests/ci/guardrail/reviews/joint-ordinary-carryover-independent-plan-b59503ae.md"
+  }
+}

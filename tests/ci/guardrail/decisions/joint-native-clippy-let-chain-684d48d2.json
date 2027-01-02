@@ -1,0 +1,26 @@
+{
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "contents": {
+    "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs": "100644 b31848ae8bc563b1cfa18ab016c32b4ebb46c490"
+  },
+  "id": "joint-native-clippy-let-chain-684d48d2",
+  "obligations": [
+    {
+      "evidence": [
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs"
+      ],
+      "kind": "tcb_structure",
+      "reason": "Compare single let-chain change, exact sources and existing lint on the fixed candidate. Preserve original diagnostics and unsupported-case result."
+    }
+  ],
+  "paths": [
+    "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs"
+  ],
+  "requirement": "Prospective on 684d48d2 before the first diagnostic source change. Carry the independently reviewed diagnostic observation stages in order. For the candidate diagnostic source acec64d3d3f960ab55f3e408d2828d484d71d718 apply only the existing strict Clippy collapsible_if correction to the capture completeness and mutable array check, producing b31848ae8bc563b1cfa18ab016c32b4ebb46c490. Keep the exact short circuit and null case attribution for incomplete captures. Preserve deadlines, reporting, old checker, physical verification and evidence responsibilities. Do not suppress lint or add a Gate. Verify the existing strict Cargo Clippy command and applicable ordinary diagnostics, distinguish cross-checked targets and native results. This supplemental exact-source binding starts on 71a3ba64ccaffb736d2eb5d684d7464c2748c7d2 with the original diagnostic source unchanged. Rust 1.100.1 rustfmt folds the previously accepted let-chain head onto one line. Keep the prior implementation and its validation evidence at their original objects. On the final fixed source repeat repository formatting, strict Linux x64 and ARM64 cross-target Clippy, strict macOS Clippy and the two existing diagnostic progress and handoff regressions. Record unrun native Linux checks as such.",
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "c66a4b949f1af9af7dd451fca41f8d9c665a905796de087977ebc63fd1de363b",
+    "report": "tests/ci/guardrail/reviews/joint-ordinary-carryover-independent-plan-b59503ae.md"
+  }
+}

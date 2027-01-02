@@ -1,0 +1,32 @@
+{
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "contents": {
+    "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs": "100644 0fe2fcf1c73cf9cc5f851f930739f8f30de00d9e",
+    "crates/cockpit-cli/src/workspace_package_runner/progress.rs": "100644 4fdecf935c16bed3b8feeec96bda57dbfd68f694",
+    "crates/cockpit-cli/tests/workspace_coverage_ordinary.rs": "100644 fff3f9f94551e6ba6bc2cf9ffd695e7cfc42abcb"
+  },
+  "id": "workspace-profile-labels-53208288498",
+  "obligations": [
+    {
+      "evidence": [
+        "crates/cockpit-cli/tests/workspace_coverage_ordinary.rs",
+        "crates/cockpit-cli/src/workspace_package_runner/progress.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs"
+      ],
+      "kind": "tcb_structure",
+      "reason": "Compare exact predicates and closed typed diagnostic projection plus the existing ordinary synthetic regressions; preserve the prior output, custody and failure classification boundary."
+    }
+  ],
+  "paths": [
+    "crates/cockpit-cli/tests/workspace_coverage_ordinary.rs",
+    "crates/cockpit-cli/src/workspace_package_runner/progress.rs",
+    "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs"
+  ],
+  "requirement": "Prospective only. The exact parent is f3231cae7103fddf835d0f711ee3442b5898e8d3, tree c00422948d214f356b11f7117b5c502efc072b4d. Each target is still at its baseline preimage here: {\"crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs\": \"cacfacbc94a42612a5cb4fdfb04561a81048f189\", \"crates/cockpit-cli/src/workspace_package_runner/progress.rs\": \"b5c2649036813ff9aed7e6f23bd5c4402159ac2f\", \"crates/cockpit-cli/tests/workspace_coverage_ordinary.rs\": \"7be4602a00f42360c80bcedff08d191cf57b71d3\"}. Retain the complete independently accepted chain ending at ff7c337c2df5a2784962c59a3079abd8f2ed8932 and the original run 53208288498 attempt 1 failure. Obtain separate independent prior acceptance before placing the final three postimages on a successor. Relative to this parent, preserve the original sequence: carry original source 92 (dd0b1d2), scheduling adapters (9ec68b3), and approved workspace sources (7df6e87); restore proof registry (c2693c2); carry the existing scoped native diagnostic and retention sources (c27e5ee, including progress.rs and diagnostic.rs); apply the exact formatted let-chain (66fe452); preserve the actual independent Clippy intake (1223c24), combined receipts and verified inventory, and carry the later ordinary/Audit/time-zone descendants through ff7c337c. On the accepted replacement chain independently rebind the original workspace, native diagnostics/retention and Clippy decisions as required by their unchanged plan/evidence scope, including ce5a021 and later scoped intakes in order. Do not present past receipts as new tests. Apply this diagnostic delta only after the final inherited reference preimages match. The small implementation diff against the accepted reference is SHA-256 33c4b293391dcdeb740e041b5493951e9e98517d4c95505372cd33fbd645ee8e; its reference preimages are {\"crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs\": \"b31848ae8bc563b1cfa18ab016c32b4ebb46c490\", \"crates/cockpit-cli/src/workspace_package_runner/progress.rs\": \"8409bdd264f371ad403e21d729a1963550f82b4e\", \"crates/cockpit-cli/tests/workspace_coverage_ordinary.rs\": \"7be4602a00f42360c80bcedff08d191cf57b71d3\"}. The existing synthetic fixture emits one fixed assertion label with the selected fixture profile on assertion failure. The fixture profile identifies the branch exercised, and does not claim actual child values. Keep every original Boolean predicate, expected value, wait, execution route and cleanup. Use the existing completed failed-case observation only, bound to the exact fixture, test group, source/run/attempt and one exact stdout header for that case and a single typed marker in that block. Reject repeated or conflicting headers naming the same case before extracting either label. Preserve the existing outer failure and panic classification. The ordinary diagnostic projection adds only the typed profile and assertion enums on that matching failed group. Missing, duplicate, unknown or incomplete observations do not gain labels. No raw output, panic text, file or report values, location, identifiers, or credentials are emitted. Preserve all existing Pass/Fail/Unknown outcomes, timeout, Gate inventory, roles, permissions and evidence trust. On the fixed implemented tree run the existing workspace_coverage_ordinary target with --test-threads=1, the exact known-label projection regression on the ai-cockpit binary target, the existing raw-withholding regression, rustfmt, strict locally applicable Clippy, SSOT and guardrail. Exercise known labels, foreign group/case, unknown or duplicate labels and incomplete synthetic observations. Linux native same-context execution is not_run until coordinated through a previously authorized ordinary entry. This proposal makes no cause or fix claim. Additional fixed regression rows cover a second stdout header and a conflicting stderr header after the first marker, each retaining panic_observed and withholding the two labels.",
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "9f30632a0682c083ae323236b410a342417465bf3767617e60c55b11324bf80f",
+    "report": "tests/ci/guardrail/reviews/joint-ordinary-carryover-independent-plan-b59503ae.md"
+  }
+}

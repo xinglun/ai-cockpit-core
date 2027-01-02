@@ -1,0 +1,27 @@
+{
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "contents": {
+    "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs": "100644 a35b5ed1ffafe895cc7d49b36343b01eec4eb749"
+  },
+  "id": "document-reader-borrowed-structure-065c60b5",
+  "obligations": [
+    {
+      "evidence": [
+        "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs",
+        "crates/cockpit-verification/src/documentation_reader/scoped_read.rs"
+      ],
+      "kind": "tcb_structure",
+      "reason": "Verify on the fixed source that the existing dependency-direction command binds the declared DocumentRead module and enforces the reviewed borrowed-directory syntax. Run its existing command and focused static regressions. Preserve host identity, independent evidence duties and actual scheduling separately."
+    }
+  ],
+  "paths": [
+    "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs"
+  ],
+  "requirement": "Prospective correction on 449fdd9f4f3fdd06029d5f06ddd0af17f41df6d3, tree 57b183ca5fe22e5201d7a703984e98eefdf35b3d, with the checker still identical to the formal baseline. Preserve the actual lint-failing implementation 293deed8e476dee3e35bea0f9085024905c77ffe and the ordinary content receipt d6c1903b391316745b9f81fafc523e35e005e740; the latter applies to its two original files and their original observed input. Only the checker decision is reopened. The previous checker acceptance belongs to its old postimage. The ordinary plan and intake follow their original sequence and exact contents. The prospective parent is b31d2d882be77feb4d8772c5d9332782a5ad38e3, tree 8ef55b86787b612ebb5aa8213637c89ecc98a79e, which retains the independent engineering documentation content receipt. The separate unaccepted draft 1f32ca4bd8e932027b8385b173d5eda0682a2c2d is retained as provenance; the sole source preimage and postimage are identical. Bind this draft prospectively to f0871aa6ef2a277a2dad0d4aa477530729cf81ba, tree 79d7974e90f86130ec99f4f88ab0864107871f74; the original comparison source and the formal baseline have the same module direction input. Prospective single-file structural constraint based on 065c60b52ef796d15573900b0dea58cf05042caf, tree cb5e23e994ebbf24aa26b7a3174cde59bf1a70a0. Sole change crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs, from 100644 ea9eeda09864cd54518639c3f713af52175c96d5 to 100644 a35b5ed1ffafe895cc7d49b36343b01eec4eb749; unified diff SHA-256 0bcceea0c81d3233502100ac8208afbdaf33a5e482c780e8582113f34d72769c. The project-pinned formatter is byte-idempotent on both images. Require independent committed prior acceptance, then independent fixed-content acceptance after running the existing dependency direction checker and ordinary structural tests. The existing ci_dependency_direction must inspect the actual declared local DocumentRead module using the existing regular-file check and syn visitor. Constrain the production imports, qualified paths, operations and macro shape to the existing borrowed directory reader without changing the reader or its host-owned directory. Preserve explicitly test-only helpers and the existing inline temporary fixtures. The ordinary positive case parses the current owner and actual reader source; the negative cases parse standalone syntax modeling direct unscoped filesystem dependencies without executing any calls. Do not change the Gate manifest, source readers, platform conditions, authorization scope, or business rules. Keep the existing dependency-direction command, projection SSOT prerequisite and impact selection. This proves the structural check when the existing command runs. The current impact list selects the checker source but does not directly list both DocumentRead source paths; automatic coverage for changes to those paths remains to be verified separately. After prior acceptance run the pinned dependency checker command, cargo test --locked --offline -p cockpit-verification --bin cockpit-projection-boundary module_direction::hardened_tests::document_reader, and fmt. Independent host and production runtime effects are outside this batch. Implementation and runtime verification not_run in this draft. The original fixed candidate reports a strict Clippy diagnostic on the boolean pattern match. The revised source uses the equivalent matches expression with the same four path components and allowed patterns. Keep all existing duties and repeat the corrected exact structural filter and strict applicable Clippy on the approved fixed candidate.",
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "b83b2b9018269f14e825860b7ee56436503dbe5cf9d96ab8eb4e040c2eb4944f",
+    "report": "tests/ci/guardrail/reviews/joint-ordinary-carryover-independent-plan-b59503ae.md"
+  }
+}
