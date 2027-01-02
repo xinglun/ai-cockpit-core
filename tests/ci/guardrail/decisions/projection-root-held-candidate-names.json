@@ -1,0 +1,51 @@
+{
+  "id": "projection-root-held-candidate-names",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective exact accepted-source correction at parent 904c6d1a1380d05e60aecc38a8c63c64846a8b53 tree91495dcabfe039e12f8a00590d4fcc5f0745f5ec; preimage 100644 5770b9b01f28018b8488acade314d091891a5687. Promote existing test-only ProjectionRoot::entry_names and its name collection to production using the same owned root, existing root-confined traversal and existing cross-platform directory identity checks. Preserve original two project settings reads, missing and first-error order; reject enumeration outside the held capability root. No new root, registry, Gate, threshold or authority. Coupled separately planned documentation_status consumer; same fixed-source original ordinary tests and original obligation retained. No native or content acceptance from plan.",
+  "paths": [
+    "crates/cockpit-repository/src/registered_worktree_evidence/projection_read.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Use the existing verified canonical root and same held directory for the two normal reads, and confirm absence and first-error order without broadening a production authority boundary.",
+      "evidence": [
+        "crates/cockpit-repository/src/registered_worktree_evidence/projection_read.rs",
+        "crates/cockpit-repository/src/tracked_development_base.rs",
+        "crates/cockpit-repository/src/repository_file_size.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Keep the existing verified ProjectionRoot and borrowed directory identity for normal enumeration and the subsequent unchanged raw evidence reads. No new root, authority, Gate, threshold, business rule, or historical prose dependency. Retain missing-directory false, original candidate sorting, per-entry error handling and first genuine observation error order; unconfirmed identity cannot establish a result. The existing cap-std root-confined directory open semantics are retained; a path outside the capability root cannot be enumerated, unlike former ambient enumeration. No added restriction on ordinary in-root directories. Independently validate native behavior.",
+      "evidence": [
+        "crates/cockpit-repository/src/documentation_status.rs",
+        "crates/cockpit-repository/src/registered_worktree_evidence/projection_read.rs",
+        "crates/cockpit-repository/src/legacy_closeout_source.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "On the same fixed source, run original projection_read directory_names_and_missing, entry_error_is_preserved, root_display_and_relative_read, observations_leave_fixture_unchanged and documentation_status legacy_projection_readers_keep_raw_bytes_bound_and_unconfirmed_outcomes, legacy_projection_root_failure_is_cached_and_never_confirms_supersession. Add normal same-held-root enumeration and missing/nonregular/error fixtures retaining sorted names and raw bytes, no live repository mutation. Record actual discovery, platform and exit status; independent native hosts and other original obligations remain not_run unless actually executed.",
+      "evidence": [
+        "crates/cockpit-repository/src/documentation_status.rs",
+        "crates/cockpit-repository/src/registered_worktree_evidence/projection_read.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "amendment": {
+    "parent": "904c6d1a1380d05e60aecc38a8c63c64846a8b53",
+    "predecessor": "file-size-project-config-held-root-011fff72"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "c34da5aaf817c3eb4164a94733eba1a804e028dbeae4c21b66e03a00178f96e7",
+    "report": "sha256:3c4340e8e4439bdb9498aabd09cb11d806aaf9d6b1018d5ab8cb87f7580daa65"
+  }
+}
