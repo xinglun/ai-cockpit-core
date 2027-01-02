@@ -56,7 +56,8 @@ successor を作らず、provider cleanup を認可しません。`finalize`、`
 
 ## Repository 全体の serial 境界
 
-新しい Contract を書く前に、Runtime は全 linked worktree を確認します。別の non-detached worktree に active Contract/Summary の組がある場合、または組が壊れている場合は新しい Work Item を停止します。replacement が predecessor を暗黙に終了させることはありません。明示的な recovery/supersede decision を記録し、predecessor の bytes を保全します。
+Runtime は新しい Contract を書く前に、現在の checkout にある active と archive の Contract を読み、そこに記録された未処理の worktree と branch の紐づけを取得します。Git worktree の一覧も取得しますが、他の checkout の Contract を読むことを意味しません。現在の worktree または branch が別の Work Item に記録された紐づけと競合すると既存の開始チェックが判定した場合、新しい Work Item は停止します。記録された紐づけ（過去のものを含む）は、それだけではリソースが実際に使用中である証明になりません。このような紐づけがない active な Work Item は警告となり、この説明の根拠である合成 CLI 実行では無関係な Work Item を停止しませんでした。その他の既存の開始チェックは引き続き適用されます。
+replacement が predecessor を暗黙に終了させることはありません。明示的な recovery/supersede decision を記録し、predecessor の bytes を保全します。MCP、remote を持つ repository、checkpoint 後の段階は未検証です。
 
 ## Merge、close、cleanup
 

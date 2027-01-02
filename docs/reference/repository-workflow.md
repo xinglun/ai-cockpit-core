@@ -73,11 +73,19 @@ separate gates.
 
 ## Repository-wide serial boundary
 
-Before writing a new Contract, the Runtime checks every linked worktree for an
-active Contract/Summary pair. An active item in another non-detached worktree,
-or an incomplete pair, blocks a new item. A replacement does not silently
+Before writing a new Contract, the Runtime reads the active and archived
+Contracts in the current checkout and picks up the pending worktree and branch
+bindings recorded there. It also lists Git worktrees, but that list does not
+mean Contracts in other checkouts are read. The new item is blocked when the
+existing start check finds that the current worktree or branch conflicts with
+a binding recorded for another Work Item. A recorded binding, including a
+historical one, does not by itself prove that the resource is actually in use.
+An active Work Item without such a binding is reported as a warning; in the
+synthetic CLI runs behind this description it did not block an unrelated item.
+Other existing start checks still apply. A replacement does not silently
 terminate its predecessor; use an explicit recovery/supersede decision and
-preserve the predecessor bytes.
+preserve the predecessor bytes. MCP, remote-backed repositories and stages
+after checkpoint were not verified.
 
 ## Merge, close, and cleanup
 

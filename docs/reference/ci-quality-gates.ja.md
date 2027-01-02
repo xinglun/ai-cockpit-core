@@ -59,6 +59,8 @@ push イベントに active Contract が 1 件ある場合、route は `github.e
 Contract に記録された base revision を使います。これにより push 検査は同じ Work Item/PR
 base と一致し、重複した誤失敗を防ぎます。review の権威は Pull Request イベントに残ります。
 
+チェックの表示名だけを変える場合、マニフェストの `id` を維持します。置き換えは、独立して受け入れられた決定に元の ID と対応づけて記録します。従来の責務、適用される入力、実行条件、対象プラットフォームを置き換え先が引き継ぐことを確認します。ガードレールは廃止した ID の再利用を拒否します。
+
 ## 実行の収束と transition 境界
 
 Pull Request 実行は workflow/PR の concurrency group を共有し、
