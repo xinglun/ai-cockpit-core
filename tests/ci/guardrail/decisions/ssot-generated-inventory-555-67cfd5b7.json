@@ -14,5 +14,11 @@
         "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "21ff8b707b1cecebef98c7710148ced6e6bff2befc0767400597c4e96bdac063",
+    "report": "tests/ci/guardrail/reviews/ssot-generated-inventory-555-independent-plan-3fc69fe1.md"
+  }
 }
