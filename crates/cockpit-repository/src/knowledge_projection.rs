@@ -429,11 +429,21 @@ pub fn query_archive_experience(
     };
     let mut records = Vec::new();
     let read_budget = std::cell::Cell::new(32 * 1024 * 1024);
+    let context_root = std::cell::OnceCell::new();
     let read_context = || -> Result<Option<super::CanonicalContractDocument>, ObserverError> {
         query
             .context_work_item_id
             .as_deref()
-            .map(|id| read_experience_context(&root, &repository_id, id, &read_budget, runtime))
+            .map(|id| {
+                read_experience_context(
+                    &root,
+                    &repository_id,
+                    id,
+                    &read_budget,
+                    runtime,
+                    &context_root,
+                )
+            })
             .transpose()
     };
     let context = match read_context() {
@@ -525,14 +535,27 @@ fn read_experience_context(
     id: &str,
     budget: &std::cell::Cell<u64>,
     runtime: &cockpit_protocol::RuntimeContext,
+    context_root: &std::cell::OnceCell<super::legacy_closeout_source::PinnedRoot>,
 ) -> Result<super::CanonicalContractDocument, ObserverError> {
     super::lifecycle_lock_guard::with_nonblocking_committed_reads(|| {
-        super::lifecycle_lock_guard::read_committed(root, id, |root| {
-            let path = root
+        super::lifecycle_lock_guard::read_committed(root, id, |committed_root| {
+            let path = committed_root
                 .join(".ai/work-items/active")
                 .join(format!("{id}.contract.json"));
-            let pinned = super::legacy_closeout_source::PinnedRoot::open(root)?;
-            let bytes = read_experience_artifact(root, &pinned, &path, budget)?;
+            if committed_root != root {
+                return Err(ObserverError::State {
+                    path,
+                    message: "experience context repository identity changed".into(),
+                });
+            }
+            let pinned = if let Some(pinned) = context_root.get() {
+                pinned.require_current()?;
+                pinned
+            } else {
+                let opened = super::legacy_closeout_source::PinnedRoot::open(committed_root)?;
+                context_root.get_or_init(|| opened)
+            };
+            let bytes = read_experience_artifact(committed_root, pinned, &path, budget)?;
             let context = super::parse_contract_document(&bytes, &path)?;
             pinned.require_current()?;
             let contract = &context.contract;
@@ -550,7 +573,7 @@ fn read_experience_context(
             let summary_path = root
                 .join(".ai/work-items/active")
                 .join(format!("{id}.summary.json"));
-            let summary = read_experience_artifact(root, &pinned, &summary_path, budget)?;
+            let summary = read_experience_artifact(committed_root, pinned, &summary_path, budget)?;
             let invalid = |message: &str| ObserverError::State {
                 path: summary_path.clone(),
                 message: message.into(),
