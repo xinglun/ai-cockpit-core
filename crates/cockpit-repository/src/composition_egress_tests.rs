@@ -81,6 +81,21 @@ fn known_composition_refusal_is_typed_and_preserves_the_exact_attempt() {
     );
 }
 
+#[test]
+fn ordinary_plan_diagnostics_keep_their_published_refusal_reasons() {
+    let (_repo, store) = local_store();
+    for reason in ["required_checks_empty", "invalid_composition_command_graph"] {
+        let mut attempt = refusal();
+        attempt.failure = Some(reason.into());
+        let response = composition_mutation_response(&store, &attempt, "WI-001-fixture").unwrap();
+        let status = &response["invocationStatus"];
+        assert_eq!(status["state"], "blocked_before_execution");
+        assert_eq!(status["reason"], reason);
+        assert_eq!(status["attemptId"], attempt.attempt_id);
+        assert_eq!(status["automaticRetry"], false);
+    }
+}
+
 fn verified_execution_with_cleanup() -> CompositionAttempt {
     use cockpit_verification::{CompositionExecutionOutcome, CompositionExecutionRecord};
     let mut attempt = refusal();
