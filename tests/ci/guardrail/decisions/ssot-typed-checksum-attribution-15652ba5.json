@@ -13,5 +13,11 @@
         "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "6521556d114e136333a04d5d37efd090ba77a60e2ebb9fe6f9345dc25821187a",
+    "report": "tests/ci/guardrail/reviews/ssot-typed-checksum-independent-plan-3748105e.md"
+  }
 }
