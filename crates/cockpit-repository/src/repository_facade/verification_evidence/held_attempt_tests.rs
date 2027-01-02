@@ -146,3 +146,57 @@ fn confirmed_scan_preserves_both_results() {
         assert_eq!(finish_attempt_scan(Ok(matched), Ok(())).unwrap(), matched);
     }
 }
+
+#[test]
+fn early_stop_then_complete_scan_uses_fresh_iterator() {
+    fixture(&["one", "two"], |dir, path| {
+        assert!(
+            dir.scan(path, |entries| {
+                let name = entries.next().expect("ordinary entry")?;
+                assert!(name == "one" || name == "two");
+                Ok(true)
+            })
+            .unwrap()
+        );
+        let mut seen = Vec::new();
+        assert!(
+            !dir.scan(path, |entries| {
+                for entry in entries {
+                    seen.push(entry?);
+                }
+                Ok(false)
+            })
+            .unwrap()
+        );
+        seen.sort();
+        assert_eq!(seen, ["one", "two"]);
+    });
+}
+
+#[test]
+fn unconfirmed_held_directory_stops_before_inspection() {
+    fixture(&["one"], |dir, path| {
+        let other_path = dir.root.join(".ai/other-evidence");
+        fs::create_dir(&other_path).unwrap();
+        let other =
+            open_cap_directory_nofollow_strict(dir.ai, "other-evidence", &other_path).unwrap();
+        let unconfirmed = AttemptDirectory {
+            root: dir.root,
+            root_dir: dir.root_dir,
+            ai: dir.ai,
+            evidence: &other,
+        };
+        let mut inspected = false;
+        let result = unconfirmed.scan(path, |_| {
+            inspected = true;
+            Ok(true)
+        });
+        assert!(!inspected);
+        assert!(matches!(
+            result,
+            Err(ObserverError::State { path: reported, message })
+                if reported == path && message == "historical evidence directory identity changed"
+        ));
+        assert_eq!(fs::read(path.join("one")).unwrap(), b"fixture\r\n");
+    });
+}
