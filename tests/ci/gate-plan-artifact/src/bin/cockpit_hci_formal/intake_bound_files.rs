@@ -1,6 +1,11 @@
 use super::*;
 
 pub(crate) const BOUND_FILES: &[&str] = &[
+    "crates/cockpit-cli/src/local_repository_gates/hosted/first_stop_rule.rs",
+    "crates/cockpit-cli/src/local_repository_gates/hosted/session.rs",
+    "crates/cockpit-cli/tests/formal/diagnostic_first_stop.rs",
+    "crates/cockpit-verification/src/workflow_structure/deadlines/linux_diagnostic_budget_rule.rs",
+    "crates/cockpit-verification/tests/formal/linux_diagnostic_budget.rs",
     "crates/cockpit-repository/src/collaboration/composition_supervision/supervisor_registration_name_tests.rs",
     "crates/cockpit-repository/src/verification_use_case/ordinary_route_metadata_rule.rs",
     "crates/cockpit-repository/src/repository_facade/verification_route.rs",
@@ -1089,4 +1094,17 @@ pub(crate) const BOUND_FILES: &[&str] = &[
     "tests/ci/gate-plan-artifact/src/late_release_tag.rs",
     "crates/cockpit-cli/src/bin/cockpit-release/workflow_version_policy/prerelease_requirements.rs",
     "crates/cockpit-cli/src/bin/cockpit-release/workflow_version_policy/release_gate_regression.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/required_checks_proofs.rs",
+    "crates/cockpit-cli/tests/formal/required_test_inventory.rs",
+    "crates/cockpit-cli/src/workspace_package_runner/required_tests_rule.rs",
+    "crates/cockpit-cli/src/workspace_package_runner/required_tests.rs",
+    "tests/ci/workspace_required_tests.json",
+    "crates/cockpit-verification/tests/formal/required_test_rows.rs",
+    "crates/cockpit-verification/src/guardrail/required_test_rows_rule.rs",
+    "crates/cockpit-verification/src/guardrail/tests.rs",
+    "crates/cockpit-cli/tests/formal/owed_checks.rs",
+    "crates/cockpit-cli/src/workspace_package_runner/owed_checks_rule.rs",
+    "crates/cockpit-cli/src/local_repository_gates/admitted_phase_tests.rs",
+    "crates/cockpit-cli/tests/prerequisite_observation_exit.rs",
+    "crates/cockpit-cli/src/local_repository_gates/owed_workspace.rs",
 ];
