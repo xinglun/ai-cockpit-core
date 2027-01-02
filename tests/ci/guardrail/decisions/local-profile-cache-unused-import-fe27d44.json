@@ -1,0 +1,17 @@
+{
+  "id": "local-profile-cache-unused-import-fe27d44",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective one-file follow-up on fixed, previously approved local cache implementation fe27d44d27ce3a91975bfaaf5ae8be5aa83fe4c0. The former consumer has moved to the qualified borrowed evidence helper, leaving the parent lifecycle module's local_facts import unused. Remove exactly that import. Both public entry behavior and the two formal cache-source postimages remain unchanged. Regular tests already reached their actual cases and passed on the prior tree; preserve all original outputs and the failed strict check. Re-run the two original ordinary Unix cases, project formatting, strict lint, dependencies, SSOT and guardrail on the corrected fixed tree. Do not recover a Linux cache-hit obligation from local results. Formal preimage 026ace080b506021a756de223fe5030c74a2c27b, exact formatted postimage db976039cdc220d6f0fed721ee5d73d14d43a5e9 and diff SHA-256 7dec07ab1ca3a8b5427d76632cef11694d55736c1ebdf03eedc2bf5aa321fd57.",
+  "paths": [
+    "crates/cockpit-repository/src/lifecycle.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "not_required",
+      "reason": "Removal of an unused private import only; neither the source operation nor proof or effect requirements change.",
+      "evidence": [
+        "crates/cockpit-repository/src/lifecycle.rs"
+      ]
+    }
+  ]
+}
