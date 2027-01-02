@@ -95,6 +95,74 @@ verus! {
             assert(failed is ProjectTrustedChecks);
         }
     }
+
+    fn missing_catalog_projection(
+        core_expected: bool, manifest_in_scope: bool, help: Option<u64>,
+        regression_count: usize,
+    ) -> (answer: GatePreparationDisposition)
+        ensures
+            !(answer is ProjectTrustedChecks),
+            (answer is ShowAdvisory) <==> (manifest_in_scope
+                || (core_expected && (help.is_some() || regression_count > 0))),
+            (answer is ShowAdvisory) ==> answer->ShowAdvisory_0 == Reason::ManifestUnavailable,
+            (answer is NotApplicable) <==> (!manifest_in_scope
+                && (!core_expected || (help.is_none() && regression_count == 0))),
+    {
+        let observation = missing_manifest_from_actual_catalog_shape(
+            core_expected, manifest_in_scope, help, regression_count,
+        );
+        project(observation)
+    }
+
+    fn missing_catalog_then_successful_reread(
+        core_expected: bool, manifest_in_scope: bool, help: Option<u64>,
+        regression_count: usize, restored: u64,
+    ) -> (pair: (GatePreparationDisposition, GatePreparationDisposition))
+        ensures
+            !(pair.0 is ProjectTrustedChecks),
+            (pair.0 is ShowAdvisory) <==> (manifest_in_scope
+                || (core_expected && (help.is_some() || regression_count > 0))),
+            pair.1 is ProjectTrustedChecks,
+            (pair.1)->ProjectTrustedChecks_0 == restored,
+    {
+        let missing = missing_catalog_projection(
+            core_expected, manifest_in_scope, help, regression_count,
+        );
+        (missing, project(Ok(Some(restored))))
+    }
+
+    fn core_expectation_fallback(
+        observed: Result<bool, ()>, help: Option<u64>, regression_count: usize,
+    ) -> (answer: GatePreparationDisposition)
+        ensures
+            !(answer is ProjectTrustedChecks),
+            (answer is ShowAdvisory) <==> (observed != Ok(false)
+                && (help.is_some() || regression_count > 0)),
+    {
+        let expected = match observed { Ok(value) => value, Err(_) => true };
+        missing_catalog_projection(expected, false, help, regression_count)
+    }
+
+    fn distinct_missing_catalog_inputs_reach_both_nonexecuting_dispositions() {
+        let empty = missing_catalog_projection(true, false, None, 0);
+        let explicit = missing_catalog_projection(false, true, None, 0);
+        let help_only = missing_catalog_projection(true, false, Some(0), 0);
+        let adopter = missing_catalog_projection(false, false, Some(1), 1);
+        let regression_only = missing_catalog_projection(true, false, None, 1);
+        let unknown = core_expectation_fallback(Err(()), None, 1);
+        let fallback = missing_catalog_then_successful_reread(true, false, None, 1, 17);
+        proof {
+            assert(empty is NotApplicable);
+            assert(explicit is ShowAdvisory);
+            assert(help_only is ShowAdvisory);
+            assert(adopter is NotApplicable);
+            assert(regression_only is ShowAdvisory);
+            assert(unknown is ShowAdvisory);
+            assert(fallback.0 is ShowAdvisory);
+            assert(fallback.1 is ProjectTrustedChecks);
+            assert((fallback.1)->ProjectTrustedChecks_0 == 17);
+        }
+    }
 }
 
 fn main() {}
