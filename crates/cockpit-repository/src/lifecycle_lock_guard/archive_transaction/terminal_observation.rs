@@ -108,12 +108,14 @@ pub(crate) fn observe_terminal_archive(
         if !matches!(
             areas.decisions.directory.symlink_metadata(format!("{wi}.close.json")),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound
-        ) || crate::retirement_archive::validated_retirement_manifest_digest(
+        ) || crate::retirement_archive::validated_retirement_manifest_digest_in(
             root,
             wi,
             disposition,
             &candidate.contract_digest,
             &manifest,
+            &areas.archive.directory,
+            &areas.decisions.directory,
         )
         .as_ref()
             != Some(&manifest_digest)

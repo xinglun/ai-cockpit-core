@@ -14,10 +14,6 @@ pub(super) fn validated_retirement_manifest_digest(
     predecessor_contract_digest: &Digest,
     manifest: &Value,
 ) -> Option<Digest> {
-    let (archive_state, disposition, successor) = match retirement {
-        RetirementDisposition::Integrated => ("retired", "integrated", None),
-        RetirementDisposition::Replaced(successor) => ("replaced", "replaced", Some(successor)),
-    };
     let root_dir = cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority()).ok()?;
     let ai_path = root.join(".ai");
     let ai = super::open_cap_directory_nofollow_strict(&root_dir, ".ai", &ai_path).ok()?;
@@ -30,9 +26,35 @@ pub(super) fn validated_retirement_manifest_digest(
     let decisions_path = ai_path.join("decisions");
     let decisions =
         super::open_cap_directory_nofollow_strict(&ai, "decisions", &decisions_path).ok()?;
+    validated_retirement_manifest_digest_in(
+        root,
+        predecessor,
+        retirement,
+        predecessor_contract_digest,
+        manifest,
+        &archive,
+        &decisions,
+    )
+}
+
+pub(super) fn validated_retirement_manifest_digest_in(
+    root: &Path,
+    predecessor: &str,
+    retirement: RetirementDisposition<'_>,
+    predecessor_contract_digest: &Digest,
+    manifest: &Value,
+    archive: &cap_std::fs::Dir,
+    decisions: &cap_std::fs::Dir,
+) -> Option<Digest> {
+    let archive_path = root.join(".ai/work-items/archive");
+    let decisions_path = root.join(".ai/decisions");
+    let (archive_state, disposition, successor) = match retirement {
+        RetirementDisposition::Integrated => ("retired", "integrated", None),
+        RetirementDisposition::Replaced(successor) => ("replaced", "replaced", Some(successor)),
+    };
     let manifest_name = format!("{predecessor}.archive.json");
     let manifest_bytes = super::legacy_closeout_source::read_regular_cap_bounded(
-        &archive,
+        archive,
         &manifest_name,
         &archive_path.join(&manifest_name),
         cockpit_git::MAX_BOUNDED_GIT_OUTPUT_BYTES as u64,
@@ -42,7 +64,7 @@ pub(super) fn validated_retirement_manifest_digest(
     let captured_manifest: Value = serde_json::from_slice(&manifest_bytes).ok()?;
     let receipt_name = format!("{predecessor}.retirement.json");
     let receipt_bytes = super::legacy_closeout_source::read_regular_cap_bounded(
-        &decisions,
+        decisions,
         &receipt_name,
         &decisions_path.join(&receipt_name),
         cockpit_git::MAX_BOUNDED_GIT_OUTPUT_BYTES as u64,
@@ -130,7 +152,7 @@ pub(super) fn validated_retirement_manifest_digest(
             return None;
         }
         let bytes = super::legacy_closeout_source::read_regular_cap_bounded(
-            &archive,
+            archive,
             &name,
             &archive_path.join(&name),
             16 * 1024 * 1024,
