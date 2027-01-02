@@ -1,0 +1,19 @@
+{
+  "id": "file-size-canonical-source-binding-072ddf33",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective on frozen capability report implementation 072ddf33aeab965ae3e31abc7259e84c7c59d92f tree 1e31039eeb83b7658da5eafb913ed795e593bfb2. The sole target matches the formal baseline and HEAD at 7ac97952ee25de95b93f78109876c6215437a9a5. After independent prospective acceptance, replace only the existing file size rule digest 89864b220adb5f67be02ad0705dbf90aeb360aedd0c39532918e801ff9562f68 with e50d5ca95b19cf7553353d597b38366f14e45e9480d3b1d7ecf8088c9af2ab70, giving exact blob 1e312bb3673e3e719076ff904c6ccb7a5c9c178d and overlay SHA-256 acd43aee36fdbbfd540f5a22e003b7f1562ebc5223ed4e1882c415da96835e9f. The existing canonical AST digest logic reproduces the baseline digest and identifies this as the sole mismatch among 136 exact business rules. Preserve every binding path and anchor, the full validation order and rejection conditions, the independent file size receipt on 47fbb19d9da1bbb16373cd32b6e81798b392c4b4 and the same production and proof blobs crates/cockpit-core/src/file_size_exit_rule.rs=47eb8d6eea2c4f2e3ecbb361ebba5b21b799c403, crates/cockpit-core/src/file_size_policy.rs=901d61202fad07de9672b12d509ab751d6f1c3ef, crates/cockpit-core/tests/formal/file_size_exit.rs=35b52f5791c3bade1d3a822bb2ad1446d77257b4. Retain the existing registered proof and physical Gate. Preserve the capability report evidence on its actual tree. On the final fixed tree run the real dependency direction command, existing exact source binding test, formatting, strict Clippy, SSOT and inventory. Retain and report any additional failure without changing its check. Do not dispatch CI.",
+  "paths": [
+    "crates/cockpit-verification/src/bin/projection_boundary/business_rule_source_binding/ordinary_pure.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Bind the already reviewed shared rule by the existing full rule anchor and canonical digest. Preserve exact rejection and all other reviewed source bindings.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/projection_boundary/business_rule_source_binding/ordinary_pure.rs",
+        "crates/cockpit-core/src/file_size_exit_rule.rs",
+        "crates/cockpit-core/tests/formal/file_size_exit.rs"
+      ]
+    }
+  ]
+}
