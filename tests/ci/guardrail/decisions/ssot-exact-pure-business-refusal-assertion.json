@@ -254,16 +254,18 @@
   "gates": [],
   "retiredGates": [],
   "scopeCorrections": [],
-  "planRevision": null,
-  "contents": {},
+  "planRevision": "afd0fe6d4dddc0b4e2867652aafcd08478f8e367",
+  "contents": {
+    "crates/cockpit-verification/tests/ssot_projection_boundary.rs": "100644 68d9829f9ca2d913657e12c88e897278b0d0b5d6"
+  },
   "amendment": {
     "parent": "2c893abf4a08664b25cb3e2f98a9907eae525af0",
     "predecessor": "joint-9939293-engineering"
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI scoped plan review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "396c02aa07ca92ffaa4ebf995d960e3e826396376f92543e43c4e0c60bf1072d",
-    "report": "sha256:5145b5b729b70feda76f05e2ac8100f51e2f0787c4502146d365dc6d9a35c173"
+    "contentDigest": "50517b8a72a521d4b204ebfb6fcf7fccd99935c6a0858c092c70cfee1a549581",
+    "report": "sha256:7ea6776b217d97184ac0160116c6b160df33fe4e846f514fe67dd04dfc46a5f4"
   }
 }

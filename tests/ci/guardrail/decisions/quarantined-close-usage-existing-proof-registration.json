@@ -34,16 +34,19 @@
   "gates": [],
   "retiredGates": [],
   "scopeCorrections": [],
-  "planRevision": null,
-  "contents": {},
+  "planRevision": "afd0fe6d4dddc0b4e2867652aafcd08478f8e367",
+  "contents": {
+    "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs": "100644 86daef62f0c84bb339202225bc1fe98b267ec251",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs": "100644 92a9931fbb2730fc355dd92b27d8cbd20c9ba25a"
+  },
   "amendment": {
     "parent": "2c893abf4a08664b25cb3e2f98a9907eae525af0",
     "predecessor": "activation-prefix-existing-registry-path-4127f75"
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI scoped plan review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "13f5bd799a2fa76314f198ba07984097d0b45d880cf43eaa9f5268f26b3f6c5b",
-    "report": "sha256:ec90a337cdb89b19cb563739494e37465734c230d3e2679a9b70f1c2f63aa815"
+    "contentDigest": "5030759c196cc841fe18353d8d0d219c9d0191082dbf3e6064888517dd34a958",
+    "report": "sha256:975fd3ed34c283a4227b90a3495bd91a2c878e2e25e2286856139756dce680a3"
   }
 }
