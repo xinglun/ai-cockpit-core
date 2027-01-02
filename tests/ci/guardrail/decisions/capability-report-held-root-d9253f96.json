@@ -1,0 +1,28 @@
+{
+  "id": "capability-report-held-root-d9253f96",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective capability report ordinary read migration at 47fbb19d9da1bbb16373cd32b6e81798b392c4b4, tree 6dac76e15d3e726367824485c53193bba05f993c. All four paths retain their formal preimages. Verified unified diff SHA-256 ed89027d691791c4b0a733e3f1eb8f7d8648d7af623b287fdaecc6df5ed55b64. Retain the existing, canonical profile observation root through the two capability report reads; keep public observe signatures and all other callers, the profile cache and the repository identity and profile classification logic. The report may read only its original project and agent-interface artifacts under .ai. In an active query, use the existing registered root only after validating its identity and currency against the profile root; an unbound or unconfirmed root never falls back to an ambient read. Keep the original safe_read query directory observation, bounds, read-call and byte accounting, and content digest checks. Outside an active query use the already held root and preserve the existing effective normal read limit; do not introduce a new capability or public interface. Keep original error order and reserve existing missing, invalid and repository mismatch classifications. Preserve duplicate-key rejection, schema and runtime checks, and classify unconfirmed root identity as invalid rather than missing. Run existing ordinary capability bound, malformed profile and foreign interface tests, the new missing case, scoped query accounting on the test-owned root, and fmt, strict Clippy, dependencies, SSOT, budget and generated inventory after independent prior acceptance. Physical directory and native hosts remain independently unobserved. No hosted CI, new Gate, authority or publication operation. This prospective record rebinds the reviewed scope from bf709538ace41dcc9b8409712c7b1dec71595d09 onto the actual file-size content successor before any of the four target writes.",
+  "paths": [
+    "crates/cockpit-repository/src/repository_facade/repository_profile.rs",
+    "crates/cockpit-repository/src/legacy_closeout_source.rs",
+    "crates/cockpit-repository/src/repository_facade/capability_diagnostics.rs",
+    "crates/cockpit-repository/tests/intelligence.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "The capability report continues to consume its two original artifacts on its held authorization root. Where a query is active, the existing registered identity and accounting remain authoritative.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/repository_profile.rs",
+        "crates/cockpit-repository/src/legacy_closeout_source.rs",
+        "crates/cockpit-repository/src/repository_facade/capability_diagnostics.rs"
+      ]
+    }
+  ],
+  "contents": {
+    "crates/cockpit-repository/src/repository_facade/repository_profile.rs": "100644 e9c748c4c5ade1d24040782c129388a4b3fb24e8",
+    "crates/cockpit-repository/src/legacy_closeout_source.rs": "100644 47a8ddb7c516985de5a1b328720eb025299ff54b",
+    "crates/cockpit-repository/src/repository_facade/capability_diagnostics.rs": "100644 9a7e39bf54fbfd83d6f08b8098df2085ecf02231",
+    "crates/cockpit-repository/tests/intelligence.rs": "100644 6e160416678f2bdb7c6ab0dcb183a252b277df0b"
+  }
+}
