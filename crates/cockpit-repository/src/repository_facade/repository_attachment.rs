@@ -806,7 +806,7 @@ pub(crate) fn initialize_repository_guide_anchored(
     let template_name = "repository-readme.template.md";
     let agents_path = root.join("agents");
     let template_path = agents_path.join(template_name);
-    let has_template = match fs::symlink_metadata(&template_path) {
+    let has_template = match root_dir.symlink_metadata(Path::new("agents").join(template_name)) {
         Ok(_) => true,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(source) => {
@@ -876,4 +876,40 @@ fn repository_guide_bytes(template: &[u8]) -> &[u8] {
         }
     }
     template
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repository_guide_checks_optional_template_from_held_root() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let ai_path = root.join(".ai");
+        fs::create_dir(&ai_path).unwrap();
+        let root_dir = legacy_closeout_source::PinnedRoot::open(&root)
+            .unwrap()
+            .directory()
+            .unwrap();
+        let ai = open_cap_directory_nofollow_strict(&root_dir, ".ai", &ai_path).unwrap();
+
+        initialize_repository_guide_anchored(&root, &root_dir, &ai).unwrap();
+        let guide = ai_path.join("README.md");
+        assert_eq!(
+            fs::read(&guide).unwrap(),
+            b"# AI Cockpit\n\nDiscover the public CLI with `ai-cockpit help --format json`.\n"
+        );
+        fs::remove_file(&guide).unwrap();
+
+        let agents = root.join("agents");
+        fs::create_dir(&agents).unwrap();
+        let template = agents.join("repository-readme.template.md");
+        let source =
+            b"---\r\nguideTemplate: source-without-metadata\r\n---\r\n\r\n# Fixture guide\r\n";
+        fs::write(&template, source).unwrap();
+        initialize_repository_guide_anchored(&root, &root_dir, &ai).unwrap();
+        assert_eq!(fs::read(&guide).unwrap(), b"# Fixture guide\r\n");
+        assert_eq!(fs::read(template).unwrap(), source);
+    }
 }
