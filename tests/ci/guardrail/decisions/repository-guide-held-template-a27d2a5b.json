@@ -1,0 +1,20 @@
+{
+  "id": "repository-guide-held-template-a27d2a5b",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective ordinary repository guide template observation on a27d2a5b096ed05f12d3ade44eb3798844695b9e, tree 1b9dd3692c1eeaa670dabb07f63b0927861a72fb. The single target matches the formal baseline and has no earlier source write in this line. Apply only the verified single-path overlay, unified diff SHA-256 5437507c112b847051080eda11b96017e2ba436e8726a8048a9ccf55089e05f9. The existing initialize_repository_guide_anchored already receives the caller-owned repository root and .ai directory. Observe optional template metadata at the same repository-relative agents/repository-readme.template.md location through the existing root handle and keep the original .ai output directory. Only NotFound selects the existing default guide; retain all other original errors and the original display path. Keep the existing strict directory opening and bounded template read, 16 KiB limit, guide byte interpretation, existing guide behavior and publication. Do not add authority, another root, an interface, a Gate or additional production effects. The normal fixture uses its own temporary directory and existing anchored call, covering missing-template default output, the ordinary CRLF template and unchanged template bytes. After independent prior acceptance, run the exact normal fixture and selected existing ordinary guide and file-size fixtures, strict applicable Clippy, formatting, dependency direction, SSOT, the existing inventory generator and guardrail on one fixed clean compilation tree. Keep actual product-held directory identity and other native hosts as distinct unobserved duties. Do not dispatch hosted CI.",
+  "paths": [
+    "crates/cockpit-repository/src/repository_facade/repository_attachment.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "The existing trusted caller-held root supplies metadata and the existing bounded read for the optional repository guide template. Check the original missing/error and publication responsibilities independently of host or physical-directory witness.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/repository_attachment.rs"
+      ]
+    }
+  ],
+  "contents": {
+    "crates/cockpit-repository/src/repository_facade/repository_attachment.rs": "100644 8b2349159df896bfa730a09b842cbdeda51632fb"
+  }
+}
