@@ -37,8 +37,10 @@
   "gates": [],
   "retiredGates": [],
   "scopeCorrections": [],
-  "planRevision": null,
-  "contents": {},
+  "planRevision": "42695a8ec248f86fa65b023690c71315651cb480",
+  "contents": {
+    "crates/cockpit-cli/src/workspace_package_runner.rs": "100644 66c559c4976ab36d2cd21f50dc5e1eb01df068d0"
+  },
   "amendment": {
     "parent": "e6bba66c7bf7a2bc4383cfc4bdb83d435836d8b7",
     "predecessor": "joint-native-diagnostics-and-gate-retention-8064df91",
@@ -51,9 +53,9 @@
     }
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "90f1522d1afa49c25e98116aef95075dac9ce809a51c320a05b400bd6dd31c67",
-    "report": "sha256:a48aa9362df657223812a2ed061ec5208b8454c136891aa40b3994f17afc7a5b"
+    "contentDigest": "a29fe4e48d8ada30a79e86d3abde0dd56ad4dba62d397a5fe0d6620e67bcd22f",
+    "report": "sha256:4302e8dd406013420ad76615ebc8c74f08405de4c190d7f00709aa5dab2d2214"
   }
 }

@@ -58,8 +58,10 @@
   "gates": [],
   "retiredGates": [],
   "scopeCorrections": [],
-  "planRevision": null,
-  "contents": {},
+  "planRevision": "42695a8ec248f86fa65b023690c71315651cb480",
+  "contents": {
+    "crates/cockpit-verification/src/documentation_budget/scoped_presence.rs": "100644 4075b3a38401b8382cf19c6aba5d24922c47a9de"
+  },
   "amendment": {
     "parent": "e6bba66c7bf7a2bc4383cfc4bdb83d435836d8b7",
     "predecessor": "runtime-reader-joint-09294026",
@@ -72,9 +74,9 @@
     }
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "21ada84028302f8fd877b793486ad66887ceaa740e282b58076fbdde7c261ae9",
-    "report": "sha256:0c4f6d1e69486a6ffcea1da28c3096051a359a3be095ecde8850ec5d8bfa003b"
+    "contentDigest": "6fc19fb5920d9db67f847e39b332b5122d34b541cfa31679466e111e1a123aa5",
+    "report": "sha256:2765372e1256e4753e9762c16cf752a8996dda29c6fba2a0fabeb98622ca96ff"
   }
 }

@@ -60,8 +60,10 @@
   "gates": [],
   "retiredGates": [],
   "scopeCorrections": [],
-  "planRevision": null,
-  "contents": {},
+  "planRevision": "42695a8ec248f86fa65b023690c71315651cb480",
+  "contents": {
+    "crates/cockpit-repository/src/contract_amendment/amendment_history.rs": "100644 fae8adb382cadb25ad25a59a03361e3ab63bcbf8"
+  },
   "amendment": {
     "parent": "e6bba66c7bf7a2bc4383cfc4bdb83d435836d8b7",
     "predecessor": "contract-amendment-held-scan-47f93291",
@@ -74,9 +76,9 @@
     }
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "75fc9a505ac90043e796fe6f797d5e8b9155ce369a56a1ad23bc67ba81b41159",
-    "report": "sha256:ed2dc1c46d8df7d548d0f193e1fc8ebf218dacaf4b8556070a71f36d0ce3373f"
+    "contentDigest": "3ee3c830028176e572d977c6f6e349c2a196891514d44e430192253cbdacd42d",
+    "report": "sha256:89f10d2461db6d27b7f195b9a2cc5637a235663870c8259fa1df9b6c8ddbfdd7"
   }
 }
