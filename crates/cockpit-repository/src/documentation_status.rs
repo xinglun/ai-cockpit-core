@@ -1125,14 +1125,15 @@ fn legacy_terminal_supersession_projection(
     repository_id: &str,
 ) -> bool {
     let decisions = root.join(".ai/decisions");
-    let Ok(entries) = fs::read_dir(decisions) else {
+    let Ok(entries) = projection.entry_names(Path::new(".ai/decisions")) else {
         return false;
     };
     let prefix = format!("{predecessor}.recovery.");
     let suffix = ".json";
     let mut candidates = entries
+        .into_iter()
         .filter_map(Result::ok)
-        .map(|entry| entry.path())
+        .map(|name| decisions.join(name))
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())

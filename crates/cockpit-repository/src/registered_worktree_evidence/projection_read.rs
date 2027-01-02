@@ -1,9 +1,11 @@
-use crate::{ObserverError, legacy_closeout_source::PinnedRoot};
-#[cfg(any(unix, test))]
+use crate::{
+    ObserverError,
+    legacy_closeout_source::{PinnedRoot, directory_identity},
+};
+#[cfg(unix)]
 use cap_fs_ext::MetadataExt;
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, Metadata, OpenOptions};
-#[cfg(test)]
 use std::ffi::OsString;
 use std::{
     io::{self, Read},
@@ -77,7 +79,6 @@ fn inspect(metadata: &Metadata, limit: Option<usize>) -> Result<(), ReadError> {
     Ok(())
 }
 
-#[cfg(test)]
 fn names(
     entries: impl Iterator<Item = io::Result<cap_std::fs::DirEntry>>,
 ) -> Vec<io::Result<OsString>> {
@@ -239,17 +240,14 @@ impl ProjectionRoot {
         })
     }
 
-    #[cfg(test)]
     pub(crate) fn entry_names(&self, relative: &Path) -> io::Result<Vec<io::Result<OsString>>> {
         self.observe(relative, |root| {
+            let path = self.canonical_path().join(relative);
             let dir = root.open_dir(relative)?;
-            let before = dir.dir_metadata().map_err(uncertain)?;
+            let before = directory_identity(&path, &dir).map_err(root_error)?;
             let result = dir.entries().map(names).map_err(uncertain);
-            let after = root
-                .open_dir(relative)
-                .and_then(|d| d.dir_metadata())
-                .map_err(uncertain)?;
-            if (before.dev(), before.ino()) != (after.dev(), after.ino()) {
+            let after = root.open_dir(relative).map_err(uncertain)?;
+            if before != directory_identity(&path, &after).map_err(root_error)? {
                 return Err(io::Error::other("projection directory identity changed"));
             }
             result
@@ -356,6 +354,55 @@ mod tests {
         assert_eq!(
             reader.entry_names(Path::new("missing")).unwrap_err().kind(),
             io::ErrorKind::NotFound
+        );
+    }
+    #[test]
+    fn held_directory_names_and_reads_use_the_same_root() {
+        let (tmp, reader) = fixture();
+        let relative = Path::new("docs");
+        let mut entries = reader
+            .entry_names(relative)
+            .unwrap()
+            .into_iter()
+            .collect::<io::Result<Vec<_>>>()
+            .unwrap();
+        entries.sort();
+        assert_eq!(entries, [OsString::from("empty"), OsString::from("item")]);
+        assert_eq!(
+            reader
+                .read_regular(&relative.join(&entries[1]), Some(10))
+                .unwrap(),
+            "行\r\n".as_bytes()
+        );
+        assert_eq!(
+            reader.entry_names(Path::new("absent")).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert!(reader.entry_names(Path::new("docs/item")).is_err());
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("ordinary"), b"unchanged").unwrap();
+        assert!(reader.entry_names(outside.path()).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("docs", tmp.path().join("linked_docs")).unwrap();
+            let mut linked = reader
+                .entry_names(Path::new("linked_docs"))
+                .unwrap()
+                .into_iter()
+                .collect::<io::Result<Vec<_>>>()
+                .unwrap();
+            linked.sort();
+            assert_eq!(linked, entries);
+            std::os::unix::fs::symlink(outside.path(), tmp.path().join("outside_docs")).unwrap();
+            assert!(reader.entry_names(Path::new("outside_docs")).is_err());
+        }
+        assert_eq!(
+            fs::read(outside.path().join("ordinary")).unwrap(),
+            b"unchanged"
+        );
+        assert_eq!(
+            fs::read(tmp.path().join("docs/item")).unwrap(),
+            "行\r\n".as_bytes()
         );
     }
     #[test]
