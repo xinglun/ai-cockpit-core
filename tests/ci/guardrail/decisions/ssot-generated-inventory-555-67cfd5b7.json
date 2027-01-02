@@ -1,0 +1,18 @@
+{
+  "id": "ssot-generated-inventory-555-67cfd5b7",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective at 886909ded5b1b4909eac9bbe2f1b79213b0eb848 tree a51a86e7e693f758fd254faca84881788afd2be0, before the first inventory write. The formal source is 9c72dbaca234e2744b010226117ead5ce7926ea4. Carry the original reviewed source and receipts in first-parent order to 67cfd5b70f60c0508dbe36394cece47e488d1493 tree c4594f3c38ffdcc657b4cee1cb56919f9ae79499, preserving the carried inventory preimage 9976a9e3fb57b217ffe7766eee6bbfb806cd1c86. After independent prospective acceptance regenerate the sole existing inventory through cockpit-projection-boundary ssot-inventory with the existing one-record-per-line serialization. Use the final rebound source tree and verify exact postimage ffd2848c02db26a873bba468f39a2aef452acafd. The fixed generator yields 555 ordered entries, 58 time budget entries and exactly one new reference for the reviewed typed checksum Decision. The old 554 entries and 57 time budget entries stay identical and in original order. This inventories an existing configuration reference in the signed Decision; retain its original prose, digest, all runtime values, any existing receipts and the original scanner protections. On the fixed implementation run the existing ordinary configuration regressions and the existing nine-case pure diagnostic parser, actual SSOT, dependency direction, fmt, strict Clippy and exact regenerated inventory. No hosted CI dispatch.",
+  "paths": [
+    "tests/ci/configuration-reference-inventory.json"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify the reused snapshot generator and exact consuming validation for the existing reference inventory.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs",
+        "crates/cockpit-verification/src/bin/cockpit-projection-boundary.rs"
+      ]
+    }
+  ]
+}
