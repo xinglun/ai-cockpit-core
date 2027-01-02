@@ -28,18 +28,27 @@ fn validate_wire(bytes: &[u8]) -> Result<(), String> {
     crate::reject_duplicate_json_keys(bytes).map_err(|e| format!("review_duplicate_json_key: {e}"))
 }
 
-fn open_decisions(root: &Path) -> Result<(PinnedRoot, Dir, PathBuf), ObserverError> {
-    let pinned = PinnedRoot::open(root)?;
+fn decisions_under(root: &Path, pinned: &PinnedRoot) -> Result<(Dir, PathBuf), ObserverError> {
     let directory = pinned.directory()?;
     let ai = open_cap_directory_nofollow_strict(&directory, ".ai", &root.join(".ai"))?;
     let path = root.join(".ai/decisions");
     let decisions = open_cap_directory_nofollow_strict(&ai, "decisions", &path)?;
     pinned.require_current()?;
+    Ok((decisions, path))
+}
+
+fn open_decisions(root: &Path) -> Result<(PinnedRoot, Dir, PathBuf), ObserverError> {
+    let pinned = PinnedRoot::open(root)?;
+    let (decisions, path) = decisions_under(root, &pinned)?;
     Ok((pinned, decisions, path))
 }
 
-fn require_same_parent(root: &Path, original: &Dir) -> Result<(), ObserverError> {
-    let (_, current, path) = open_decisions(root)?;
+fn require_same_parent(
+    root: &Path,
+    pinned: &PinnedRoot,
+    original: &Dir,
+) -> Result<(), ObserverError> {
+    let (current, path) = decisions_under(root, pinned)?;
     if crate::legacy_closeout_source::directory_identity(&path, original)?
         != crate::legacy_closeout_source::directory_identity(&path, &current)?
     {
@@ -141,7 +150,7 @@ pub(crate) fn preflight_receipt_corrected(
     let (pinned, directory, path) = open_decisions(root)?;
     let events = read_events(root, id, &directory, &path)?;
     pinned.require_current()?;
-    require_same_parent(root, &directory)?;
+    require_same_parent(root, &pinned, &directory)?;
     Ok(events
         .iter()
         .any(|event| matching_receipts.contains(&event.request.target_receipt_raw_digest)))
@@ -161,7 +170,7 @@ pub fn review_correction_events(
     let result = read_events(&root, id, &directory, &path)?;
     guard.require_subject(&root, id)?;
     pinned.require_current()?;
-    require_same_parent(&root, &directory)?;
+    require_same_parent(&root, &pinned, &directory)?;
     Ok(result)
 }
 
@@ -192,7 +201,7 @@ pub fn record_review_correction(
         .find(|event| event.request_digest == request_digest)
     {
         guard.require_subject(&root, id)?;
-        require_same_parent(&root, &directory)?;
+        require_same_parent(&root, &pinned, &directory)?;
         return serde_json::to_value(existing)
             .map_err(|_| error(&root, "review_correction_event_invalid"));
     }
@@ -269,11 +278,11 @@ pub fn record_review_correction(
         .map_err(|_| error(&root, "review_correction_event_invalid"))?;
     guard.require_subject(&root, id)?;
     pinned.require_current()?;
-    require_same_parent(&root, &directory)?;
+    require_same_parent(&root, &pinned, &directory)?;
     write_cap_immutable(&directory, &name, &path.join(&name), &bytes)?;
     guard.require_subject(&root, id)?;
     pinned.require_current()?;
-    require_same_parent(&root, &directory)?;
+    require_same_parent(&root, &pinned, &directory)?;
     let after = read_events(&root, id, &directory, &path)?;
     if after.last() != Some(&event) {
         return Err(error(&root, "review_correction_publication_changed"));
@@ -357,12 +366,13 @@ mod tests {
         let root = directory();
         let path = root.path().join(".ai/decisions");
         fs::write(path.join("original.json"), b"original evidence").expect("old bytes");
-        let (_, original, _) = open_decisions(root.path()).expect("capture real parent handle");
+        let (pinned, original, _) =
+            open_decisions(root.path()).expect("capture real parent handle");
         let retained = root.path().join(".ai/retained-decisions");
         fs::rename(&path, &retained).expect("replace parent after capture");
         fs::create_dir(&path).expect("new parent");
-        let error =
-            require_same_parent(root.path(), &original).expect_err("parent identity changed");
+        let error = require_same_parent(root.path(), &pinned, &original)
+            .expect_err("parent identity changed");
         assert!(
             error
                 .to_string()
