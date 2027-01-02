@@ -27,5 +27,11 @@
         "crates/cockpit-repository/src/repository_facade/repository_migration.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "75e5e950a0228e7eec62ed4767000d7f50fd7ad6527344a73a3b27fc12d39bd6",
+    "report": "tests/ci/guardrail/reviews/migration-custody-held-root-independent-plan-7ff4edee.md"
+  }
 }
