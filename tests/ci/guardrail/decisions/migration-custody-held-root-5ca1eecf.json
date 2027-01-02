@@ -1,0 +1,31 @@
+{
+  "id": "migration-custody-held-root-5ca1eecf",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective minimal migration custody change directly after the independently accepted joint content successor 5ca1eecf995aca110aa8e18cfe8b18d0a6c1240b. The sole protected target repository_facade migration_forward.rs still matches formal preimage 44388615b1c567dbcf21bc8c9564358d890a4782. In require_migration_custody only, reuse the already-held repository capability to re-open .ai and migrations strictly by relative children and confirm the same recorded directory identities. Keep the original held-directory checks, root continuity, expected error and refusal on invalid identity, transaction intents, original approval and pointer, quiescence, existing member prefix checks, lock, immutable evidence, bytes, write ordering and cleanup. Check the verified intermediate parent again when resolving the second directory and confirm the retained repository root after observation. A missing or unreadable relative child still refuses continuation, but its diagnostic may now be expressed by the existing strict directory helper and appear in protected reconciliation safeActions. Identity-mismatch diagnostics remain unchanged. The recheck is an observation and does not freeze directory names. No extra root acquisition to traverse children, no new production grant, no persistent output or retirement change. Exact formatted source postimage 3f5b179894f60e015cf43859b7b4422eb6bd9837 and diff SHA-256 86420ecb6aaddebf7e22ecd6aa6a63c5b54bb7d52ec3c038725381c560956e1c. Existing repositoryMigrationCompletion input membership remains, with the original four phases: positive and the designated receipt, original approval and out-of-order member negatives. Preserve all roster, input bindings, assertions and source association. After independent prior approval run the original publication cutpoint and approved-intent recovery ordinary fixtures, same registered four proof phases, format, strict lint, dependency boundary, SSOT, inventory and guardrail. No production migration, new protected decision, trusted effect, new Gate or hosted run is authorized by this decision. Actual custody and other native hosts remain pending unless observed.",
+  "paths": [
+    "crates/cockpit-repository/src/repository_facade/migration_forward.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Review only the existing custody helper and its unchanged callers, same root-relative .ai and migrations parent resolution, unchanged recorded directory identity, transaction state protections and root validation.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/migration_forward.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "This source is already an input of repositoryMigrationCompletion; keep the same registered root, inputs, one positive and three designated negative phases and assertions.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/repository_migration_completion.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Use the original approved-intent and cutpoint ordinary fixtures in isolated local repositories. Record host-local results, separately from an actual repository custody or host witness.",
+      "evidence": [
+        "crates/cockpit-repository/src/repository_facade/repository_migration.rs"
+      ]
+    }
+  ]
+}
