@@ -698,11 +698,64 @@ enum WorkspaceProfileAssertion {
     ThreadMarker,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct WorkspaceProfileFailure {
     fixture_profile: WorkspaceFixtureProfile,
     assertion: WorkspaceProfileAssertion,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stderr: Option<WorkspaceProfileStderr>,
+}
+
+impl WorkspaceProfileFailure {
+    fn checked(
+        fixture_profile: WorkspaceFixtureProfile,
+        assertion: WorkspaceProfileAssertion,
+        stderr: Option<WorkspaceProfileStderr>,
+    ) -> Option<Self> {
+        if stderr.as_ref().is_some_and(|detail| {
+            assertion != WorkspaceProfileAssertion::StderrEmpty || detail.bytes == 0
+        }) {
+            return None;
+        }
+        Some(Self {
+            fixture_profile,
+            assertion,
+            stderr,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for WorkspaceProfileFailure {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+        struct Fields {
+            fixture_profile: WorkspaceFixtureProfile,
+            assertion: WorkspaceProfileAssertion,
+            stderr: Option<WorkspaceProfileStderr>,
+        }
+
+        let fields = Fields::deserialize(deserializer)?;
+        Self::checked(fields.fixture_profile, fields.assertion, fields.stderr)
+            .ok_or_else(|| serde::de::Error::custom("invalid workspace profile stderr observation"))
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct WorkspaceProfileStderr {
+    kind: WorkspaceProfileStderrKind,
+    bytes: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WorkspaceProfileStderrKind {
+    Whitespace,
+    CargoBuildLock,
+    FixtureDiagnostic,
+    Unknown,
 }
 
 fn workspace_profile_failure(stdout: &str, case: &str) -> Option<WorkspaceProfileFailure> {
@@ -726,20 +779,125 @@ fn workspace_profile_failure(stdout: &str, case: &str) -> Option<WorkspaceProfil
         .take_while(|line| !line.starts_with("---- ") && *line != "failures:")
         .filter_map(|line| line.strip_prefix("COCKPIT_WORKSPACE_PROFILE_FAILURE:"));
     let marker = markers.next()?;
-    if marker.len() > 48 || markers.next().is_some() {
+    if marker.len() > 96 || markers.next().is_some() {
         return None;
     }
     let (profile, assertion) = marker.split_once(':')?;
-    Some(WorkspaceProfileFailure {
-        fixture_profile: WorkspaceFixtureProfile::deserialize(serde::de::value::StrDeserializer::<
+    let (assertion, stderr) = if let Some((assertion, details)) = assertion.split_once(':') {
+        let (kind, bytes) = details.split_once(':')?;
+        let kind = WorkspaceProfileStderrKind::deserialize(serde::de::value::StrDeserializer::<
+            serde::de::value::Error,
+        >::new(kind))
+        .ok()?;
+        let observed = bytes.parse::<u64>().ok()?;
+        if observed.to_string() != bytes {
+            return None;
+        }
+        (
+            assertion,
+            Some(WorkspaceProfileStderr {
+                kind,
+                bytes: observed,
+            }),
+        )
+    } else {
+        (assertion, None)
+    };
+    WorkspaceProfileFailure::checked(
+        WorkspaceFixtureProfile::deserialize(serde::de::value::StrDeserializer::<
             serde::de::value::Error,
         >::new(profile))
         .ok()?,
-        assertion: WorkspaceProfileAssertion::deserialize(serde::de::value::StrDeserializer::<
+        WorkspaceProfileAssertion::deserialize(serde::de::value::StrDeserializer::<
             serde::de::value::Error,
         >::new(assertion))
         .ok()?,
-    })
+        stderr,
+    )
+}
+
+#[test]
+fn workspace_profile_stderr_publishes_only_known_kinds_and_canonical_lengths() {
+    let parse = |label: &str| {
+        workspace_profile_failure(
+            &format!(
+                "---- {WORKSPACE_PROFILE_CASE} stdout ----\nCOCKPIT_WORKSPACE_PROFILE_FAILURE:{label}\nfailures:\n"
+            ),
+            WORKSPACE_PROFILE_CASE,
+        )
+    };
+    for kind in [
+        "whitespace",
+        "cargo_build_lock",
+        "fixture_diagnostic",
+        "unknown",
+    ] {
+        let observation = parse(&format!("serial:stderr_empty:{kind}:12")).unwrap();
+        assert_eq!(
+            serde_json::to_value(observation).unwrap(),
+            serde_json::json!({"fixtureProfile":"serial","assertion":"stderr_empty","stderr":{"kind":kind,"bytes":12}})
+        );
+    }
+    for label in [
+        "serial:stderr_empty:unclassified_text:12",
+        "serial:stderr_empty:unknown:0",
+        "serial:stderr_empty:unknown:012",
+        "serial:stderr_empty:unknown:12:extra",
+        "serial:stdout_empty:unknown:12",
+    ] {
+        assert!(parse(label).is_none(), "{label}");
+    }
+    assert!(parse("serial:stderr_empty").unwrap().stderr.is_none());
+}
+
+#[test]
+fn workspace_profile_stderr_report_readback_enforces_classification() {
+    let read = |record| {
+        serde_json::from_value::<FailedTestObservation>(
+            serde_json::json!({"workspaceProfileFailure": record}),
+        )
+    };
+
+    for record in [
+        serde_json::json!({"fixtureProfile":"serial","assertion":"stderr_empty","stderr":{"kind":"unknown","bytes":12}}),
+        serde_json::json!({"fixtureProfile":"serial","assertion":"stdout_empty"}),
+    ] {
+        let observation = read(record.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(observation.workspace_profile_failure.unwrap()).unwrap(),
+            record
+        );
+    }
+
+    for (assertion, stderr) in [
+        (
+            "stdout_empty",
+            serde_json::json!({"kind":"unknown","bytes":12}),
+        ),
+        (
+            "stderr_empty",
+            serde_json::json!({"kind":"unknown","bytes":0}),
+        ),
+        (
+            "stderr_empty",
+            serde_json::json!({"kind":"unclassified_text","bytes":12}),
+        ),
+        (
+            "stderr_empty",
+            serde_json::json!({"kind":"unknown","bytes":"12"}),
+        ),
+        (
+            "stderr_empty",
+            serde_json::json!({"kind":"unknown","bytes":12,"text":"fixture"}),
+        ),
+    ] {
+        assert!(
+            read(
+                serde_json::json!({"fixtureProfile":"serial","assertion":assertion,"stderr":stderr})
+            )
+            .is_err()
+        );
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]

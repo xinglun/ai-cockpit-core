@@ -743,6 +743,35 @@ fn native_coverage_filters_unselected_targets_and_reports_groups_in_plan_order()
     );
 }
 
+fn workspace_profile_stderr_kind(stderr: &[u8]) -> &'static str {
+    match std::str::from_utf8(stderr).map(str::trim) {
+        Ok("") => "whitespace",
+        Ok("Blocking waiting for file lock on build directory") => "cargo_build_lock",
+        Ok("ordinary coverage fixture diagnostic") => "fixture_diagnostic",
+        _ => "unknown",
+    }
+}
+
+#[test]
+fn workspace_profile_stderr_labels_match_only_fixed_complete_hints() {
+    for (bytes, expected) in [
+        (b" \t\r\n".as_slice(), "whitespace"),
+        (
+            b"    Blocking waiting for file lock on build directory\n",
+            "cargo_build_lock",
+        ),
+        (
+            b"ordinary coverage fixture diagnostic\n",
+            "fixture_diagnostic",
+        ),
+        (b"ordinary coverage fixture diagnostic\nother", "unknown"),
+        (b"unclassified", "unknown"),
+        (b"\xff", "unknown"),
+    ] {
+        assert_eq!(workspace_profile_stderr_kind(bytes), expected);
+    }
+}
+
 #[test]
 fn native_coverage_applies_worker_and_thread_profiles_to_the_written_report() {
     let directory = tempfile::tempdir().unwrap();
@@ -810,7 +839,12 @@ fn records_execution() {
         }
         check!(output.status.code() == Some(0), "exit_status");
         check!(output.stdout.is_empty(), "stdout_empty");
-        check!(output.stderr.is_empty(), "stderr_empty");
+        assert!(
+            output.stderr.is_empty(),
+            "COCKPIT_WORKSPACE_PROFILE_FAILURE:{profile}:stderr_empty:{}:{}",
+            workspace_profile_stderr_kind(&output.stderr),
+            output.stderr.len(),
+        );
 
         let report = read_json(&report_path);
         check!(report["reportPath"] == json!(report_path), "report_path");
