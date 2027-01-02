@@ -216,6 +216,13 @@ enum SourceOrigin {
         plan_revision: String,
         preimages: BTreeMap<String, String>,
     },
+    UnacceptedPlanHistory {
+        original_plan_revision: String,
+        original_plan_object: String,
+        superseding_plan_revision: String,
+        superseding_plan_object: String,
+        preimages: BTreeMap<String, String>,
+    },
 }
 
 impl SourceOrigin {
@@ -1005,6 +1012,214 @@ fn original_plan_precedes_pending_source(
         && transition_history_kept(git, base.0, parent, revision, &prior.paths, None, None)
 }
 
+fn original_unaccepted_plan(decision: &Decision) -> bool {
+    decision.accepted().unwrap_or(false)
+        && decision.plan_revision.is_none()
+        && decision.amendment.is_none()
+        && decision.contents.is_empty()
+        && decision.gates.is_empty()
+        && decision.retired_gates.is_empty()
+        && decision.scope_corrections.is_empty()
+        && !decision.paths.is_empty()
+        && decision.paths.iter().collect::<BTreeSet<_>>().len() == decision.paths.len()
+}
+
+fn unaccepted_recovery_history(
+    git: &Git<'_>,
+    base: (&str, &Tree),
+    parent: &str,
+    prior: &Decision,
+    original: (&str, &str),
+    superseding: (&str, &str),
+    selected: &[String],
+) -> bool {
+    let (first, first_object) = original;
+    let (second, second_object) = superseding;
+    if !original_unaccepted_plan(prior)
+        || !full_revision(first)
+        || !full_revision(second)
+        || first == second
+        || first_object == second_object
+        || regular_mode(first_object).is_none()
+        || regular_mode(first_object) != regular_mode(second_object)
+        || !prior.paths.iter().all(|path| !checker_source(path))
+        || git(&["merge-base", "--is-ancestor", base.0, first]).is_err()
+        || git(&["merge-base", "--is-ancestor", first, second]).is_err()
+        || git(&["merge-base", "--is-ancestor", second, parent]).is_err()
+    {
+        return false;
+    }
+    let Ok(baseline_records) = all_decisions(git, base.0) else {
+        return false;
+    };
+    if baseline_records.iter().any(|(_, item)| {
+        item.id == prior.id || selected.iter().any(|path| item.contents.contains_key(path))
+    }) {
+        return false;
+    }
+    let record = format!("{DECISIONS}{}.json", prior.id);
+    let (Ok(first_tree), Ok(second_tree), Ok(parent_tree), Ok(first_records), Ok(second_records)) = (
+        tree_of(git, first),
+        tree_of(git, second),
+        tree_of(git, parent),
+        all_decisions(git, first),
+        all_decisions(git, second),
+    ) else {
+        return false;
+    };
+    let (Some(plan), Some(revised)) = (
+        canonical_decision(&first_records, &first_tree, &prior.id),
+        canonical_decision(&second_records, &second_tree, &prior.id),
+    ) else {
+        return false;
+    };
+    if !original_unaccepted_plan(plan)
+        || !original_unaccepted_plan(revised)
+        || plan.baseline != base.0
+        || revised.baseline != base.0
+        || plan.paths != revised.paths
+        || revised.paths != prior.paths
+        || plan.obligations != revised.obligations
+        || revised.obligations != prior.obligations
+        || !revised
+            .requirement
+            .strip_prefix(&plan.requirement)
+            .is_some_and(|addition| addition.starts_with('\n') && !addition.trim().is_empty())
+        || !serde_json::to_vec(revised)
+            .is_ok_and(|bytes| serde_json::to_vec(prior).is_ok_and(|current| bytes == current))
+        || first_tree.get(&record).map(String::as_str) != Some(first_object)
+        || second_tree.get(&record).map(String::as_str) != Some(second_object)
+        || parent_tree.get(&record).map(String::as_str) != Some(second_object)
+        || plan
+            .paths
+            .iter()
+            .any(|path| first_tree.get(path) != base.1.get(path))
+    {
+        return false;
+    }
+    let single_parent = |commit: &str| -> Option<String> {
+        let text = text(git, &["rev-list", "--parents", "-n", "1", commit]).ok()?;
+        let fields: Vec<_> = text.split_whitespace().collect();
+        let [object, previous] = fields.as_slice() else {
+            return None;
+        };
+        (*object == commit).then(|| (*previous).to_owned())
+    };
+    let (Some(before_first), Some(before_second)) = (single_parent(first), single_parent(second))
+    else {
+        return false;
+    };
+    let original_started = match exact_tree_object(git, &before_first, &record) {
+        Ok(None) => {
+            transition_history_kept(git, base.0, first, first, &[], Some(&record), Some(first))
+        }
+        Ok(Some(draft_object)) => (|| -> Option<bool> {
+            let draft_tree = tree_of(git, &before_first).ok()?;
+            let drafts = all_decisions(git, &before_first).ok()?;
+            let draft = canonical_decision(&drafts, &draft_tree, &prior.id)?;
+            let before_draft = single_parent(&before_first)?;
+            Some(
+                regular_mode(&draft_object) == regular_mode(first_object)
+                    && draft.acceptance.is_none()
+                    && draft.plan_digest().ok()? == plan.plan_digest().ok()?
+                    && exact_tree_object(git, &before_draft, &record)
+                        .ok()?
+                        .is_none()
+                    && transition_history_kept(
+                        git,
+                        base.0,
+                        &before_first,
+                        &before_first,
+                        &[],
+                        Some(&record),
+                        Some(&before_first),
+                    )
+                    && transition_history_kept(
+                        git,
+                        &before_first,
+                        first,
+                        first,
+                        &[],
+                        Some(&record),
+                        Some(first),
+                    ),
+            )
+        })()
+        .unwrap_or(false),
+        Err(_) => false,
+    };
+    if !original_started
+        || exact_tree_object(git, &before_second, &record)
+            .ok()
+            .flatten()
+            .as_deref()
+            != Some(first_object)
+        || !selected.iter().all(|path| {
+            exact_tree_object(git, &before_second, path)
+                .ok()
+                .flatten()
+                .as_ref()
+                .is_some_and(|object| Some(object) != base.1.get(path))
+        })
+        || !transition_history_kept(git, first, parent, first, &[], Some(&record), Some(second))
+        || !transition_history_kept(git, base.0, parent, first, &prior.paths, None, None)
+    {
+        return false;
+    }
+    let range = format!("{}..{parent}", base.0);
+    let Ok(commits) = text(git, &["rev-list", &range]) else {
+        return false;
+    };
+    for commit in commits.lines() {
+        let Ok(changed) = git(&[
+            "--literal-pathspecs",
+            "diff-tree",
+            "--root",
+            "-m",
+            "--no-renames",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "-z",
+            commit,
+            "--",
+            DECISIONS,
+        ]) else {
+            return false;
+        };
+        for path in changed
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+        {
+            let Ok(path) = std::str::from_utf8(path) else {
+                return false;
+            };
+            let Ok(object) = exact_tree_object(git, commit, path) else {
+                return false;
+            };
+            if object.is_none() {
+                continue;
+            }
+            if !path.ends_with(".json") {
+                return false;
+            }
+            let Ok(bytes) = blob(git, commit, path) else {
+                return false;
+            };
+            let Ok(item) = serde_json::from_slice::<Decision>(&bytes) else {
+                return false;
+            };
+            if (item.id == prior.id && path != record)
+                || (item.baseline == base.0
+                    && selected.iter().any(|path| item.contents.contains_key(path)))
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 fn forward_planned_first(
     git: &Git<'_>,
     base: (&str, &Tree),
@@ -1108,6 +1323,25 @@ fn forward_planned_first(
                     &decision.paths,
                 )
         }
+        SourceOrigin::UnacceptedPlanHistory {
+            original_plan_revision,
+            original_plan_object,
+            superseding_plan_revision,
+            superseding_plan_object,
+            preimages,
+        } => {
+            !has_transition
+                && preimages.len() == paths.len()
+                && unaccepted_recovery_history(
+                    git,
+                    base,
+                    parent,
+                    prior,
+                    (original_plan_revision, original_plan_object),
+                    (superseding_plan_revision, superseding_plan_object),
+                    &decision.paths,
+                )
+        }
     };
     if !origin_valid {
         return false;
@@ -1130,7 +1364,8 @@ fn forward_planned_first(
                 SourceOrigin::Accepted => {
                     prior.contents.get(path).and_then(Option::as_ref) != Some(before)
                 }
-                SourceOrigin::PlannedPending { preimages, .. } => {
+                SourceOrigin::PlannedPending { preimages, .. }
+                | SourceOrigin::UnacceptedPlanHistory { preimages, .. } => {
                     preimages.get(path) != Some(before)
                 }
             }

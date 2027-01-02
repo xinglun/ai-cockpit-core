@@ -1356,6 +1356,270 @@ fn planned_preimage_correction_admits_only_exact_current_content() {
     assert!(prior.plan_revision.is_none());
 }
 
+fn rewritten_pending_predecessor() -> (Fixture, Decision, String, String, String) {
+    let fixture = Fixture::new();
+    let draft = fixture.decision(&["src/a.rs", "src/b.rs"], json!({}));
+    fixture.save(&draft);
+    fixture.commit();
+    let original = fixture.accept(draft);
+    let first = fixture.commit();
+    fixture.write("src/a.rs", "two");
+    fixture.write("src/b.rs", "unresolved other source");
+    fixture.commit();
+    let mut revised = original;
+    revised
+        .requirement
+        .push_str("\nForward review of the same unresolved scope.");
+    let revised = fixture.accept(revised);
+    let second = fixture.commit();
+    let parent = fixture.commit();
+    refused(
+        &fixture.judge(),
+        "src/a.rs: no accepted decision planned first",
+    );
+    (fixture, revised, first, second, parent)
+}
+
+fn historical_recovery(
+    fixture: &Fixture,
+    prior: &Decision,
+    first: &str,
+    second: &str,
+    parent: &str,
+) -> Decision {
+    let git = |args: &[&str]| run(fixture.directory.path(), args);
+    let record = format!("{DECISIONS}{}.json", prior.id);
+    let first_object = exact_tree_object(&git, first, &record).unwrap().unwrap();
+    let second_object = exact_tree_object(&git, second, &record).unwrap().unwrap();
+    let tree = tree_of(&git, parent).unwrap();
+    fixture.decision(&["src/a.rs"], json!({"id":"d2","obligations":prior.obligations,
+        "amendment":{"parent":parent,"predecessor":prior.id,"origin":{
+            "kind":"unaccepted_plan_history","originalPlanRevision":first,"originalPlanObject":first_object,
+            "supersedingPlanRevision":second,"supersedingPlanObject":second_object,
+            "preimages":{"src/a.rs":tree["src/a.rs"]}
+        }}}))
+}
+
+#[test]
+fn recovery_admits_only_the_new_corrected_source_and_preserves_unaccepted_history() {
+    let (fixture, prior, first, second, parent) = rewritten_pending_predecessor();
+    let original = tree_of(&|args| run(fixture.directory.path(), args), &parent).unwrap();
+    let correction = historical_recovery(&fixture, &prior, &first, &second, &parent);
+    let planned = fixture.plan(correction);
+    refused(&fixture.judge(), "pending forward amendment");
+    finish_forward(&fixture, planned);
+    let current = fixture.commit();
+    let final_tree = tree_of(&|args| run(fixture.directory.path(), args), &current).unwrap();
+    assert_eq!(
+        original[&format!("{DECISIONS}d1.json")],
+        final_tree[&format!("{DECISIONS}d1.json")]
+    );
+    assert!(prior.contents.is_empty() && prior.plan_revision.is_none());
+    assert_ne!(original["src/a.rs"], final_tree["src/a.rs"]);
+    let violations = fixture.judge();
+    assert_eq!(violations.len(), 1, "{violations:?}");
+    refused(&violations, "src/b.rs: no accepted decision planned first");
+}
+
+#[test]
+fn recovery_rejects_wrong_plan_versions_scope_or_obligation_changes() {
+    for defect in [
+        "wrong_original",
+        "scope",
+        "obligation",
+        "stale_object",
+        "late_rewrite",
+    ] {
+        let (fixture, mut prior, first, second, mut parent) = rewritten_pending_predecessor();
+        if defect == "scope" {
+            prior.paths.push("README.md".into());
+            fixture.accept(prior.clone());
+            parent = fixture.commit();
+        }
+        if defect == "obligation" {
+            prior.obligations[0].reason = "different".into();
+            fixture.accept(prior.clone());
+            parent = fixture.commit();
+        }
+        if defect == "late_rewrite" {
+            prior.requirement.push_str("\nOther plan.");
+            fixture.accept(prior.clone());
+            parent = fixture.commit();
+        }
+        let mut decision = historical_recovery(
+            &fixture,
+            &prior,
+            if defect == "wrong_original" {
+                &second
+            } else {
+                &first
+            },
+            &second,
+            &parent,
+        );
+        if defect == "stale_object" {
+            let Some(amendment) = decision.amendment.as_mut() else {
+                panic!()
+            };
+            let SourceOrigin::UnacceptedPlanHistory {
+                original_plan_object,
+                ..
+            } = &mut amendment.origin
+            else {
+                panic!()
+            };
+            *original_plan_object = format!("100644 {}", "0".repeat(40));
+        }
+        let planned = fixture.plan(decision);
+        refused(
+            &finish_forward(&fixture, planned),
+            "invalid forward amendment",
+        );
+    }
+}
+
+#[test]
+fn recovery_rejects_preplan_touch_and_duplicate_historical_record() {
+    for duplicate in [false, true] {
+        let fixture = Fixture::new();
+        if !duplicate {
+            fixture.write("src/a.rs", "before plan");
+            fixture.commit();
+            fixture.write("src/a.rs", "one");
+            fixture.commit();
+        }
+        let original = fixture.accept(fixture.decision(&["src/a.rs"], json!({})));
+        let first = fixture.commit();
+        if duplicate {
+            let alias = format!("{DECISIONS}alias.json");
+            fixture.write(&alias, &serde_json::to_string(&original).unwrap());
+            fixture.commit();
+            std::fs::remove_file(fixture.directory.path().join(alias)).unwrap();
+            fixture.commit();
+        }
+        fixture.write("src/a.rs", "two");
+        fixture.commit();
+        let mut revised = original;
+        revised.requirement.push_str("\nForward review.");
+        let revised = fixture.accept(revised);
+        let second = fixture.commit();
+        let parent = fixture.commit();
+        let decision = historical_recovery(&fixture, &revised, &first, &second, &parent);
+        let planned = fixture.plan(decision);
+        refused(
+            &finish_forward(&fixture, planned),
+            "invalid forward amendment",
+        );
+    }
+}
+
+#[test]
+fn recovery_rejects_baseline_records_even_when_removed_before_the_original_plan() {
+    for kind in ["canonical", "alias", "selected-content"] {
+        let mut fixture = Fixture::initial_tree();
+        let root_commit = fixture.commit();
+        let mut earlier = fixture.decision(&["src/a.rs"], json!({}));
+        earlier.baseline = root_commit.clone();
+        if kind == "selected-content" {
+            earlier.id = "prior-content".into();
+            earlier.plan_revision = Some(root_commit.clone());
+            let tree = tree_of(&|args| run(fixture.directory.path(), args), &root_commit).unwrap();
+            earlier
+                .contents
+                .insert("src/a.rs".into(), Some(tree["src/a.rs"].clone()));
+        }
+        let earlier = fixture.accept(earlier);
+        let canonical = format!("{DECISIONS}{}.json", earlier.id);
+        let historical = if kind == "alias" {
+            let alias = format!("{DECISIONS}alias.json");
+            std::fs::rename(
+                fixture.directory.path().join(&canonical),
+                fixture.directory.path().join(&alias),
+            )
+            .unwrap();
+            alias
+        } else {
+            canonical
+        };
+        fixture.baseline = fixture.commit();
+        fixture.accept_baseline(&fixture.baseline, None);
+        fixture.commit();
+        std::fs::remove_file(fixture.directory.path().join(historical)).unwrap();
+        fixture.commit();
+        let original = fixture.accept(fixture.decision(&["src/a.rs"], json!({})));
+        let first = fixture.commit();
+        fixture.write("src/a.rs", "two");
+        fixture.commit();
+        let mut revised = original;
+        revised.requirement.push_str("\nForward review.");
+        let revised = fixture.accept(revised);
+        let second = fixture.commit();
+        let parent = fixture.commit();
+        let decision = historical_recovery(&fixture, &revised, &first, &second, &parent);
+        let planned = fixture.plan(decision);
+        refused(
+            &finish_forward(&fixture, planned),
+            "invalid forward amendment",
+        );
+    }
+}
+
+#[test]
+fn recovery_rejects_a_hidden_preplan_source_in_a_later_merge() {
+    let fixture = Fixture::new();
+    let root = fixture.directory.path();
+    let common = fixture.commit();
+    fixture.write("src/a.rs", "sibling source before plan");
+    let sibling = fixture.commit();
+    run(root, &["checkout", "--detach", &common]).unwrap();
+    let original = fixture.accept(fixture.decision(&["src/a.rs"], json!({})));
+    let first = fixture.commit();
+    run(root, &["merge", "--no-ff", "-m", "later merge", &sibling]).unwrap();
+    fixture.write("src/a.rs", "two");
+    fixture.commit();
+    let mut revised = original;
+    revised.requirement.push_str("\nForward review.");
+    let revised = fixture.accept(revised);
+    let second = fixture.commit();
+    let parent = fixture.commit();
+    let decision = historical_recovery(&fixture, &revised, &first, &second, &parent);
+    let planned = fixture.plan(decision);
+    refused(
+        &finish_forward(&fixture, planned),
+        "invalid forward amendment",
+    );
+}
+
+#[test]
+fn recovery_rejects_noop_and_any_earlier_accepted_source_content() {
+    let (fixture, prior, first, second, parent) = rewritten_pending_predecessor();
+    let planned = fixture.plan(historical_recovery(
+        &fixture, &prior, &first, &second, &parent,
+    ));
+    fixture.record(planned);
+    refused(&fixture.judge(), "invalid forward amendment");
+
+    let fixture = Fixture::new();
+    let original = fixture.accept(fixture.decision(&["src/a.rs"], json!({})));
+    let first = fixture.commit();
+    let other = fixture.plan(fixture.decision(&["src/a.rs"], json!({"id":"accepted-other"})));
+    fixture.write("src/a.rs", "two");
+    fixture.record(other);
+    fixture.commit();
+    let mut revised = original;
+    revised.requirement.push_str("\nForward review.");
+    let revised = fixture.accept(revised);
+    let second = fixture.commit();
+    let parent = fixture.commit();
+    let planned = fixture.plan(historical_recovery(
+        &fixture, &revised, &first, &second, &parent,
+    ));
+    refused(
+        &finish_forward(&fixture, planned),
+        "invalid forward amendment",
+    );
+}
+
 #[test]
 fn chained_forward_revision_rejects_changed_earlier_receipt() {
     let (fixture, mut prior, parent) = approved_predecessor();
