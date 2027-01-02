@@ -29,9 +29,12 @@
       ]
     }
   ],
-  "contents": {
-    "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs": "100644 bdd1f618879c888a05e2f77cefebb9fd31e84850",
-    "tests/ci/repository_gate_manifest.json": "100644 e82a9a982e7bd123f5152a778b8521fe2b4977d0"
-  },
-  "planRevision": "de7a4902421652ddbe9b331cc1a2bb0a5d2e842c"
+  "contents": {},
+  "planRevision": "de7a4902421652ddbe9b331cc1a2bb0a5d2e842c",
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
+    "independentOfImplementer": true,
+    "contentDigest": "f829cef39a9f2b3d61a9df5d03d861d643693d77161bb465d8f850a97fb93d06",
+    "report": "tests/ci/guardrail/reviews/file-size-held-root-independent-content-eb365906.md"
+  }
 }
