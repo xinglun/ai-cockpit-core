@@ -1,0 +1,269 @@
+{
+  "id": "ssot-exact-pure-business-refusal-assertion",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Actual parent 2c893abf4a08664b25cb3e2f98a9907eae525af0, formal baseline 4941bc76260c85b748c7460c10ec269f7bf4b501. Proceed only after final independent checker comparison on that exact parent confirms original 32 unrelated violations and 328 Gates. Genuine independently accepted prior amendment plan before any write; exact mode/blob preimage and postimage, only listed paths. Preserve all predecessor obligations verbatim, existing original source, authority, Gate and prePush requirements, no new Gate, retirement, scope correction, permissions, deadlines, baseline or historical Markdown dependency. Independently accept exact resulting content, do not claim prior preview native or release acceptance. Preserve original failures and list unobserved obligations. Correct only one existing ordinary test assertion to match the actual stricter pure-business concrete std::fs::read refusal for the same constructed Protocol source path. Keep exit1 and exact same source path, concrete operation and dependency-boundary refusal; normalize path separators only for the synthetic path assertion. No production guard change or assertion relaxation. Apply only the independently verified SSOT section of preview patch SHA256 79ace197c697d58a5e94ef27c5fb8a5819eee2b48a4be70ac368e580aa0daecb, section SHA256 a26367799fc5e484f3f494c48ba2ddf46294c7bf3cfcbfef019398ba142023c7. Old c1 and 971a exact test actually fail because the old label precedes the intended concrete refusal; Linux isolated 0f243743 preview gave exact 1/1 but not formal successor evidence. Run original complete existing ssot_projection_boundary target 11 tests, dependency and SSOT, fmt, strict Clippy and source checks on actual fixed tree. Other inherited source-policy red remains red. Exact source bindings: crates/cockpit-verification/tests/ssot_projection_boundary.rs 100644 4df7909dff97346b565d3f61681c227efc41a1ae -> 100644 68d9829f9ca2d913657e12c88e897278b0d0b5d6.",
+  "paths": [
+    "crates/cockpit-verification/tests/ssot_projection_boundary.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "physical_witness",
+      "reason": "Renew core-agent-start-guidance-f4290fc4 #1 on this tree. Check all links and headings, original read-set byte budget, existing route, Git and cold Reader, documentation acceptance, source policy and delta, guardrail, SSOT and diff at the fixed commit. Confirm both agents actually open the candidate guide before further edits through normal handoff. Distinguish explicit access from automatic loading. No restart or new Gate. Keep real host, CI and Release claims separate. All not_run.",
+      "evidence": [
+        "crates/cockpit-verification/src/documentation_budget.rs",
+        "crates/cockpit-verification/src/documentation_reader.rs",
+        "crates/cockpit-cli/src/first_party_script_policy.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew japanese-reference-budget-f0863726 #1 on this tree. Compare all generated regions, literals and links byte for byte, and independently review semantic parity. Run original locked offline cockpit-interface-references --repo . --check on matching binary, public_help and interface_reference_generator regression targets, actual Git candidate strict green source policy and normal policy, Reader and relevant documentation checks, original guardrail, SSOT, diff and dependency checks. Distinguish the budget result from later source failures. Keep 328 Gates and 161 prePush entries, all original failures and independent release obligations. All not_run.",
+      "evidence": [
+        "crates/cockpit-cli/src/interface_reference_generator.rs",
+        "crates/cockpit-cli/tests/interface_reference_generator.rs",
+        "crates/cockpit-cli/tests/public_help.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew ordinary-source-comments-36d404f7 #1 on this tree. Check actual original ordinary selections on the fixed candidate. Retain rule_review_execution stale tip and publication blocker, both environment identity cases for installed tools, finish blockers, audit_query and archive_integrity observation, declared verification inventory exactness and all original refusal and cleanup responsibilities. Require exact hits. No substitution for real hosts, CI or release.",
+      "evidence": [
+        "crates/cockpit-cli/tests/rule_review_execution.rs",
+        "crates/cockpit-cli/tests/rule_review_execution/branch_publication.rs",
+        "crates/cockpit-repository/tests/audit_query.rs",
+        "crates/cockpit-repository/tests/archive_integrity.rs",
+        "crates/cockpit-repository/src/repository_facade/environment_identity_tests.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew ordinary-source-comments-36d404f7 #2 on this tree. Retain the existing formal phase guardrail check of changes and gates, unchanged inputs, command, order, deadlines and receipts. Rebind actual sources on the fixed tree. Check exact bytes, old checker, HCI, SSOT, dependency direction, formatting, strict lint, applicable crate doctests, source policy and budget. Compare diagnostics against all 307 prior locations minus only these nine across six files. Remaining failures stay open.",
+      "evidence": [
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_ci_proofs.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+        "crates/cockpit-verification/src/gate_plan.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Renew ordinary-source-comments-36d404f7 #3 on this tree. Require direct compiled source proof for both pure rules and all registered affected proof inputs, positive stages and designated negatives on this same tree. Check actual assertion identity with original line offsets accounted for. Preserve obligations even when not run. Do not reuse earlier acceptance.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/managed_rule_plan_subject.rs",
+        "crates/cockpit-core/tests/formal/project_rule_acceptance_cases.rs",
+        "crates/cockpit-repository/tests/formal/managed_rule_push_destination.rs",
+        "crates/cockpit-git/tests/formal/local_rule_candidate_scope.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_rule_submission_scope.rs",
+        "crates/cockpit-repository/tests/formal/managed_rule_confirmed_readback.rs",
+        "crates/cockpit-core/tests/formal/executable_link.rs",
+        "crates/cockpit-protocol/tests/formal/probe_outcome_publication.rs",
+        "crates/cockpit-core/tests/formal/file_size_exit.rs",
+        "crates/cockpit-repository/tests/formal/finish_report_protection.rs",
+        "crates/cockpit-verification/tests/formal/hosted_proof_impact_observation.rs",
+        "crates/cockpit-verification/tests/formal/hosted_proof_phase_completion.rs",
+        "crates/cockpit-repository/tests/formal/declared_verification_binding.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew project-rule-retention-source-binding-8dada8e3 #1 on this tree. Verify the exact two blobs, raw producer digest and all original binding refusals including the three object_selector_binding tests, full dependency direction, SSOT, source and green budget diagnostics (only this one line removed), fmt, strict Clippy, staged diff, old and current guardrails, HCI inventory and source bindings. No approval implied by remaining diagnostics. All not_run.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/projection_boundary/object_selector_binding.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs",
+        "crates/cockpit-verification/tests/ssot_projection_boundary.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew project-rule-retention-source-binding-8dada8e3 #2 on this tree. Run original rule retention, governance rule change, draft and documentation tests including tightening, exact change decisions and rejection behavior in existing isolated fixtures only. Check rustdoc inventory and unchanged executable examples. No external publication or real decisions. Preserve distinct native, formal CI and Release duties and the eight pending targets. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/src/governance/project_rule_draft.rs",
+        "crates/cockpit-core/tests/governance_rule_change.rs",
+        "crates/cockpit-repository/tests/project_rule_draft.rs",
+        "crates/cockpit-cli/tests/rule_review_execution/rule_retention.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Renew project-rule-retention-source-binding-8dada8e3 #3 on this tree. Recheck all seven registered affected roots and all original phases on the fixed tree. Require every positive and each designated negative at its registered theorem, cfg, assertion and location. Preserve all original source correspondence. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/tests/formal/object_execution.rs",
+        "crates/cockpit-core/tests/formal/object_scope_policy.rs",
+        "crates/cockpit-repository/tests/formal/rule_publication.rs",
+        "crates/cockpit-repository/tests/formal/rule_publication_candidate.rs",
+        "crates/cockpit-core/tests/formal/project_rule_draft.rs",
+        "crates/cockpit-core/tests/formal/project_rule_candidate_certificate.rs",
+        "crates/cockpit-core/tests/formal/project_rule_acceptance_cases.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew source-explanations-governance-23eec231 #1 on this tree. Preserve the original selector, exact approval and decision scope, no independent identity claim, delegated budget, managed publication and checkpoint rules. Verify registered rule retention, managed branch and approval fixtures, committed branch publication and readback, qualified local decisions and contract scope through original isolated ordinary tests. No external publication, no real decision or resending. Verify all three language versions against current behavior. All applicable original assertions and actual platform obligations remain. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/src/governance/project_rule_draft/selector_rule.rs",
+        "crates/cockpit-git/src/private_tested_revision/committed_branch.rs",
+        "crates/cockpit-repository/src/governance/runtime/branch_publication.rs",
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect/contract_scope_policy.rs",
+        "crates/cockpit-repository/src/governance/runtime/qualified_local.rs",
+        "crates/cockpit-repository/src/governance/runtime/rule_approval.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew source-explanations-governance-23eec231 #2 on this tree. Check exact approved blobs, unchanged execution, existing rustdoc inventory, trilingual parity where applicable, documentation acceptance, Git and cold Reader, source policy and green budget delta, fmt, strict warnings, prior and current checker, ledger, SSOT, dependencies, configuration and HCI source bindings. Preserve every assumption, test, rejection and digest constraint. No self acceptance. Stop on drift. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/src/governance/project_rule_draft/selector_rule.rs",
+        "crates/cockpit-git/src/private_tested_revision/committed_branch.rs",
+        "crates/cockpit-repository/src/governance/runtime/branch_publication.rs",
+        "crates/cockpit-repository/src/governance/runtime/managed_project_effect/contract_scope_policy.rs",
+        "crates/cockpit-repository/src/governance/runtime/qualified_local.rs",
+        "crates/cockpit-repository/src/governance/runtime/rule_approval.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Renew source-explanations-governance-23eec231 #3 on this tree. Recheck the existing registered sources and all original positive and exact negative phases including intended assertion and location on the final tree. No changed specification or evidence carryover. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/tests/formal/project_rule_draft.rs",
+        "crates/cockpit-core/tests/formal/branch_publication.rs",
+        "crates/cockpit-repository/tests/formal/synced_object_policy.rs",
+        "crates/cockpit-core/tests/formal/object_scope_policy.rs",
+        "crates/cockpit-repository/tests/formal/managed_rule_confirmed_readback.rs",
+        "crates/cockpit-repository/tests/formal/rule_publication.rs",
+        "crates/cockpit-repository/tests/formal/rule_publication_candidate.rs",
+        "crates/cockpit-repository/tests/formal/rule_publication_runtime_record.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_git_rule_publication.rs",
+        "crates/cockpit-repository/tests/formal/ordinary_rule_submission_scope.rs",
+        "crates/cockpit-repository/tests/formal/batch_manifest_review.rs",
+        "crates/cockpit-repository/tests/formal/authorization_inheritance.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew source-explanations-readback-23eec231 #1 on this tree. Original normal isolated regressions for lifecycle hosted handoff resume and registration, source archive projection, dependency closure in declared order, unreadable roster, managed entry assurance and governance rule changes, branch and rule review, executable scope. Keep original macOS timing and applicable native host duties. Preserve all tests, compare rustdoc before/after across affected packages. No external operations. All not_run.",
+      "evidence": [
+        "crates/cockpit-cli/tests/support/hosted_handoff_lifecycle.rs",
+        "crates/cockpit-release/tests/source_archive_policy.rs",
+        "crates/cockpit-repository/tests/collaboration_admission/dependencies_and_outcomes.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew source-explanations-readback-23eec231 #2 on this tree. Check exact blobs, original test bodies, no lost diagnostics outside these 34, source and green budgets, fmt, strict Clippy, original checker, dependencies, SSOT, proof source bindings and HCI. No baseline, authority or inventory updates. Preserve release and platform evidence separately. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/src/executable_link.rs",
+        "crates/cockpit-core/src/governance/branch_publication.rs",
+        "crates/cockpit-core/src/governance/governance_rule_change.rs",
+        "crates/cockpit-repository/src/governance/assurance_projection.rs",
+        "crates/cockpit-repository/src/governance/runtime/declared_rule_review/prepared_subject.rs",
+        "crates/cockpit-repository/src/task_authorization/capacity_roster.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Renew source-explanations-readback-23eec231 #3 on this tree. Verify each applicable registered positive and exact negative case on the final fixed tree under existing obligations. Retain original shared source correspondence. All not_run.",
+      "evidence": [
+        "crates/cockpit-core/tests/formal/executable_link.rs",
+        "crates/cockpit-core/tests/formal/branch_publication.rs",
+        "crates/cockpit-core/tests/formal/object_execution.rs",
+        "crates/cockpit-repository/tests/formal/synced_object_policy.rs",
+        "crates/cockpit-core/tests/formal/governance_rule_change.rs",
+        "crates/cockpit-core/tests/formal/governance_rule_authority_lineage.rs",
+        "crates/cockpit-core/tests/formal/governance_assurance.rs",
+        "crates/cockpit-core/tests/formal/governance_project_enablement.rs",
+        "crates/cockpit-repository/tests/formal/managed_rule_plan_subject.rs",
+        "crates/cockpit-core/tests/formal/project_rule_acceptance_cases.rs",
+        "crates/cockpit-repository/tests/formal/batch_manifest_review.rs",
+        "crates/cockpit-repository/tests/formal/authorization_inheritance.rs",
+        "crates/cockpit-repository/tests/formal/registration_head_scope.rs",
+        "crates/cockpit-repository/tests/formal/dependency_cycle_projection.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew source-explanations-reader-23eec231 #1 on this tree. Preserve independent role assignment, local lookup and original unknown refusals. Check the existing pinned projection and unconverted export, confirmed empty lookup and version selection, checkout plus stage-zero joint witness, unverified standalone and new checkout refusal coverage, nested inventory and original Reader scans. Verify the same committed archive, members, budget and Reader output. Keep original Git and cold routes distinct. All applicable original assertions and actual platform obligations remain. All not_run.",
+      "evidence": [
+        "crates/cockpit-cli/src/release_plan_resolution/cold_source.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs",
+        "crates/cockpit-verification/src/documentation_reader.rs",
+        "crates/cockpit-verification/src/documentation_reader/markdown_inventory.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew source-explanations-reader-23eec231 #2 on this tree. Check exact approved blobs, unchanged execution, existing rustdoc inventory, trilingual parity where applicable, documentation acceptance, Git and cold Reader, source policy and green budget delta, fmt, strict warnings, prior and current checker, ledger, SSOT, dependencies, configuration and HCI source bindings. Preserve every assumption, test, rejection and digest constraint. No self acceptance. Stop on drift. All not_run.",
+      "evidence": [
+        "crates/cockpit-cli/src/release_plan_resolution/cold_source.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs",
+        "crates/cockpit-verification/src/documentation_reader.rs",
+        "crates/cockpit-verification/src/documentation_reader/markdown_inventory.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew test-source-comment-budget-9ce7ed11 #1 on this tree. On one clean fixed candidate independently compare the four exact deletions against original diagnostics and unchanged mode, data, source bindings, names and assertions. Run existing locked offline repository_file_size_report, task_outcome_projection_diagnostic_tests, runtime_budget_observations and ssot_projection_boundary targets with actual hits and original pass criteria. Check format, strict lint, SSOT, dependencies, old guardrail, source policy and strict budget from actual Git bytes. Expect precisely 307 original diagnostics across 49 paths after mapping line positions, no new findings. Report remaining policy failure as failure. No native, release or CI credit. All new results not_run.",
+      "evidence": [
+        "crates/cockpit-protocol/tests/repository_file_size_report.rs",
+        "crates/cockpit-repository/src/repository_facade/task_outcome_projection_diagnostic_tests.rs",
+        "crates/cockpit-verification/tests/runtime_budget_observations.rs",
+        "crates/cockpit-verification/tests/ssot_projection_boundary.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Renew verification-source-explanations-daaee546 #1 on this tree. Verify exact before and after bytes, all existing guardrail and gate ledger regressions, original rejection cases and admitted examples. Compare doctest inventory and run existing rustdoc. Verify trilingual parity, frontmatter, checkout and cold Reader, docs acceptance and unchanged read budget. Check effective source policy and green budgets against the exact existing 252 diagnostics, expect only 113 removals. Run fmt and strict Clippy. Real CI, Release and native hosts remain distinct.",
+      "evidence": [
+        "crates/cockpit-verification/src/guardrail/tests.rs",
+        "crates/cockpit-verification/tests/gate_ledger_readback.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Renew verification-source-explanations-daaee546 #2 on this tree. Independent review under unchanged original checker first. Check committed parent and ancestry, original checker and candidate outcomes, executable token and attribute equivalence except removed prose doc comments, LF, frozen manifest and ledger, 328/161, SSOT, dependencies, HCI registered source bindings, proof specification guard and formal source impact. Preserve all refusals, first errors, prior red and open content. Stop on digest mismatch.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/cockpit-guardrail.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/proof_spec_guard.rs",
+        "crates/cockpit-verification/src/gate_admission.rs",
+        "crates/cockpit-verification/src/gate_admission/rule.rs",
+        "crates/cockpit-verification/src/guardrail.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Renew verification-source-explanations-daaee546 #3 on this tree. Recheck gateAdmission on this tree with actual compiled rule and registered shared sources, every original positive and designated negative at the registered location and assertion. No spec, assumption or obligation changes.",
+      "evidence": [
+        "crates/cockpit-verification/tests/formal/gate_admission.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Run 53096881486 attempt 1 Intel job 164420765605 failed at guardrail/tests.rs:285 before the refusal assertion, DirectoryNotEmpty 66. Cause of remaining entry unknown. Test file only. Factor the existing Fixture::new through initial_tree for temporary directory init, src/a.rs and legacy manifest, leaving normal setup unchanged. In the rename and glob cases only, prepare their same special files plus original reviews/baseline.md before the first commit and accept the root as before. Require original mode/blob tree parity and root without parent, no intermediate .git deletion or re-init. No ignoring deletion errors, sleeps, invented approval, production change, or new trust. Retain all assertions and full guardrail regressions, including original refusal and both glob cases. Verify normal temporary fixture cleanup and actual Intel/ARM64 Mac independently.",
+      "evidence": [
+        "crates/cockpit-verification/src/guardrail/tests.rs",
+        "crates/cockpit-verification/src/guardrail.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify the same negative case still refuses the exact concrete I/O and exact Protocol fixture path with exit 1 at the unchanged production boundary.",
+      "evidence": [
+        "crates/cockpit-verification/tests/ssot_projection_boundary.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "amendment": {
+    "parent": "2c893abf4a08664b25cb3e2f98a9907eae525af0",
+    "predecessor": "joint-9939293-engineering"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "396c02aa07ca92ffaa4ebf995d960e3e826396376f92543e43c4e0c60bf1072d",
+    "report": "sha256:5145b5b729b70feda76f05e2ac8100f51e2f0787c4502146d365dc6d9a35c173"
+  }
+}

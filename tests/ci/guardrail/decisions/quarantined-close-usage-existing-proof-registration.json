@@ -1,0 +1,49 @@
+{
+  "id": "quarantined-close-usage-existing-proof-registration",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Actual parent 2c893abf4a08664b25cb3e2f98a9907eae525af0, formal baseline 4941bc76260c85b748c7460c10ec269f7bf4b501. Proceed only after final independent checker comparison on that exact parent confirms original 32 unrelated violations and 328 Gates. Genuine independently accepted prior amendment plan before any write; exact mode/blob preimage and postimage, only listed paths. Preserve all predecessor obligations verbatim, existing original source, authority, Gate and prePush requirements, no new Gate, retirement, scope correction, permissions, deadlines, baseline or historical Markdown dependency. Independently accept exact resulting content, do not claim prior preview native or release acceptance. Preserve original failures and list unobserved obligations. Move only the existing unique quarantinedCloseUsage registration declaration into existing intake_proofs so the existing proof registry reader observes it. Preserve declaration body, producer, tuple, consumer, imports, BOUND_FILES, IDs/stages, original existing activationPublicationPrefix proof and obligations. Only pub(super) visibility for the same existing consumption; no new public authority, proof, task, root, macro, production guard or inventory entry. Apply exact independently verified current.review.diff SHA256 08a48729f1567d954602d93f7480328bc8dd5cd3784481bcac4f549fee433629 to BOTH files atomically. Verify 211/759 existing inventory and unchanged original identities, existing affected original activation and quarantinedCloseUsage proof positive/negative stages in pinned environment, fmt, strict Clippy, dependency, SSOT, source policy, actual original checker role. No acceptance of usage product yet; usage original 946d7d7 evidence is old-tree only. Registry source budget warning may remain; no threshold change. Exact source bindings: tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs 100644 456e47593e9414d0f76d803dec08d95b1e1cd452 -> 100644 86daef62f0c84bb339202225bc1fe98b267ec251; tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs 100644 7e487837fea82c2bcc4f06e60916da1dd881c37d -> 100644 92a9931fbb2730fc355dd92b27d8cbd20c9ba25a.",
+  "paths": [
+    "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Move the unique value into the already authoritative registry without changing binding, ordering or physical duties.",
+      "evidence": [
+        "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Preserve the existing activationPublicationPrefix positive and designated negative on their existing registered source.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/activation_publication_prefix.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify canonical declaration ownership and actual existing proof registration without duplicate, lost proof, changed stage, or new authority.",
+      "evidence": [
+        "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "amendment": {
+    "parent": "2c893abf4a08664b25cb3e2f98a9907eae525af0",
+    "predecessor": "activation-prefix-existing-registry-path-4127f75"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "13f5bd799a2fa76314f198ba07984097d0b45d880cf43eaa9f5268f26b3f6c5b",
+    "report": "sha256:ec90a337cdb89b19cb563739494e37465734c230d3e2679a9b70f1c2f63aa815"
+  }
+}

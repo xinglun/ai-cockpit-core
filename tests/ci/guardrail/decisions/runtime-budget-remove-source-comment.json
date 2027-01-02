@@ -1,0 +1,73 @@
+{
+  "id": "runtime-budget-remove-source-comment",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Actual parent 2c893abf4a08664b25cb3e2f98a9907eae525af0, formal baseline 4941bc76260c85b748c7460c10ec269f7bf4b501. Proceed only after final independent checker comparison on that exact parent confirms original 32 unrelated violations and 328 Gates. Genuine independently accepted prior amendment plan before any write; exact mode/blob preimage and postimage, only listed paths. Preserve all predecessor obligations verbatim, existing original source, authority, Gate and prePush requirements, no new Gate, retirement, scope correction, permissions, deadlines, baseline or historical Markdown dependency. Independently accept exact resulting content, do not claim prior preview native or release acceptance. Preserve original failures and list unobserved obligations. Delete exactly the single obsolete module doc comment from the existing native Runtime budget handoff; no executable, import, call route, size threshold, timing, or authority change. Apply only the independently verified Runtime section of preview patch SHA256 79ace197c697d58a5e94ef27c5fb8a5819eee2b48a4be70ac368e580aa0daecb, section SHA256 1db768a7384efcfbdd7d8920799d28cc196cba65a92a56f1b4629d4bacff4b02. Run the existing Runtime budget and precheck ordinary regressions on actual fixed source, format, strict Clippy, dependency, SSOT and original first-party source policy; require exactly the specified one inherited comment removed without hiding remaining eight or old warnings. No product effect credit from removal alone. Exact source bindings: crates/cockpit-cli/src/repository_precheck/runtime_budget.rs 100644 13d5dc4094f4167f0050d095645213951b873952 -> 100644 4392f21b588be1f6996fd1951bdc626ca9720b5a.",
+  "paths": [
+    "crates/cockpit-cli/src/repository_precheck/runtime_budget.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "permit_type",
+      "reason": "Independently inspect the actual private holder, borrowed directory and original validation lifetime and identity before wiring. Preserve scope and existing ownership. Source anchors only until implemented.",
+      "evidence": [
+        "crates/cockpit-cli/src/repository_precheck/runtime_budget.rs",
+        "crates/cockpit-verification/src/documentation_budget.rs",
+        "crates/cockpit-verification/src/documentation_reader/scoped_read.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify both real source-stage reviews, actual custody and read-only callers, precise old and new modes/blobs, exact source carry and earlier receipt bindings, strict platform compilation and explicit fixed-tree Reader/Runtime correspondence.",
+      "evidence": [
+        "crates/cockpit-cli/src/repository_precheck.rs",
+        "crates/cockpit-verification/src/documentation_budget.rs",
+        "crates/cockpit-verification/src/documentation_reader.rs",
+        "crates/cockpit-cli/src/release_plan_resolution/cold_source.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Preserve original ordinary/native duties, exact actual read and budget/error precedence, path/identity evidence, unchanged cold path and target scope. Report each host and actual source independently. No current witness on the successor.",
+      "evidence": [
+        "crates/cockpit-verification/tests/runtime_budget_observations.rs",
+        "crates/cockpit-cli/tests/repository_precheck_native.rs",
+        "crates/cockpit-cli/tests/repository_precheck_dispatch.rs",
+        "crates/cockpit-cli/tests/repository_prechecks_regression.rs",
+        "crates/cockpit-verification/src/documentation_reader/scoped_read.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "On the bound result retain all five registered original roots, all positive and all designated negative stages and exact registered production inputs. Pure proofs do not witness OS identity.",
+      "evidence": [
+        "crates/cockpit-cli/tests/formal/parallel_candidate_impact_report.rs",
+        "crates/cockpit-verification/tests/formal/windows_repository_shard_receipt.rs",
+        "crates/cockpit-verification/tests/formal/release_version_route.rs",
+        "crates/cockpit-agent/tests/formal/outcome_host_io.rs",
+        "crates/cockpit-repository/tests/formal/logical_retirement_verification.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify actual before/after Rust source byte correspondence and unchanged existing Runtime behavior with original source policy and ordinary tests.",
+      "evidence": [
+        "crates/cockpit-cli/src/repository_precheck/runtime_budget.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "amendment": {
+    "parent": "2c893abf4a08664b25cb3e2f98a9907eae525af0",
+    "predecessor": "runtime-reader-joint-09294026"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "03eacfa48053cd04cfdb2aa756a55141f0c30a42b40a5f5cdd159fa27213edf8",
+    "report": "sha256:1a4289929e56f7ce7b8a8bedc5ab07138f53c2d31e9f50d179f565d08fd5ed19"
+  }
+}
