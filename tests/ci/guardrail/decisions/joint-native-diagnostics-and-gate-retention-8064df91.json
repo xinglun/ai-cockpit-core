@@ -36,13 +36,13 @@
   "contents": {
     "crates/cockpit-verification/src/guardrail.rs": "100644 e8b313944f51295888831c983e3fb9f20852cab9",
     "crates/cockpit-verification/src/guardrail/tests.rs": "100644 ffe1f37c55bf6ef698c0890957a118ce3e7864b1",
-    "tests/ci/configuration-reference-inventory.json": "100644 aec6b18b778db380910585c5740421cb145a1ad4"
+    "tests/ci/configuration-reference-inventory.json": "100644 f631fc41381d2a22af51615baeda217b120aead4"
   },
   "planRevision": "684d48d2cd0788f3a469b766712522504628a7ba",
   "acceptance": {
     "reviewer": "OpenAI Codex (independent AI content review)",
     "independentOfImplementer": true,
-    "contentDigest": "fc3a7a64729e4bdd6cb83701f1af09e10bd16e4bc25590a739b29478e08ddade",
-    "report": "tests/ci/guardrail/reviews/ordinary-composition-report-independent-content-cfdd50ac.md"
+    "contentDigest": "d45901db649c27105e541e5c824e0248c5a9c64f3f083fb9f0ac921a778c4b1b",
+    "report": "tests/ci/guardrail/reviews/profile-line-carried-content-independent-review-37331327.md"
   }
 }

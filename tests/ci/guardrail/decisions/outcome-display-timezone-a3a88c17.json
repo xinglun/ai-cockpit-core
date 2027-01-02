@@ -24,10 +24,10 @@
     "docs/reference/outcome-report.ja.md": "100644 70f0f06242b8bb4a4c720c41817a9e23e48ff601"
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI content review)",
     "independentOfImplementer": true,
-    "contentDigest": "f7967f30be7bdbac0c0c074c9aa4d32fdfdda892aa49a2c535944bad18368c24",
-    "report": "tests/ci/guardrail/reviews/profile-line-nine-rebind-independent-plan-dc468818.md"
+    "contentDigest": "a166366557c2b8b79ebd26f2d92107800456c5244058c813ae730c7fb81c89bd",
+    "report": "tests/ci/guardrail/reviews/profile-line-carried-content-independent-review-37331327.md"
   },
   "planRevision": "e3b1a835045d9c13ea5511c7573ec4f5eb0db402"
 }
