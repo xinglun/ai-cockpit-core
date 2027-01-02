@@ -70,6 +70,19 @@ fn all_three_references_must_use_the_version_command() {
         check(root, Some(&format!("docs/reference/{file} {expected}")));
         fs::write(path, REGIONS).unwrap();
     }
+
+    for file in DOCUMENTS {
+        let path = reference.join(file);
+        fs::remove_file(&path).unwrap();
+        check(
+            root,
+            Some(&format!(
+                "missing generated reference: docs/reference/{file}"
+            )),
+        );
+        fs::write(path, REGIONS).unwrap();
+    }
+    check(root, None);
 }
 
 #[test]
