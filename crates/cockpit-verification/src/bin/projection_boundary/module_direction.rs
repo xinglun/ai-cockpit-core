@@ -56,6 +56,12 @@ const CLOSEOUT_USE_CASE: &[&str] = &["closeout_use_case"];
 const CLOSEOUT_STORAGE: &[&str] = &["closeout_storage"];
 
 const PURE_BUSINESS: &[&str] = &["production pure business"];
+const PURE_BUSINESS_CRATES: &[&str] = &[
+    "cockpit-core",
+    "cockpit-protocol",
+    "cockpit-evidence",
+    "cockpit-knowledge",
+];
 
 fn pure_path_observes_files(name: &str) -> bool {
     matches!(
@@ -96,6 +102,8 @@ fn pure_effect_path(path: &[String]) -> bool {
     (match parts.next() {
         Some("std") => match parts.next() {
             Some("collections" | "fmt" | "num" | "str" | "string" | "vec") => false,
+            Some("convert") => !parts.eq(["identity"]),
+            Some("slice") => !parts.eq(["from_ref"]),
             Some("path") => !matches!(
                 parts.next(),
                 Some(
@@ -425,7 +433,7 @@ pub(super) fn validate(repo: &Path) -> Result<(), String> {
         &[],
         Some(repo),
     )?;
-    for krate in ["cockpit-core", "cockpit-protocol"] {
+    for krate in PURE_BUSINESS_CRATES {
         check_directory(
             &repo.join("crates").join(krate).join("src"),
             PURE_BUSINESS,
@@ -1095,6 +1103,9 @@ impl<'ast> Visit<'ast> for Check<'_> {
     }
 
     fn visit_item_use(&mut self, item: &'ast ItemUse) {
+        if self.boundary == PURE_BUSINESS && scoped_read_test_only(&item.attrs) {
+            return;
+        }
         self.import(&item.tree, &mut Vec::new());
     }
 
@@ -1300,6 +1311,10 @@ mod tests {
         let source = r#"
             use std::{collections::BTreeSet, path::PathBuf};
             fn path_value() -> PathBuf { PathBuf::from("value").join("name") }
+            fn borrowed(value: &String) -> &[String] {
+                std::slice::from_ref(std::convert::identity(value))
+            }
+            #[cfg(test)] use std::sync::{Mutex, atomic::AtomicUsize};
             macro_rules! values { () => { vec![1, 2] } }
             #[cfg(test)] mod tests { use std::fs; }
         "#;
@@ -1308,6 +1323,9 @@ mod tests {
             "use std::fs;",
             "use std::process;",
             "use std::env;",
+            "use std::sync::Mutex;",
+            "use std::convert::*;",
+            "use std::slice::*;",
             "use cap_std::fs::Dir;",
             "fn observe(path: std::path::PathBuf) { let _ = path.exists(); }",
         ] {
@@ -2163,6 +2181,10 @@ mod hardened_tests {
             "crates/cockpit-protocol/src/lib.rs",
         ] {
             assert!(impact.iter().any(|value| value == path), "{path}");
+        }
+        for krate in PURE_BUSINESS_CRATES {
+            let path = format!("crates/{krate}/src/**");
+            assert!(impact.iter().any(|value| value == &path), "{path}");
         }
         for (krate, module, _) in HARDENED_MODULES {
             for suffix in [".rs", "/**"] {
