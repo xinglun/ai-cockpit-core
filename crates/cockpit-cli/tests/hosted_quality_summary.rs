@@ -156,6 +156,8 @@ fn adapter() -> (tempfile::TempDir, std::path::PathBuf) {
 fn actual_summary_paths_preserve_red_unknown_and_unstarted_phases() {
     let (temp, executable) = adapter();
     let sha = "a".repeat(40);
+    let unconfirmed_sha = "b".repeat(40);
+    let workflow_candidate = format!("Workflow candidate: `{sha}`; tested revision not confirmed.");
     let withheld = "fixture raw diagnostic not for publication";
     for (index, (mode, statuses, expected, excluded)) in [
         (
@@ -181,6 +183,25 @@ fn actual_summary_paths_preserve_red_unknown_and_unstarted_phases() {
             ],
             vec!["environment prerequisite", "unobserved; execution unknown"],
             vec![withheld, "Bound tested candidate"],
+        ),
+        (
+            "quality-summary",
+            vec![
+                ("QUALITY_TOOLS_OUTCOME", "success"),
+                ("QUALITY_BINDING_OUTCOME", "skipped"),
+                ("QUALITY_TESTED_REVISION", unconfirmed_sha.as_str()),
+            ],
+            vec![
+                workflow_candidate.as_str(),
+                "No confirmed failure in the tracked phases; completion is not established.",
+                "repository gates: unobserved; execution unknown",
+            ],
+            vec![
+                unconfirmed_sha.as_str(),
+                "Bound tested candidate",
+                "All tracked phases succeeded",
+                "RED:",
+            ],
         ),
         (
             "mac-quality-summary",
