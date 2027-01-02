@@ -34,5 +34,11 @@
     "tests/ci/repository_gate_manifest.json": "100644 e82a9a982e7bd123f5152a778b8521fe2b4977d0",
     "crates/cockpit-cli/src/workspace_package_runner.rs": "100644 0a46f12eac5399a5c2b25f97dd53ca62ed0fecc2",
     "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs": "100644 7faee4bea5411120908f7a2eca4b8fbab8b9bcaa"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "c3eb2bd63cad80e474beb215c6478ee87e746d66a5b325e97790f15efc4033e8",
+    "report": "tests/ci/guardrail/reviews/pure-business-observed-targets-independent-plan-6e2810ce.md"
   }
 }
