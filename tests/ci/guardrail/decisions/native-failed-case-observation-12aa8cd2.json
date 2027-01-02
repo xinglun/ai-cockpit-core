@@ -1,0 +1,17 @@
+{
+  "id": "native-failed-case-observation-12aa8cd2",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective at de7a4902421652ddbe9b331cc1a2bb0a5d2e842c tree a6bcc8b48ba4dc0cfe001e799ca126a0d76df3f6, before first target write d491efb54ff3033e49578e8b7350bb4e041f3e80. The formal preimage is cacfacbc94a42612a5cb4fdfb04561a81048f189. After independent prior acceptance carry the original reviewed source order and receipts to 12aa8cd25e654d1e512e892e6b2908beda7ad78a tree 71abee9ca7eb710a6f693749eb1b8854f3e1c9e6. Rebind displaced plans according to their original order and shape; retain exact association of prior runs. On carried preimage 7faee4bea5411120908f7a2eca4b8fbab8b9bcaa apply only overlay SHA-256 b72f2919a8940796c65469f847ab8471c87d3e7349e7bac4dd25718d0f457f15, postimage 345b3a051c4b0a0818d0b34d1be00370f819a3da. Reuse existing failure projection for a single ordinary Cargo target only with completed exit 101, one full unique libtest terminal, matching failed names and consistent counts. Truncated, duplicate, conflicting, missing or multiple failures stay unknown. Uniquely observed cases without position keep only the name. Keep verified panic positions within original numeric bounds. Keep cargo run at Gate-level, preserve exact-case and workspace branches, sanitized report boundaries, assertions, timeouts, authority and selections. On the final fixed tree run ordinary synthetic completeness, truncation, duplicate and no-position cases, the existing observation tests, fmt, strict Clippy, full dependency direction, SSOT and inventory. Historical Linux failures stay open. Do not dispatch hosted CI.",
+  "paths": [
+    "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify the exact existing diagnostic observer and its conservative sanitized attribution, preserving failed and unknown states.",
+      "evidence": [
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs"
+      ]
+    }
+  ]
+}
