@@ -33,11 +33,5 @@
     "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs": "100644 bdd1f618879c888a05e2f77cefebb9fd31e84850",
     "tests/ci/repository_gate_manifest.json": "100644 e82a9a982e7bd123f5152a778b8521fe2b4977d0"
   },
-  "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI scoped content review)",
-    "independentOfImplementer": true,
-    "contentDigest": "23d4bf7003a04c76bef5fb53db1c87bba35a7f733c38abdac28b05ba9d4237e2",
-    "report": "tests/ci/guardrail/reviews/pure-business-independent-content-2fb2dc2a.md"
-  },
-  "planRevision": "883e58d24dc966ab0b01a0d9b8292f2cd66ac733"
+  "planRevision": "de7a4902421652ddbe9b331cc1a2bb0a5d2e842c"
 }
