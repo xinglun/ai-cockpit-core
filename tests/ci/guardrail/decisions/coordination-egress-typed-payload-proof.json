@@ -1,0 +1,52 @@
+{
+  "id": "coordination-egress-typed-payload-proof",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective first write on actual independently accepted develop de86dfd54406c22b28e646715c9ea3dd414bbde7 treeefabbeb620ec9a30447d93059ebb0a66779287bb (stable checker old28\u219227 only held-attempt source, and identical328 Gate retention). Sole regular root preimage100644 f7d85dbae8a09e53f1d1f453be2942c7444f3b65 at formal baseline and actual parent, no preceding source touches. Exact original contribution3904dd75d8ca317f6d229f5d9ecf98dbb5b27986 postimage100644 63f875a8646b0e71403c87bfa577c0ec406fcb42. Independent earlier review notes from old plan 687191496b48e9539e375fa7deec01ad996b57aaf6ab9f06ca868d7dafdb4c05 are design evidence only. Real shared coordination_mutation_response producer uses preserve_coordination_result on separate typed operands (actual result and successful projection are both serde_json::Value, diagnostic is String); existing proof is only u64 types, the generic proof covers separate R/P/E without asserting distinct production types, so append generic pure-result lossless reconstruction and optional success vs error proof, not evidence of production optional path reachability, JSON wire or IO. Original three obligation kinds/reasons kept exact, current actual six unchanged inputs plus two lib sources independently re-inspected for actual same caller and macro. Original positive and exact designated negative cfg/symbol/assertion preserved, run whole root one positive and one negative; no production/spec weakening, shared inputs and registry unchanged. Original ordinary CLI/MCP coordination readback test target and exact four names retain actual isolated production store/result/diagnostic and projection reads, separate physical/native duty not replaced by this mathematical proof. No Gate or permission change; no imported historical acceptance. Rebinding to latest actual develop after isolated prospective/source proof 14c37ed/923a462; no local receipt or old fixed-tree result transferred. This single root remains independent and planned before any new source, and C05 companion proof is separately planned; both re-run on actual new combined fixed tree, original actual physical duties remain pending.",
+  "paths": [
+    "crates/cockpit-repository/tests/formal/coordination_egress.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "verus_proof",
+      "reason": "Run full crates/cockpit-repository/tests/formal/coordination_egress.rs including coordination_egress::committed_result_survives_projection_failure, new obligations, original exact negative coordination_egress::projection_failure_replaces_committed_receipt and all 0 additional negatives on pinned verifier. Reject unrelated failures.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/coordination_egress.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Check the existing macros, typed operands, source correspondence and reachability independently. All shared inputs remain read only. No claim of production equivalence from abstract payloads.",
+      "evidence": [
+        "crates/cockpit-repository/src/collaboration.rs",
+        "crates/cockpit-repository/src/coordination_egress.rs",
+        "crates/cockpit-repository/src/coordination_egress_rule.rs",
+        "crates/cockpit-repository/src/lib.rs",
+        "crates/cockpit-repository/src/coordination_store.rs",
+        "crates/cockpit-cli/src/dispatch/collaboration.rs",
+        "crates/cockpit-cli/tests/collaboration_cli.rs",
+        "crates/cockpit-mcp/src/lib.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Retain original tests and physical duties for c08-egress-payload including all original registered inputs and production reader tests. No substitutions.",
+      "evidence": [
+        "crates/cockpit-cli/tests/collaboration_cli.rs",
+        "crates/cockpit-mcp/tests/collaboration_rpc.rs",
+        "crates/cockpit-repository/src/coordination_egress.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "350261bc1976cf85d4b9d476399813e3c7497e0ec026e883f6aeef913f7e96f9",
+    "report": "sha256:57100ef10837d79623b88e1737c1c62d17ae10776f985b20f1f68831f5577977"
+  }
+}

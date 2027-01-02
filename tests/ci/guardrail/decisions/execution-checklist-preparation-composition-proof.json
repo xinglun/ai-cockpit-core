@@ -1,0 +1,49 @@
+{
+  "id": "execution-checklist-preparation-composition-proof",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective first write on actual independently accepted develop parent de86dfd54406c22b28e646715c9ea3dd414bbde7 tree efabbeb620ec9a30447d93059ebb0a66779287bb. Sole exact regular source preimage 100644 cccd80fb20e1455400da7a82dc1fa81fafd7a9af is identical to formal baseline 4941bc76260c85b748c7460c10ec269f7bf4b501 and zero full-history path touches before the actual new parent. Exact source-only contribution from historical b62ef4174e04de029c4303a32791cbe50a028c19: target 100644 792219f33bc6864984dc14208bc924500d66aee3. Prior isolated c05-catalog-projection old independent plan content digest 49fa1108f1bc2af5de21c55f256a50306489cf0d11f04f42703cfbcd3e89668b is design evidence only, not imported acceptance. Preserve all three original obligation kinds/reasons with direct current source and registered proof evidence. Existing production uses the actual shared missing_manifest_unavailable_from_catalog and preparation_has_relevant_checks macros, and gate_preparation_disposition after observe_gate_preparation; existing core expectation fallback uses unwrap_or(true). New append-only proof composes these exact rules and proves advisory reason, no trusted checks for missing catalog, applicable/no-applicability cases and independent successful reread payload, including concrete reachable cases. Does not prove real Git/FS reads, catalog correctness, actual CLI/MCP recovery, actual platform or physical observation. Root old bytes and every previous specification/assertion/cfg remain unchanged. No production code, proof registry, Gate, required test, permission, threshold or baseline change. Verify four actual unchanged producer objects {\"crates/cockpit-cli/tests/preflight.rs\":\"878b9e4f542938673c2b02780ed2face78a3aec6\",\"crates/cockpit-repository/src/execution_checklist.rs\":\"d6d0c37140d07d6e90f9e9962176d02006772d5e\",\"crates/cockpit-repository/src/execution_checklist_preparation_rule.rs\":\"2a2aee9957e4a0eac5e02aa25eaf54a3fef80d7b\",\"crates/cockpit-repository/src/execution_checklist_gate_preparation.rs\":\"e8ce3525f9f3ade73bb8d406978a7ddcd61748e6\"}. Existing executionChecklistPreparation positive plus original two designated negative phases (negative, negativeMissingManifestRegression) on actual new fixed tree; maintain original assertion names and exact source custody. Existing normal ordinary CLI/MCP invalid-manifest recovery and same-head effective scope amendments under original ci_hci_execution_checklist_preparation remain pending unless actually executed on fixed tree; no prior native or physical receipt transferred. Independent final actual content review required. Do not dispatch hosted CI. This is actual rebinding to newly fast-forwarded develop after separately validated proof-only C05 source candidate 2ad1ef9/8589932. The old local proof result/receipt is preserved evidence only; new parent source and real registry inputs unchanged and actual new fixed-tree all original phases independently reverified before new content receipt. No CLI/MCP physical transfer.",
+  "paths": [
+    "crates/cockpit-repository/tests/formal/execution_checklist_preparation.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "verus_proof",
+      "reason": "Run the entire crates/cockpit-repository/tests/formal/execution_checklist_preparation.rs including execution_checklist_preparation::project, the new propositions, the original exact negative execution_checklist_preparation::unavailable_manifest_may_project_a_check and all 1 additional negative phases on the pinned verifier. No resource or setup errors count.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/execution_checklist_preparation.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Recheck observe_gate_preparation and project_gate_preparation and the original shared macros. Retain the CLI and MCP invalid-manifest recovery and effective scope amendment checks including their true repository observations. Check actual selected proofs, dependencies, reachability and source correspondence independently.",
+      "evidence": [
+        "crates/cockpit-cli/tests/preflight.rs",
+        "crates/cockpit-repository/src/execution_checklist.rs",
+        "crates/cockpit-repository/src/execution_checklist_preparation_rule.rs",
+        "crates/cockpit-repository/src/execution_checklist_gate_preparation.rs",
+        "crates/cockpit-cli/tests/committed_scope_admission.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Preserve all existing checks and original physical coverage for ci_hci_execution_checklist_preparation. Mathematical observations do not replace any real evidence.",
+      "evidence": [
+        "crates/cockpit-cli/tests/committed_scope_admission.rs",
+        "crates/cockpit-cli/tests/preflight.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "b36a15447554221a238d1cb3aad0d4a50276b77f2e3eebebe472c8aaa5425a24",
+    "report": "sha256:57100ef10837d79623b88e1737c1c62d17ae10776f985b20f1f68831f5577977"
+  }
+}
