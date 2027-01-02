@@ -83,6 +83,23 @@ A release also refuses every gate that has not been migrated. The report binds
 the commit, its tree, the gate manifest, the formal specifications and the
 pinned toolchain, and the formal job records its digest.
 
+Run `cockpit-guardrail plan-digest <decision.json>` to identify the plan under
+review. The digest covers the decision except its acceptance. Prior review fixes the ID, baseline, requirement, paths, obligation
+kinds, gate IDs, retirements and scope corrections. Evidence and gate digests can follow. Root and docs Markdown
+and guardrail records (baseline, decisions and reviews) count as source if
+compiled in or targeted by a source symlink. The ledger always counts.
+`RuleWithdrawn` dispenses with a successor proof only if no source file is added.
+
+Each successor baseline must name its predecessor and pass verification against it.
+The migration ledger must list each frozen gate exactly once and reject unknown IDs.
+For each new gate, both the command selection and the obligation ID must be unique.
+Admission requires independent acceptance and no existing witness for the same
+physical fact or trusted structure. Unchanged admitted gates retain admission. A reviewed scope
+correction to a frozen gate changes only `impactInputs` and drops only patterns
+matching nothing. Retire frozen gates once their replacements are accepted. Do not reverse that acceptance. At retirement, a new admitted
+gate or one covering the original command selection must carry physical or
+trusted structure checks. Proofs or type boundaries carry logic and routing.
+
 Verus runs each registered positive phase and every negative configuration; a
 counterexample is accepted only when it produces the intended assertion at the
 exact source location.
