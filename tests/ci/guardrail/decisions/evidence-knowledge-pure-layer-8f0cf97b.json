@@ -24,9 +24,10 @@
     "tests/ci/repository_gate_manifest.json": "100644 2c500e755239023e307b96f7fcea75c4f531f4c0"
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "1da325a9d3b9532e5d6ea0d861a1f8fd82cc03b970944bf8348fd74d92b4ae1f",
-    "report": "tests/ci/guardrail/reviews/evidence-knowledge-pure-layer-independent-plan-2c336fba.md"
-  }
+    "contentDigest": "0a4d814407e8b43a9147e6f52b95658ba0d7319807a56681d83c64fe939f9e38",
+    "report": "tests/ci/guardrail/reviews/evidence-knowledge-independent-content-ac4d9108.md"
+  },
+  "planRevision": "f357ea1cd80f347c662669ce95b2674f9bdb003e"
 }
