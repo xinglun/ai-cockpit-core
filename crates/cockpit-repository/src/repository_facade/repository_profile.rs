@@ -21,6 +21,7 @@ const PROFILE_METADATA_BUDGET: std::time::Duration = std::time::Duration::from_s
 const PROFILE_DIRECTORY_DEPTH_LIMIT: usize = 64;
 
 struct ProfileInputs {
+    pinned: legacy_closeout_source::PinnedRoot,
     paths: BTreeSet<String>,
     changed_paths: BTreeSet<String>,
     cache_key: Digest,
@@ -92,6 +93,7 @@ impl ProfileInputs {
         ))
         .map_err(|error| profile_inventory_error(root, error))?;
         Ok(Self {
+            pinned,
             paths,
             changed_paths: inventory.changed_paths,
             cache_key,
@@ -268,20 +270,35 @@ pub fn observe(
     root: &Path,
     snapshot: &RepositorySnapshot,
 ) -> Result<RepositoryObservation, ObserverError> {
+    observe_with_profile_root(root, snapshot).map(|(observation, _)| observation)
+}
+
+pub(super) fn observe_with_profile_root(
+    root: &Path,
+    snapshot: &RepositorySnapshot,
+) -> Result<(RepositoryObservation, legacy_closeout_source::PinnedRoot), ObserverError> {
     let root = profile_root(root)?;
     require_snapshot_root(&root, snapshot)?;
-    observe_project_profile(&root).map(|(_, observation, _)| observation)
+    let (_, observation, inputs) = observe_project_profile_inputs(&root)?;
+    Ok((observation, inputs.pinned))
 }
 
 pub fn observe_project_profile(
     path: &Path,
 ) -> Result<(PathBuf, RepositoryObservation, BTreeSet<String>), ObserverError> {
+    let (root, observation, inputs) = observe_project_profile_inputs(path)?;
+    Ok((root, observation, inputs.changed_paths))
+}
+
+fn observe_project_profile_inputs(
+    path: &Path,
+) -> Result<(PathBuf, RepositoryObservation, ProfileInputs), ObserverError> {
     let git = discover_profile_git(path)?;
     let root = profile_root(git.root())?;
     let inputs = ProfileInputs::read(&git, &root)?;
     let observation =
         read_reusable_profile(&root, &inputs).unwrap_or_else(|| project_observation(&inputs));
-    Ok((root, observation, inputs.changed_paths))
+    Ok((root, observation, inputs))
 }
 
 pub fn observe_attached_profile(root: &Path) -> Result<Option<AttachedProfile>, ObserverError> {

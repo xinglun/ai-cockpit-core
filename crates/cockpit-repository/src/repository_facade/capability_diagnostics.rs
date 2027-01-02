@@ -28,16 +28,14 @@ fn capability_truth_registry_internal(
         path: root.clone(),
         message: error.to_string(),
     })?;
-    let observation = observe(&root, &snapshot)?;
+    let (observation, pinned) =
+        super::repository_profile::observe_with_profile_root(&root, &snapshot)?;
     let profile_path = root.join(".ai/project.json");
-    let profile_is_regular = fs::symlink_metadata(&profile_path)
-        .ok()
-        .is_some_and(|metadata| metadata.file_type().is_file());
+    let profile_bytes = legacy_closeout_source::read_profile_artifact(&pinned, "project.json");
     let expected_repository_id = repository_id(&root).to_string();
-    let (profile, profile_unknown) = if !profile_is_regular {
-        (None, Some("project_profile_missing".to_string()))
-    } else {
-        match read_json(&profile_path)
+    let (profile, profile_unknown) = match profile_bytes {
+        Ok(None) => (None, Some("project_profile_missing".to_string())),
+        Ok(Some(bytes)) => match parse_governance_json(&profile_path, &bytes)
             .ok()
             .and_then(|value| serde_json::from_value::<AttachedProfile>(value).ok())
         {
@@ -46,7 +44,8 @@ fn capability_truth_registry_internal(
             }
             Some(_) => (None, Some("project_profile_repository_mismatch".into())),
             None => (None, Some("project_profile_invalid".into())),
-        }
+        },
+        Err(_) => (None, Some("project_profile_invalid".into())),
     };
     let snapshot_ref = snapshot_digest(&snapshot)?.to_string();
     let mut capabilities = Vec::new();
@@ -124,30 +123,28 @@ fn capability_truth_registry_internal(
         .map(|value| value.runtime_digest.clone())
         .unwrap_or_else(|| unknown_runtime_digest.clone());
     let interface_path = root.join(".ai/agent-interface.json");
-    let interface_is_regular = fs::symlink_metadata(&interface_path)
-        .ok()
-        .is_some_and(|metadata| metadata.file_type().is_file());
-    let (interface_valid, interface_unknown) = if !interface_is_regular {
-        (false, Some("agent_interface_missing".to_string()))
-    } else {
-        match read_json(&interface_path)
-            .ok()
-            .and_then(|value| serde_json::from_value::<AgentInterfaceManifest>(value).ok())
-        {
-            Some(manifest) if manifest.repository_id != expected_repository_id => {
-                (false, Some("agent_interface_repository_mismatch".into()))
-            }
-            Some(manifest)
-                if manifest.protocol_version != cockpit_protocol::PROTOCOL_VERSION
-                    || manifest.root_binding.binding_type != "manifest-parent"
-                    || !manifest.interfaces.cli.available =>
+    let (interface_valid, interface_unknown) =
+        match legacy_closeout_source::read_profile_artifact(&pinned, "agent-interface.json") {
+            Ok(None) => (false, Some("agent_interface_missing".to_string())),
+            Ok(Some(bytes)) => match parse_governance_json(&interface_path, &bytes)
+                .ok()
+                .and_then(|value| serde_json::from_value::<AgentInterfaceManifest>(value).ok())
             {
-                (false, Some("agent_interface_invalid".into()))
-            }
-            Some(_) => (true, None),
-            None => (false, Some("agent_interface_invalid".into())),
-        }
-    };
+                Some(manifest) if manifest.repository_id != expected_repository_id => {
+                    (false, Some("agent_interface_repository_mismatch".into()))
+                }
+                Some(manifest)
+                    if manifest.protocol_version != cockpit_protocol::PROTOCOL_VERSION
+                        || manifest.root_binding.binding_type != "manifest-parent"
+                        || !manifest.interfaces.cli.available =>
+                {
+                    (false, Some("agent_interface_invalid".into()))
+                }
+                Some(_) => (true, None),
+                None => (false, Some("agent_interface_invalid".into())),
+            },
+            Err(_) => (false, Some("agent_interface_invalid".into())),
+        };
     let state = if runtime.is_some() && interface_valid {
         AdopterCapabilityState::RepositoryBound
     } else {

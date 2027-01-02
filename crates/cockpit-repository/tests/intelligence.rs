@@ -370,6 +370,22 @@ fn capability_and_diagnosis_are_snapshot_bound_and_parallel_check_fails_closed()
 }
 
 #[test]
+fn capability_report_preserves_missing_profile_and_interface() {
+    let directory = repository();
+    let registry = capability_truth_registry(directory.path()).expect("ordinary registry");
+    assert!(
+        registry
+            .unknowns
+            .contains(&"project_profile_missing".into())
+    );
+    assert!(
+        registry
+            .unknowns
+            .contains(&"agent_interface_missing".into())
+    );
+}
+
+#[test]
 fn adopter_capability_manifest_binds_runtime_truth_and_exclusions() {
     let directory = repository();
     cockpit_repository::attach(directory.path()).expect("attach");

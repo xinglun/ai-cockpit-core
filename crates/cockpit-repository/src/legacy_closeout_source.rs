@@ -2113,6 +2113,50 @@ pub(super) fn enter_recovery_query(
 #[cfg(test)]
 mod query_budget_tests {
     use super::*;
+
+    #[test]
+    fn held_profile_artifacts_keep_existing_query_accounting() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        fs::create_dir(root.join(".ai")).unwrap();
+        let observed = PinnedRoot::open(&root).unwrap();
+        let _query = QuerySession::start();
+        let _visit = QueryVisit::enter(&root, "WI-PROFILE", "profile").unwrap();
+
+        assert!(
+            read_profile_artifact(&observed, "project.json")
+                .unwrap()
+                .is_none()
+        );
+        fs::write(root.join(".ai/project.json"), b"{}").unwrap();
+        fs::write(root.join(".ai/agent-interface.json"), b"[]").unwrap();
+
+        assert_eq!(
+            read_profile_artifact(&observed, "project.json")
+                .unwrap()
+                .unwrap(),
+            b"{}"
+        );
+        assert_eq!(
+            read_profile_artifact(&observed, "agent-interface.json")
+                .unwrap()
+                .unwrap(),
+            b"[]"
+        );
+        QUERY_BUDGET.with(|state| {
+            let state = state.borrow();
+            let budget = state.as_ref().unwrap();
+            assert_eq!(budget.read_calls, 2);
+            assert_eq!(budget.read_bytes, 4);
+            assert_eq!(budget.directories.len(), 1);
+            assert!(budget.observed.contains_key(&root.join(".ai/project.json")));
+            assert!(
+                budget
+                    .observed
+                    .contains_key(&root.join(".ai/agent-interface.json"))
+            );
+        });
+    }
     #[test]
     fn review_regression_ascii_case_alias_remains_a_canonical_obligation() {
         let owner = tempfile::tempdir().unwrap();
@@ -2389,6 +2433,53 @@ pub(super) fn read_under_query(path: &Path) -> Option<std::io::Result<Vec<u8>>> 
         None
     }
 }
+pub(super) fn read_profile_artifact(
+    observed: &PinnedRoot,
+    name: &str,
+) -> Result<Option<Vec<u8>>, ObserverError> {
+    let root = &observed.path;
+    if !matches!(name, "project.json" | "agent-interface.json") {
+        return Err(error(root, "path_invalid"));
+    }
+    let relative = format!(".ai/{name}");
+    let display = root.join(&relative);
+    observed.require_current()?;
+    let query = query_path(&display);
+    let directory = if let Some((query_root, _)) = &query {
+        QUERY_BUDGET.with(|state| {
+            let state = state.borrow();
+            let registered = state
+                .as_ref()
+                .and_then(|budget| budget.roots.get(query_root))
+                .ok_or_else(|| error(root, "query_root_unbound"))?;
+            if query_root != root || registered.identity != observed.identity {
+                return Err(error(root, "root_identity_changed"));
+            }
+            registered.require_current()?;
+            registered.directory()
+        })?
+    } else if unbound_governance_path(&display) {
+        return Err(error(root, "query_root_unbound"));
+    } else {
+        observed.directory()?
+    };
+
+    let present = directory
+        .symlink_metadata(&relative)
+        .ok()
+        .is_some_and(|metadata| metadata.file_type().is_file());
+    let bytes = if !present {
+        None
+    } else if let Some((query_root, query_relative)) = query {
+        Some(safe_read(&query_root, &query_relative, MAX_BYTES)?)
+    } else {
+        let ai = open_cap_directory_nofollow_strict(&directory, ".ai", &root.join(".ai"))?;
+        Some(read_regular_cap_bounded(&ai, name, &display, u64::MAX)?)
+    };
+    observed.require_current()?;
+    Ok(bytes)
+}
+
 fn unbound_governance_path(path: &Path) -> bool {
     let _ = path;
     QUERY_BUDGET.with(|state| state.borrow().is_some())
