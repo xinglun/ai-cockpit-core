@@ -198,6 +198,30 @@ pub struct Decision {
 struct ForwardAmendment {
     parent: String,
     predecessor: String,
+    #[serde(default, skip_serializing_if = "SourceOrigin::is_accepted")]
+    origin: SourceOrigin,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum SourceOrigin {
+    #[default]
+    Accepted,
+    PlannedPending {
+        plan_revision: String,
+        preimages: BTreeMap<String, String>,
+    },
+}
+
+impl SourceOrigin {
+    fn is_accepted(&self) -> bool {
+        matches!(self, Self::Accepted)
+    }
 }
 
 impl Decision {
@@ -563,6 +587,61 @@ fn is_pure_rule(path: &str) -> bool {
 }
 
 fn planned_first(git: &Git<'_>, base: (&str, &Tree), head: &str, decision: &Decision) -> bool {
+    planned_first_at_depth(git, base, head, decision, 0)
+}
+
+fn planned_first_at_depth(
+    git: &Git<'_>,
+    base: (&str, &Tree),
+    head: &str,
+    decision: &Decision,
+    depth: usize,
+) -> bool {
+    validated_plan(git, base, head, head, decision, depth).is_some()
+}
+
+enum ValidatedPlan {
+    Original,
+    Transition(String),
+}
+
+fn validated_plan(
+    git: &Git<'_>,
+    base: (&str, &Tree),
+    head: &str,
+    audit_head: &str,
+    decision: &Decision,
+    depth: usize,
+) -> Option<ValidatedPlan> {
+    if depth >= MAX_CHAIN {
+        return None;
+    }
+    let planned = if let Some(amendment) = &decision.amendment {
+        ValidatedPlan::Transition(accepted_record_snapshot(
+            git,
+            head,
+            audit_head,
+            decision,
+            &amendment.parent,
+        )?)
+    } else {
+        ValidatedPlan::Original
+    };
+    let snapshot = match &planned {
+        ValidatedPlan::Original => head,
+        ValidatedPlan::Transition(receipt) => receipt,
+    };
+    planned_first_at_snapshot(git, base, snapshot, audit_head, decision, depth).then_some(planned)
+}
+
+fn planned_first_at_snapshot(
+    git: &Git<'_>,
+    base: (&str, &Tree),
+    head: &str,
+    audit_head: &str,
+    decision: &Decision,
+    depth: usize,
+) -> bool {
     let Some(revision) = decision.plan_revision.as_deref() else {
         return false;
     };
@@ -609,7 +688,15 @@ fn planned_first(git: &Git<'_>, base: (&str, &Tree), head: &str, decision: &Deci
         return false;
     };
     if let Some(amendment) = &decision.amendment {
-        return forward_planned_first(git, base, head, revision, &then, decision, amendment);
+        return forward_planned_first(
+            git,
+            base,
+            (head, revision, audit_head),
+            &then,
+            decision,
+            amendment,
+            depth,
+        );
     }
     if decision
         .paths
@@ -644,13 +731,14 @@ fn regular_mode(entry: &str) -> Option<&str> {
     (matches!(mode, "100644" | "100755") && full_revision(object)).then_some(mode)
 }
 
-fn amendment_history_kept(
+fn transition_history_kept(
     git: &Git<'_>,
     parent: &str,
     head: &str,
     revision: &str,
     paths: &[String],
-    record: &str,
+    immutable_record: Option<&str>,
+    receipt_transition: Option<&str>,
 ) -> bool {
     let range = format!("{parent}..{head}");
     let since = format!("{revision}..{head}");
@@ -662,6 +750,9 @@ fn amendment_history_kept(
     };
     let after: BTreeSet<&str> = after.lines().collect();
     for commit in commits.lines() {
+        if immutable_record.is_none() && after.contains(commit) {
+            continue;
+        }
         let mut args = vec![
             "--literal-pathspecs",
             "diff-tree",
@@ -674,8 +765,8 @@ fn amendment_history_kept(
             "-z",
             commit,
             "--",
-            record,
         ];
+        args.extend(immutable_record);
         args.extend(paths.iter().map(String::as_str));
         let Ok(changes) = git(&args) else {
             return false;
@@ -684,15 +775,23 @@ fn amendment_history_kept(
             .split(|byte| *byte == 0)
             .filter(|path| !path.is_empty())
         {
-            if changed == record.as_bytes()
-                || !after.contains(commit)
-                || !paths.iter().any(|path| path.as_bytes() == changed)
-            {
+            if immutable_record.is_some_and(|record| changed == record.as_bytes()) {
+                if receipt_transition == Some(commit) {
+                    continue;
+                }
+                return false;
+            }
+            if !after.contains(commit) || !paths.iter().any(|path| path.as_bytes() == changed) {
                 return false;
             }
         }
     }
     true
+}
+
+fn source_untouched(git: &Git<'_>, receipt: &str, head: &str, paths: &[String]) -> bool {
+    git(&["merge-base", "--is-ancestor", receipt, head]).is_ok()
+        && transition_history_kept(git, receipt, head, head, paths, None, None)
 }
 
 fn canonical_decision<'a>(
@@ -712,6 +811,107 @@ fn canonical_decision<'a>(
     (path == &record && matching.next().is_none()).then_some(decision)
 }
 
+fn exact_tree_object(git: &Git<'_>, revision: &str, path: &str) -> Result<Option<String>, String> {
+    let bytes = git(&[
+        "--literal-pathspecs",
+        "ls-tree",
+        "-z",
+        "--full-tree",
+        revision,
+        "--",
+        path,
+    ])?;
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let entry = std::str::from_utf8(&bytes).map_err(|_| "invalid tree entry")?;
+    let (meta, name) = entry
+        .strip_suffix('\0')
+        .and_then(|entry| entry.split_once('\t'))
+        .ok_or("invalid tree entry")?;
+    let mut fields = meta.split(' ');
+    let (Some(mode), Some(kind), Some(object), None) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return Err("invalid tree entry".into());
+    };
+    if name != path || kind != "blob" || !full_revision(object) {
+        return Err("invalid tree object".into());
+    }
+    Ok(Some(format!("{mode} {object}")))
+}
+
+fn accepted_record_snapshot(
+    git: &Git<'_>,
+    head: &str,
+    audit_head: &str,
+    decision: &Decision,
+    before: &str,
+) -> Option<String> {
+    let revision = decision.plan_revision.as_deref()?;
+    if !full_revision(revision)
+        || !full_revision(before)
+        || !decision_id(&decision.id)
+        || !decision.accepted().ok()?
+        || git(&["merge-base", "--is-ancestor", before, head]).is_err()
+        || git(&["merge-base", "--is-ancestor", revision, head]).is_err()
+        || git(&["merge-base", "--is-ancestor", head, audit_head]).is_err()
+    {
+        return None;
+    }
+    let record = format!("{DECISIONS}{}.json", decision.id);
+    let tree = tree_of(git, audit_head).ok()?;
+    let records = all_decisions(git, audit_head).ok()?;
+    let canonical = canonical_decision(&records, &tree, &decision.id)?;
+    let predecessor = if let Some(amendment) = &decision.amendment {
+        if !decision_id(&amendment.predecessor) {
+            return None;
+        }
+        canonical_decision(&records, &tree, &amendment.predecessor)?;
+        Some(format!("{DECISIONS}{}.json", amendment.predecessor))
+    } else {
+        None
+    };
+    if serde_json::to_vec(canonical).ok()? != serde_json::to_vec(decision).ok()? {
+        return None;
+    }
+    let current = tree.get(&record)?;
+    let plan = exact_tree_object(git, revision, &record).ok()??;
+    if current == &plan || regular_mode(&plan).is_none() {
+        return None;
+    }
+    let range = format!("{before}..{head}");
+    let history = text(git, &["rev-list", "--first-parent", &range]).ok()?;
+    let mut snapshot = None;
+    for commit in history.lines() {
+        if exact_tree_object(git, commit, &record).ok()?.as_ref() != Some(current) {
+            break;
+        }
+        snapshot = Some(commit);
+    }
+    let snapshot = snapshot?;
+    let previous = text(git, &["rev-parse", &format!("{snapshot}^1")]).ok()?;
+    if snapshot == revision
+        || git(&["merge-base", "--is-ancestor", revision, snapshot]).is_err()
+        || exact_tree_object(git, &previous, &record).ok()?.as_ref() != Some(&plan)
+        || !transition_history_kept(
+            git,
+            revision,
+            audit_head,
+            revision,
+            &[],
+            Some(&record),
+            Some(snapshot),
+        )
+        || predecessor.as_deref().is_some_and(|record| {
+            !transition_history_kept(git, snapshot, audit_head, snapshot, &[], Some(record), None)
+        })
+    {
+        return None;
+    }
+    Some(snapshot.to_owned())
+}
+
 fn obligation_evidence_fits(
     git: &Git<'_>,
     head: &str,
@@ -725,15 +925,96 @@ fn obligation_evidence_fits(
     }
 }
 
+fn original_plan_precedes_pending_source(
+    git: &Git<'_>,
+    base: (&str, &Tree),
+    parent: &str,
+    prior: &Decision,
+    revision: &str,
+    selected: &[String],
+) -> bool {
+    if !full_revision(revision)
+        || revision == parent
+        || prior.amendment.is_some()
+        || !prior.gates.is_empty()
+        || !prior.retired_gates.is_empty()
+        || !prior.scope_corrections.is_empty()
+        || prior.paths.is_empty()
+        || prior.paths.iter().collect::<BTreeSet<_>>().len() != prior.paths.len()
+        || prior
+            .plan_revision
+            .as_deref()
+            .is_some_and(|plan| plan != revision || prior.contents.is_empty())
+        || prior
+            .contents
+            .keys()
+            .any(|path| !prior.paths.contains(path))
+        || selected
+            .iter()
+            .any(|path| prior.contents.contains_key(path))
+        || git(&["merge-base", "--is-ancestor", base.0, revision]).is_err()
+        || git(&["merge-base", "--is-ancestor", revision, parent]).is_err()
+    {
+        return false;
+    }
+    let (Ok(tree), Ok(records)) = (tree_of(git, revision), all_decisions(git, revision)) else {
+        return false;
+    };
+    let Some(plan) = canonical_decision(&records, &tree, &prior.id) else {
+        return false;
+    };
+    if !plan.accepted().unwrap_or(false)
+        || plan.plan_revision.is_some()
+        || plan.amendment.is_some()
+        || !plan.gates.is_empty()
+        || !plan.retired_gates.is_empty()
+        || !plan.scope_corrections.is_empty()
+        || plan.baseline != prior.baseline
+        || plan.requirement != prior.requirement
+        || plan.paths != prior.paths
+        || plan.obligations != prior.obligations
+        || plan.contents.keys().any(|path| !plan.paths.contains(path))
+        || selected.iter().any(|path| plan.contents.contains_key(path))
+        || (prior.plan_revision.is_none()
+            && !serde_json::to_vec(plan).is_ok_and(|bytes| {
+                serde_json::to_vec(prior).is_ok_and(|expected| bytes == expected)
+            }))
+        || prior
+            .paths
+            .iter()
+            .any(|path| tree.get(path) != base.1.get(path))
+    {
+        return false;
+    }
+    let prior_record_valid = if prior.plan_revision.is_some() {
+        let Some(snapshot) = accepted_record_snapshot(git, parent, parent, prior, revision) else {
+            return false;
+        };
+        let Ok(receipt_tree) = tree_of(git, &snapshot) else {
+            return false;
+        };
+        prior
+            .contents
+            .iter()
+            .all(|(path, object)| receipt_tree.get(path) == object.as_ref())
+    } else {
+        let record = format!("{DECISIONS}{}.json", prior.id);
+        transition_history_kept(git, revision, parent, revision, &[], Some(&record), None)
+    };
+    prior_record_valid
+        && transition_history_kept(git, base.0, parent, revision, &prior.paths, None, None)
+}
+
 fn forward_planned_first(
     git: &Git<'_>,
     base: (&str, &Tree),
-    head: &str,
-    revision: &str,
+    revisions: (&str, &str, &str),
     then: &Tree,
     decision: &Decision,
     amendment: &ForwardAmendment,
+    depth: usize,
 ) -> bool {
+    let (head, revision, audit_head) = revisions;
     let parent = amendment.parent.as_str();
     let predecessor = amendment.predecessor.as_str();
     let paths: BTreeSet<_> = decision.paths.iter().collect();
@@ -777,9 +1058,7 @@ fn forward_planned_first(
         || !serde_json::to_vec(current)
             .is_ok_and(|bytes| serde_json::to_vec(decision).is_ok_and(|expected| bytes == expected))
         || prior.baseline != base.0
-        || prior.amendment.is_some()
         || !prior.accepted().unwrap_or(false)
-        || !planned_first(git, base, parent, prior)
         || after_tree.get(&record) != parent_tree.get(&record)
         || canonical_decision(&head_records, &after_tree, predecessor).is_none()
         || prior.obligations.is_empty()
@@ -792,6 +1071,45 @@ fn forward_planned_first(
                 })
         })
     {
+        return false;
+    }
+    let has_transition = parent_records.iter().any(|(_, item)| {
+        item.baseline == base.0
+            && item.amendment.is_some()
+            && item.plan_revision.is_some()
+            && item.accepted().unwrap_or(false)
+            && decision
+                .paths
+                .iter()
+                .any(|path| item.contents.contains_key(path))
+    });
+    let origin_valid = match &amendment.origin {
+        SourceOrigin::Accepted => {
+            match validated_plan(git, base, parent, audit_head, prior, depth + 1) {
+                Some(ValidatedPlan::Original) => !has_transition,
+                Some(ValidatedPlan::Transition(receipt)) => {
+                    source_untouched(git, &receipt, parent, &decision.paths)
+                }
+                None => false,
+            }
+        }
+        SourceOrigin::PlannedPending {
+            plan_revision,
+            preimages,
+        } => {
+            !has_transition
+                && preimages.len() == paths.len()
+                && original_plan_precedes_pending_source(
+                    git,
+                    base,
+                    parent,
+                    prior,
+                    plan_revision,
+                    &decision.paths,
+                )
+        }
+    };
+    if !origin_valid {
         return false;
     }
     let (Ok(parent_links), Ok(head_links)) = (link_targets(git, parent), link_targets(git, head))
@@ -808,7 +1126,14 @@ fn forward_planned_first(
             || !is_source(git, head, path, &head_links)
             || !prior.paths.contains(path)
             || base.1.get(path) == Some(before)
-            || prior.contents.get(path).and_then(Option::as_ref) != Some(before)
+            || match &amendment.origin {
+                SourceOrigin::Accepted => {
+                    prior.contents.get(path).and_then(Option::as_ref) != Some(before)
+                }
+                SourceOrigin::PlannedPending { preimages, .. } => {
+                    preimages.get(path) != Some(before)
+                }
+            }
             || then.get(path) != Some(before)
             || before == after
             || regular_mode(before).is_none()
@@ -826,7 +1151,15 @@ fn forward_planned_first(
             return false;
         }
     }
-    amendment_history_kept(git, parent, head, revision, &decision.paths, &record)
+    transition_history_kept(
+        git,
+        parent,
+        head,
+        revision,
+        &decision.paths,
+        Some(&record),
+        None,
+    )
 }
 
 #[derive(Default, Eq, PartialEq)]
@@ -1267,13 +1600,19 @@ fn judge(
             ));
         }
     }
-    let planned: Vec<bool> = decisions
+    let planned: Vec<_> = decisions
         .iter()
         .zip(&accepted)
-        .map(|(decision, ok)| *ok && planned_first(git, (base, &before_tree), head, decision))
+        .map(|(decision, ok)| {
+            if *ok {
+                validated_plan(git, (base, &before_tree), head, head, decision, 0)
+            } else {
+                None
+            }
+        })
         .collect();
     for ((decision, accepted), planned) in decisions.iter().zip(&accepted).zip(&planned) {
-        if decision.amendment.is_some() && !planned {
+        if decision.amendment.is_some() && planned.is_none() {
             let reason =
                 if *accepted && decision.plan_revision.is_none() && decision.contents.is_empty() {
                     "pending forward amendment"
@@ -1305,9 +1644,21 @@ fn judge(
             .zip(&planned)
             .filter(|(decision, _)| decision.paths.contains(path))
             .collect();
+        let transitioned = naming
+            .iter()
+            .any(|(_, plan)| matches!(plan, Some(ValidatedPlan::Transition(_))));
         let current: Vec<_> = naming
             .iter()
-            .filter(|(decision, ok)| **ok && decision.contents.get(path) == Some(&content))
+            .filter(|(decision, plan)| {
+                decision.contents.get(path) == Some(&content)
+                    && match plan {
+                        Some(ValidatedPlan::Original) => !transitioned,
+                        Some(ValidatedPlan::Transition(receipt)) => {
+                            source_untouched(git, receipt, head, std::slice::from_ref(path))
+                        }
+                        None => false,
+                    }
+            })
             .map(|(decision, _)| *decision)
             .collect();
         let pure = is_pure_rule(path) || proven_before.contains(path);
@@ -1527,7 +1878,7 @@ fn judge(
         decisions
             .iter()
             .zip(&planned)
-            .filter_map(|(decision, planned)| planned.then_some(decision)),
+            .filter_map(|(decision, planned)| planned.is_some().then_some(decision)),
     );
     let formal_gate_set_minimal = violations.is_empty()
         && !gate_retention.is_empty()

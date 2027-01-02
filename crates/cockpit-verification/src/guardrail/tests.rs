@@ -1276,3 +1276,613 @@ fn new_forward_amendment_cannot_claim_a_different_baseline() {
     fixture.accept(amendment);
     refused(&fixture.judge(), "forward amendment uses wrong baseline");
 }
+
+fn finish_transition(fixture: &Fixture, decision: Decision, content: &str) -> Decision {
+    let planned = fixture.plan(decision);
+    fixture.write("src/a.rs", content);
+    let accepted = fixture.record(planned);
+    fixture.commit();
+    accepted
+}
+
+#[test]
+fn forward_revision_accepts_strictly_earlier_accepted_amendment_chain() {
+    let (fixture, prior, parent) = approved_predecessor();
+    let middle = finish_transition(
+        &fixture,
+        forward_decision(&fixture, &parent, &prior),
+        "three",
+    );
+    assert!(fixture.judge().is_empty());
+    let parent = fixture.commit();
+    let mut successor = forward_decision(&fixture, &parent, &middle);
+    successor.id = "d3".into();
+    finish_transition(&fixture, successor, "four");
+    assert!(fixture.judge().is_empty());
+}
+
+fn pending_origin(
+    fixture: &Fixture,
+    prior: &Decision,
+    original_plan: &str,
+    parent: &str,
+) -> Decision {
+    let tree = tree_of(&|args| run(fixture.directory.path(), args), parent).unwrap();
+    fixture.decision(
+        &["src/a.rs"],
+        json!({
+            "id": "d2",
+            "obligations": prior.obligations,
+            "amendment": {
+                "parent": parent,
+                "predecessor": prior.id,
+                "origin": {
+                    "kind": "planned_pending",
+                    "planRevision": original_plan,
+                    "preimages": {"src/a.rs": tree["src/a.rs"]},
+                },
+            },
+        }),
+    )
+}
+
+fn pending_predecessor() -> (Fixture, Decision, String, String) {
+    let fixture = Fixture::new();
+    let prior = fixture.accept(fixture.decision(&["src/a.rs"], json!({})));
+    let original_plan = fixture.commit();
+    fixture.write("src/a.rs", "two");
+    let parent = fixture.commit();
+    refused(
+        &fixture.judge(),
+        "src/a.rs: no accepted decision planned first",
+    );
+    (fixture, prior, original_plan, parent)
+}
+
+#[test]
+fn planned_preimage_correction_admits_only_exact_current_content() {
+    let (fixture, prior, original_plan, parent) = pending_predecessor();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    assert!(fixture.judge().is_empty());
+    let record = tree_of(&|args| run(fixture.directory.path(), args), &parent).unwrap();
+    let head = fixture.commit();
+    let current = tree_of(&|args| run(fixture.directory.path(), args), &head).unwrap();
+    assert_eq!(
+        record[&format!("{DECISIONS}d1.json")],
+        current[&format!("{DECISIONS}d1.json")]
+    );
+    assert!(prior.contents.is_empty());
+    assert!(prior.plan_revision.is_none());
+}
+
+#[test]
+fn chained_forward_revision_rejects_changed_earlier_receipt() {
+    let (fixture, mut prior, parent) = approved_predecessor();
+    let middle = finish_transition(
+        &fixture,
+        forward_decision(&fixture, &parent, &prior),
+        "three",
+    );
+    assert!(fixture.judge().is_empty());
+    prior.requirement = "different".into();
+    fixture.accept(prior);
+    let parent = fixture.commit();
+    let mut successor = forward_decision(&fixture, &parent, &middle);
+    successor.id = "d3".into();
+    finish_transition(&fixture, successor, "four");
+    refused(&fixture.judge(), "decision d3: invalid forward amendment");
+}
+
+#[test]
+fn forward_revision_chain_depth_is_bounded() {
+    let (fixture, prior, parent) = approved_predecessor();
+    let git = |args: &[&str]| run(fixture.directory.path(), args);
+    let base = tree_of(&git, &fixture.baseline).unwrap();
+    assert!(planned_first_at_depth(
+        &git,
+        (&fixture.baseline, &base),
+        &parent,
+        &prior,
+        MAX_CHAIN - 1
+    ));
+    assert!(!planned_first_at_depth(
+        &git,
+        (&fixture.baseline, &base),
+        &parent,
+        &prior,
+        MAX_CHAIN
+    ));
+}
+
+#[test]
+fn planned_preimage_correction_preserves_partial_unrelated_acceptance() {
+    let fixture = Fixture::new();
+    let planned = fixture.plan(fixture.decision(&["src/a.rs", "src/b.rs"], json!({})));
+    let original_plan = planned.plan_revision.clone().unwrap();
+    fixture.write("src/a.rs", "two");
+    fixture.write("src/b.rs", "other");
+    let mut prior = fixture.record(planned);
+    prior.contents.remove("src/a.rs");
+    let prior = fixture.accept(prior);
+    let parent = fixture.commit();
+    assert_eq!(prior.contents.len(), 1);
+    let violations = fixture.judge();
+    assert_eq!(violations.len(), 1, "{violations:?}");
+    refused(&violations, "src/a.rs: no accepted decision planned first");
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    assert!(fixture.judge().is_empty());
+}
+
+#[test]
+fn planned_preimage_correction_rejects_original_unaccepted_plan() {
+    let fixture = Fixture::new();
+    let mut prior = fixture.decision(&["src/a.rs"], json!({}));
+    fixture.save(&prior);
+    let original_plan = fixture.commit();
+    fixture.write("src/a.rs", "two");
+    prior.plan_revision = Some(original_plan.clone());
+    let prior = fixture.accept(prior);
+    let parent = fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn planned_preimage_correction_rejects_original_preplan_change_revert_on_other_path() {
+    let fixture = Fixture::new();
+    fixture.write("src/b.rs", "early");
+    fixture.commit();
+    fs::remove_file(fixture.directory.path().join("src/b.rs")).unwrap();
+    fixture.commit();
+    let prior = fixture.accept(fixture.decision(&["src/a.rs", "src/b.rs"], json!({})));
+    let original_plan = fixture.commit();
+    fixture.write("src/a.rs", "two");
+    fixture.write("src/b.rs", "later");
+    let parent = fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn planned_preimage_correction_rejects_original_preplan_sibling_merge_on_other_path() {
+    let fixture = Fixture::new();
+    let branch =
+        String::from_utf8(run(fixture.directory.path(), &["branch", "--show-current"]).unwrap())
+            .unwrap();
+    let branch = branch.trim();
+    run(
+        fixture.directory.path(),
+        &["checkout", "-qb", "before-original-plan"],
+    )
+    .unwrap();
+    fixture.write("src/b.rs", "early");
+    fixture.commit();
+    run(fixture.directory.path(), &["checkout", "-q", branch]).unwrap();
+    let prior = fixture.accept(fixture.decision(&["src/a.rs", "src/b.rs"], json!({})));
+    let original_plan = fixture.commit();
+    fixture.write("src/a.rs", "two");
+    fixture.commit();
+    run(
+        fixture.directory.path(),
+        &["merge", "--no-ff", "-m", "merge", "before-original-plan"],
+    )
+    .unwrap();
+    let parent = fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn planned_preimage_correction_rejects_stale_preimage() {
+    let (fixture, prior, original_plan, parent) = pending_predecessor();
+    let mut correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    let SourceOrigin::PlannedPending { preimages, .. } =
+        &mut correction.amendment.as_mut().unwrap().origin
+    else {
+        unreachable!()
+    };
+    let tree = tree_of(
+        &|args| run(fixture.directory.path(), args),
+        &fixture.baseline,
+    )
+    .unwrap();
+    preimages.insert("src/a.rs".into(), tree["src/a.rs"].clone());
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn planned_preimage_correction_rejects_any_selected_content_key() {
+    let (fixture, prior, parent) = approved_predecessor();
+    let original_plan = prior.plan_revision.clone().unwrap();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+
+    let (fixture, mut prior, original_plan, _) = pending_predecessor();
+    prior.plan_revision = Some(original_plan.clone());
+    prior.contents.insert("src/a.rs".into(), None);
+    let prior = fixture.accept(prior);
+    let parent = fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn planned_preimage_correction_rejects_changed_original_obligations() {
+    let (fixture, mut prior, original_plan, _) = pending_predecessor();
+    prior.plan_revision = Some(original_plan.clone());
+    prior.obligations[0].reason = "changed reason".into();
+    let prior = fixture.accept(prior);
+    let parent = fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn planned_preimage_correction_rejects_wrong_recorded_plan_revision() {
+    let (fixture, mut prior, original_plan, parent) = pending_predecessor();
+    prior.plan_revision = Some(parent);
+    let prior = fixture.accept(prior);
+    let parent = fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn planned_preimage_correction_rejects_new_preplan_touch_and_revert() {
+    let (fixture, prior, original_plan, parent) = pending_predecessor();
+    fixture.write("src/a.rs", "unapproved");
+    fixture.commit();
+    fixture.write("src/a.rs", "two");
+    fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn planned_preimage_correction_requires_independent_final_content_acceptance() {
+    let (fixture, prior, original_plan, parent) = pending_predecessor();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    let mut final_decision = finish_transition(&fixture, correction, "three");
+    final_decision.acceptance = None;
+    fixture.save(&final_decision);
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn planned_preimage_correction_cannot_claim_gate_changes() {
+    let (fixture, prior, original_plan, parent) = pending_predecessor();
+    let mut correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    correction.retired_gates.push(Retirement {
+        id: "legacy".into(),
+        replacement: vec![],
+        requirement_withdrawn: Some("changed".into()),
+    });
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn accepted_origin_keeps_v1_decision_digest() {
+    let decision: Decision = serde_json::from_value(json!({
+        "id": "digest",
+        "baseline": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requirement": "r",
+        "paths": ["src/a.rs"],
+        "obligations": [{"kind": "not_required", "reason": "r"}],
+        "amendment": {"parent":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","predecessor":"prior"}
+    }))
+    .unwrap();
+    assert_eq!(
+        decision.plan_digest().unwrap(),
+        "ed358e381c373f59c469975a7e56f206ba71e2535af1292ec8df7238a2dce25e"
+    );
+    let mut explicit = serde_json::to_value(&decision).unwrap();
+    explicit["amendment"]["origin"] = json!({"kind":"accepted"});
+    let explicit: Decision = serde_json::from_value(explicit).unwrap();
+    assert_eq!(
+        explicit.plan_digest().unwrap(),
+        decision.plan_digest().unwrap()
+    );
+}
+
+#[test]
+fn historical_transition_does_not_admit_later_unaccepted_source() {
+    let (fixture, prior, parent) = approved_predecessor();
+    finish_transition(
+        &fixture,
+        forward_decision(&fixture, &parent, &prior),
+        "three",
+    );
+    assert!(fixture.judge().is_empty());
+    fixture.write("src/a.rs", "four");
+    let violations = fixture.judge();
+    assert_eq!(violations.len(), 1, "{violations:?}");
+    refused(&violations, "src/a.rs: no accepted decision planned first");
+}
+
+#[test]
+fn historical_transition_rejects_replaced_or_reverted_final_receipt() {
+    let (fixture, prior, parent) = approved_predecessor();
+    let original = finish_transition(
+        &fixture,
+        forward_decision(&fixture, &parent, &prior),
+        "three",
+    );
+    assert!(fixture.judge().is_empty());
+    let mut changed = original.clone();
+    changed.acceptance.as_mut().unwrap().report = "other".into();
+    fixture.save(&changed);
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+    fixture.save(&original);
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn historical_transition_chain_keeps_unrelated_unaccepted_path_red() {
+    let fixture = Fixture::new();
+    let original = fixture.change(&["src/a.rs", "src/b.rs"], json!({}), |f| {
+        f.write("src/a.rs", "two");
+        f.write("src/b.rs", "two");
+    });
+    assert!(fixture.judge().is_empty());
+    let parent = fixture.commit();
+    let mut middle = forward_decision(&fixture, &parent, &original);
+    middle.paths.push("src/b.rs".into());
+    let middle = fixture.plan(middle);
+    fixture.write("src/a.rs", "three");
+    fixture.write("src/b.rs", "three");
+    let middle = fixture.record(middle);
+    assert!(fixture.judge().is_empty());
+    fixture.write("src/b.rs", "unaccepted");
+    let parent = fixture.commit();
+    let mut successor = forward_decision(&fixture, &parent, &middle);
+    successor.id = "d3".into();
+    finish_transition(&fixture, successor, "four");
+    let violations = fixture.judge();
+    assert_eq!(violations.len(), 1, "{violations:?}");
+    refused(&violations, "src/b.rs: no accepted decision planned first");
+}
+
+fn accepted_middle() -> (Fixture, Decision, Decision) {
+    let (fixture, original, parent) = approved_predecessor();
+    let middle = finish_transition(
+        &fixture,
+        forward_decision(&fixture, &parent, &original),
+        "three",
+    );
+    assert!(fixture.judge().is_empty());
+    (fixture, original, middle)
+}
+
+fn unauthorized_touch_and_revert(fixture: &Fixture) {
+    fixture.write("src/a.rs", "unaccepted");
+    fixture.commit();
+    fixture.write("src/a.rs", "three");
+    fixture.commit();
+}
+
+#[test]
+fn latest_transition_rejects_unauthorized_source_touch_and_revert() {
+    let (fixture, _, _) = accepted_middle();
+    unauthorized_touch_and_revert(&fixture);
+    refused(
+        &fixture.judge(),
+        "src/a.rs: no accepted decision planned first",
+    );
+}
+
+#[test]
+fn later_transition_rejects_unapproved_gap_before_exact_preimage() {
+    let (fixture, _, middle) = accepted_middle();
+    unauthorized_touch_and_revert(&fixture);
+    let parent = fixture.commit();
+    let mut successor = forward_decision(&fixture, &parent, &middle);
+    successor.id = "d3".into();
+    finish_transition(&fixture, successor, "four");
+    refused(&fixture.judge(), "decision d3: invalid forward amendment");
+}
+
+#[test]
+fn latest_transition_cannot_fall_back_to_original_receipt() {
+    let (fixture, _, _) = accepted_middle();
+    fixture.write("src/a.rs", "two");
+    refused(
+        &fixture.judge(),
+        "src/a.rs: no accepted decision planned first",
+    );
+}
+
+#[test]
+fn later_transition_cannot_reuse_original_accepted_origin() {
+    let (fixture, original, _) = accepted_middle();
+    fixture.write("src/a.rs", "two");
+    let parent = fixture.commit();
+    let mut successor = forward_decision(&fixture, &parent, &original);
+    successor.id = "d3".into();
+    finish_transition(&fixture, successor, "four");
+    refused(&fixture.judge(), "decision d3: invalid forward amendment");
+}
+
+#[test]
+fn later_pending_origin_cannot_reuse_original_pending_record() {
+    let (fixture, original, original_plan, parent) = pending_predecessor();
+    let first = pending_origin(&fixture, &original, &original_plan, &parent);
+    finish_transition(&fixture, first, "three");
+    assert!(fixture.judge().is_empty());
+    let parent = fixture.commit();
+    let mut later = pending_origin(&fixture, &original, &original_plan, &parent);
+    later.id = "d3".into();
+    finish_transition(&fixture, later, "four");
+    refused(&fixture.judge(), "decision d3: invalid forward amendment");
+}
+
+fn proposed_object(fixture: &Fixture, path: &str, contents: &str) -> String {
+    fixture.write(path, contents);
+    let object =
+        String::from_utf8(run(fixture.directory.path(), &["hash-object", path]).unwrap()).unwrap();
+    fs::remove_file(fixture.directory.path().join(path)).unwrap();
+    format!("100644 {}", object.trim())
+}
+
+fn declared_partial_plan(fixture: &Fixture) -> (Decision, String) {
+    let object = proposed_object(fixture, "src/b.rs", "two");
+    let mut prior = fixture.decision(&["src/a.rs", "src/b.rs"], json!({}));
+    prior.contents.insert("src/b.rs".into(), Some(object));
+    let prior = fixture.accept(prior);
+    let original_plan = fixture.commit();
+    (prior, original_plan)
+}
+
+#[test]
+fn planned_preimage_uses_actual_partial_receipt_not_current_unrelated_objects() {
+    let fixture = Fixture::new();
+    let (mut prior, original_plan) = declared_partial_plan(&fixture);
+    fixture.write("src/a.rs", "two");
+    fixture.write("src/b.rs", "two");
+    fixture.commit();
+    prior.plan_revision = Some(original_plan.clone());
+    let prior = fixture.accept(prior);
+    let parent = fixture.commit();
+    let unrelated = fixture.decision(
+        &["src/b.rs"],
+        json!({
+            "id":"d3",
+            "obligations":prior.obligations,
+            "amendment":{"parent":parent,"predecessor":prior.id},
+        }),
+    );
+    let unrelated = fixture.plan(unrelated);
+    fixture.write("src/b.rs", "three");
+    fixture.record(unrelated);
+    let parent = fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    assert!(fixture.judge().is_empty());
+}
+
+#[test]
+fn plan_only_proposals_do_not_claim_other_content() {
+    let fixture = Fixture::new();
+    let (prior, original_plan) = declared_partial_plan(&fixture);
+    fixture.write("src/a.rs", "two");
+    fixture.write("src/b.rs", "two");
+    let parent = fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    let violations = fixture.judge();
+    assert_eq!(violations.len(), 1, "{violations:?}");
+    refused(&violations, "src/b.rs: no accepted decision planned first");
+}
+
+#[test]
+fn planned_preimage_rejects_empty_partial_receipt() {
+    let (fixture, mut prior, original_plan, _) = pending_predecessor();
+    prior.plan_revision = Some(original_plan.clone());
+    let prior = fixture.accept(prior);
+    let parent = fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn planned_preimage_rejects_out_of_scope_planned_and_partial_objects() {
+    let fixture = Fixture::new();
+    let mut prior = fixture.decision(&["src/a.rs"], json!({}));
+    prior.contents.insert(
+        "src/b.rs".into(),
+        Some(proposed_object(&fixture, "src/b.rs", "two")),
+    );
+    let mut prior = fixture.accept(prior);
+    let original_plan = fixture.commit();
+    fixture.write("src/a.rs", "two");
+    fixture.write("src/b.rs", "two");
+    fixture.commit();
+    prior.plan_revision = Some(original_plan.clone());
+    let prior = fixture.accept(prior);
+    let parent = fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+
+    let fixture = Fixture::new();
+    let (mut prior, original_plan) = declared_partial_plan(&fixture);
+    prior.contents.insert(
+        "src/c.rs".into(),
+        Some(proposed_object(&fixture, "src/c.rs", "other")),
+    );
+    fixture.write("src/a.rs", "two");
+    fixture.write("src/b.rs", "two");
+    fixture.write("src/c.rs", "other");
+    fixture.commit();
+    prior.plan_revision = Some(original_plan.clone());
+    let prior = fixture.accept(prior);
+    let parent = fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn planned_preimage_rejects_unbound_historical_partial_object() {
+    let fixture = Fixture::new();
+    let (mut prior, original_plan) = declared_partial_plan(&fixture);
+    fixture.write("src/a.rs", "two");
+    fixture.write("src/b.rs", "different");
+    fixture.commit();
+    prior.plan_revision = Some(original_plan.clone());
+    let prior = fixture.accept(prior);
+    let parent = fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn planned_preimage_rejects_replaced_historical_partial_receipt() {
+    let fixture = Fixture::new();
+    let (mut prior, original_plan) = declared_partial_plan(&fixture);
+    fixture.write("src/a.rs", "two");
+    fixture.write("src/b.rs", "two");
+    fixture.commit();
+    prior.plan_revision = Some(original_plan.clone());
+    let mut prior = fixture.accept(prior);
+    fixture.commit();
+    prior.acceptance.as_mut().unwrap().report = "changed".into();
+    fixture.save(&prior);
+    let parent = fixture.commit();
+    let correction = pending_origin(&fixture, &prior, &original_plan, &parent);
+    finish_transition(&fixture, correction, "three");
+    refused(&fixture.judge(), "decision d2: invalid forward amendment");
+}
+
+#[test]
+fn verified_baseline_seals_earlier_source_transition_ownership() {
+    let (mut fixture, _, _) = accepted_middle();
+    let previous = fixture.baseline.clone();
+    let revision = fixture.commit();
+    fixture.accept_baseline(&revision, Some(&previous));
+    fixture.commit();
+    fixture.baseline = revision;
+    assert!(fixture.judge().is_empty());
+    let prior = fixture.change(&["src/a.rs"], json!({"id":"d4"}), |f| {
+        f.write("src/a.rs", "four");
+    });
+    assert!(fixture.judge().is_empty());
+    let parent = fixture.commit();
+    let mut successor = forward_decision(&fixture, &parent, &prior);
+    successor.id = "d5".into();
+    finish_transition(&fixture, successor, "five");
+    assert!(fixture.judge().is_empty());
+}
