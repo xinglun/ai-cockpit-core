@@ -1,0 +1,23 @@
+{
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "contents": {
+    "crates/cockpit-cli/src/dispatch/command_execution.rs": "100644 eabe73db6f15c8d163b22d713fa584ea47419f0b",
+    "crates/cockpit-repository/src/repository_file_size.rs": "100644 f4c880d86d1ee3a7b05600f56f0a59a8c50c1213"
+  },
+  "id": "ordinary-cli-status-and-file-size-b31d2d88",
+  "obligations": [
+    {
+      "evidence": [
+        "crates/cockpit-cli/src/dispatch/command_execution.rs",
+        "crates/cockpit-repository/src/repository_file_size.rs"
+      ],
+      "kind": "not_required",
+      "reason": "Ordinary human CLI formatting and in-memory file length report regression. Production policies, thresholds and real I/O evidence obligations remain."
+    }
+  ],
+  "paths": [
+    "crates/cockpit-cli/src/dispatch/command_execution.rs",
+    "crates/cockpit-repository/src/repository_file_size.rs"
+  ],
+  "requirement": "Prospective ordinary-only plan on b31d2d882be77feb4d8772c5d9332782a5ad38e3, tree 8ef55b86787b612ebb5aa8213637c89ecc98a79e. Require committed independent prior acceptance and separate independent content review against the fixed tested tree. Apply only the two exact postimages. Unified diff SHA-256 a4c2f66aeb67139895d4054b571ad4eb76719657f8dc0b5628ec9b94672270e1. Preserve the unaccepted CLI plan 776ef1f1d9b434317f7721de60785e1fd2263381 and both source drafts as provenance. Human CLI status uses the existing report row order, escaped ID and governance state, and optional Summary digest and reported freshness with English, Chinese and Japanese labels. Machine JSON, MCP and decisions remain as before. The file-size test exercises the five existing file classes on both sides of each existing warning and blocking boundary. It also checks report counters, path, limit and metadata. Existing Reader and real repository observations are unchanged. Verify the two existing additions to human_status_display_tests and the exact core_inventory_uses_class_specific_warning_and_block_limits test using the locked offline project toolchain. Run the existing formatter, SSOT, configuration inventory and scope guardrail on the final clean tree. Existing commands, machine contracts, source observation, file-size limits, policy disposition, authorities and registered duties are preserved. The Reader diagnostic path has a different formal preimage and is outside these two targets; its earlier required plan stays separate. Independent host evidence and official CI are outside this batch."
+}

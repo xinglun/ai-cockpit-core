@@ -1,0 +1,26 @@
+{
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "contents": {
+    "docs/reference/outcome-report.ja.md": "100644 70f0f06242b8bb4a4c720c41817a9e23e48ff601",
+    "docs/reference/outcome-report.md": "100644 4f93e912bd7cc1098b7840deea4fe3f3b232df85",
+    "docs/reference/outcome-report.zh-CN.md": "100644 5e11f105febe8996bf02194f9830ff0b61474a32"
+  },
+  "id": "outcome-display-timezone-a3a88c17",
+  "obligations": [
+    {
+      "evidence": [
+        "docs/reference/outcome-report.md",
+        "docs/reference/outcome-report.zh-CN.md",
+        "docs/reference/outcome-report.ja.md"
+      ],
+      "kind": "not_required",
+      "reason": "The guide records already implemented display semantics. It does not alter runtime behavior or existing review and test obligations."
+    }
+  ],
+  "paths": [
+    "docs/reference/outcome-report.md",
+    "docs/reference/outcome-report.zh-CN.md",
+    "docs/reference/outcome-report.ja.md"
+  ],
+  "requirement": "Prospective shared rebind on af40575ea436d76ec49a097ec2d28165d83d5090, tree 3a772572edb5b0e85e70759457f1975b0652a587, ahead of each listed source first change. Keep the existing actual prior receipt dcc993e3dc40c8dfaf8b02b289b06ce2a69e860b and source results on their actual lines through 22b896163d79eeec56e420fe7058c6a1b211fdbc. No target, obligation, witness or historical source value is modified by this rebind. Restore original source and metadata in order, keeping unverified duties open. The previous requirement follows.\n\nProspective rebind on 0ad8e6574b0effbd8530027fa902341806452756, tree 9a0648afd4c7c38e513e344bf50a94cc902e35d9, before all listed targets first change. Preserve the original receipt e3b1a835045d9c13ea5511c7573ec4f5eb0db402 on its actual historical line and any original content acceptance on f04875bc57e762bc781240c6955ce07f69e0beeb. All existing target bytes, obligation types, witness references, scope and previously recorded results keep their original meaning. Carry existing sources and review records in their original order after independent intake, and do not transfer unrun or host-specific results. The inherited requirement is quoted below.\n\nProspective sequential carryover on adcb9971663c6abd5d2a537837e39254fa7f6a2b, tree 7a3330c77cb241a39f9d74ed4311d4e5dd41e006. The original prospective decision 771d05de0d7d95cef532984c7b59ce1d89c3cf69 follows below unchanged as historical scope and order. This shared intake precedes every listed target's first change. Apply the original source steps in their recorded order. Keep past approvals and results tied to their original sources and mark previously unverified duties open. No changes to command selection, protections or verification requirements.\n\nProspective documentation-only change based on 6c8373b37b4dcb3979e6064be8f52799498f7fd9, tree cf33a69daee830a3727ebd5631724beb5d3836dc. Require independent prior acceptance on the exact implementation line and separate independent content intake. Only add the display-timezone section before archive delivery in the three Outcome reference guides. The existing headings are already current. Explain the existing CLI and MCP IANA display option, recorded UTC and unknown values, CLI JSON and MCP structuredContent output fields, and the existing immutable delivery exclusion. No production, Gate, evidence policy, historical receipt, or command reference change. Preimages: {\"docs/reference/outcome-report.md\": \"100644 83ad65042f6d359489aa728e7e0a301c4ae293d2\", \"docs/reference/outcome-report.zh-CN.md\": \"100644 c654ce6af7fde9f09afc68e3d726bf814d2d76e6\", \"docs/reference/outcome-report.ja.md\": \"100644 a08b546cfe9561d47d25fe1ab3ba68acfe65dba8\"}. Reviewed unified diff SHA-256 354a5979fb178af0f6b79c6a9a00ff7da938bda952ee9376b9b4fc5f06861316; postimages fixed in contents. The proposal preserves LF, UTF-8, existing Markdown, and all original content, and introduces no Rust to format. Fixed-tree tests and Reader are not_run. After signed prior and exact forward application, run existing documentation Reader acceptance for the three pages and the existing guidance_documents named check if required for the English compile input. Use already accepted parity/Reader evidence only for its exact source and avoid unrelated repeats. On the exact implementation run the existing Reader, check the three localized sections against the approved postimages and display-only semantics, and run cargo test --locked --offline -p cockpit-agent --test guidance_documents -- --exact first_start_and_workflow_guidance_remain_in_canonical_documents for the existing English compile input. Do not change that input registration or claim the separate test-compilation or native obligations."
+}

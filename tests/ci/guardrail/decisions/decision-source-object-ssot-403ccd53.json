@@ -1,0 +1,20 @@
+{
+  "id": "decision-source-object-ssot-403ccd53",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Independent prior review required on 403ccd53795d077fb2eff2821d76cf9f2247b502 tree f381034026f905c38ae1d7d3a1de4c68c94c888c before any target edit. Codex sole writer. Keep the exact engineering cleanup from ea2c9329441aab593724a382ae37f14529d1af7f to 35e5c9ec7de920f20652e0f7c1e89a0785e1ed1d as a separate first stage with all joint-9939293-engineering obligations. Require explicit joint sequencing approval for this additional stage and independent final source review. No retrospective credit, changes to signed decisions, inventory regeneration, authority, thresholds or acceptance rules.\nIn the existing time-value recognizer only, distinguish the object identifier column of a typed Decision requirement Original sources listing from a duration. Restrict recognition to direct decision JSON, matching id and filename, unambiguous decoded requirement and exact complete listing of declared paths with Git ls-tree records (regular source mode, blob kind, canonical full lowercase nonnumeric hexadecimal object identifier, tab, exact path). Require unambiguous raw byte correspondence. If anything is uncertain retain the original matching. Never ignore a line, general number, arbitrary hash, path or free text. Keep the original physical line for all other families and for hashing. Preserve every real time value on the same line, explicit timeout keys and exact owner checks. No dependence on local Git availability or external content. Do not touch the earlier signed MCP records.\nRun existing projection boundary tests including budget_owners_are_exactly_bound plus ordinary unit comparisons with a structured source record, actual time values alone and beside it, unrelated fields, plain text, malformed records, other families and original line digest. Recheck fixed signed input, unchanged inventory, full SSOT, source policy, format, strict lint, original guardrail and original joint duties on the legal successor. Retain original failure and all pending native evidence.",
+  "paths": [
+    "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Limit metadata recognition to the validated source object column and preserve original time and projection checks, including mixed records.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs"
+      ]
+    }
+  ],
+  "contents": {
+    "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs": "100644 5270a8f35f3157d51abce51e8d44effdab1124e9"
+  }
+}

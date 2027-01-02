@@ -1,0 +1,20 @@
+{
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "contents": {
+    "crates/cockpit-verification/src/documentation_budget.rs": "100644 ac67278002d05c35296b773cd83c4a40151cc426"
+  },
+  "id": "ordinary-scoped-budget-text-17f0da70",
+  "obligations": [
+    {
+      "evidence": [
+        "crates/cockpit-verification/src/documentation_budget.rs"
+      ],
+      "kind": "tcb_structure",
+      "reason": "Check the existing read interface and preserved policy/order/authority at both call sites, plus ordinary synthetic Runtime report parity and observed calls."
+    }
+  ],
+  "paths": [
+    "crates/cockpit-verification/src/documentation_budget.rs"
+  ],
+  "requirement": "Prospective shared rebind on af40575ea436d76ec49a097ec2d28165d83d5090, tree 3a772572edb5b0e85e70759457f1975b0652a587, ahead of each listed source first change. Keep the existing actual prior receipt dcc993e3dc40c8dfaf8b02b289b06ce2a69e860b and source results on their actual lines through 22b896163d79eeec56e420fe7058c6a1b211fdbc. No target, obligation, witness or historical source value is modified by this rebind. Restore original source and metadata in order, keeping unverified duties open. The previous requirement follows.\n\nReview draft only. Compare fixed source 17f0da700431e494267715a47db7360d37918045, tree 88bf7a0cf7b1fd927851ceb38264fd40a8cbc864, and preimage 7021b8cb41e0dd44fb18336837aa0e675aa28822. The last clean parent with the target still at the formal baseline is 0ad8e6574b0effbd8530027fa902341806452756, tree 9a0648afd4c7c38e513e344bf50a94cc902e35d9, directly before the first touch 8474965573f4b83dfa160ab0b33f39ac35218d82. An independently signed same-chain plan must precede the first target edit. The actual Guide content receipt is f04875bc57e762bc781240c6955ce07f69e0beeb, tree 2769700117bfb9d368aa3e8704dbb278650a13cc, and remains on its original source identity. The next implementation parent must descend from the independent receipt for this pre-touch plan. Carry the affected overlapping prospective records together, only after fresh independent review. The previous Guide receipt, diagnostics candidate and running verification stay intact. The two historical commits 92e51d69 and 9f2305bb are overlapping plan records. Do not replay their metadata, widen the scope, transfer old evidence or claim their full legacy duties. The accepted Runtime Reader decision supplies the existing borrowed directory and exact original consumer only. After independent prospective review and lawful restoration of the accepted source, apply the exact source delta SHA-256 be31a706ca5db45a02022348278ef1b8de8e8b4c02de5073a66f182e81a0af6a. In existing check_measured, pass workflow-reference and Gate-manifest text through the same existing BudgetInputs::text as the ordinary guide and skills index. PathInputs keeps its present read and normalization, and ScopedInputs uses the already paired retained capability, no fallback. Keep every threshold, output, validation and error order, embedded or cold policy, task-guide presence, Git omission, permissions, and Gate unchanged. The existing Unix test module's new ordinary temporary-fixture test wraps ScopedInputs and records the four text calls in order, uses its existing generated file, requires identical reports and neither executes Gate commands nor exercises real authorization. Preserve all previous assertions. Compile and run the exact new test and existing scoped report parity on the independently signed fixed candidate, plus fmt and strict applicable lint. Other hosts remain untested until individually observed."
+}

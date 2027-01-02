@@ -1,0 +1,36 @@
+{
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "contents": {
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs": "100644 3e2fab415f88f2d23b591f65ac6a0b00484c9f71",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs": "100644 991cfec284172d583bbcdf0f66feb6bb7d8ec7c6",
+    "tests/ci/workflow-execution-inventory.json": "100644 9e69a0ebd24be39712b47a5f458642f940b61db5"
+  },
+  "id": "runtime-scheduling-shared-d12882c6",
+  "obligations": [
+    {
+      "evidence": [
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs"
+      ],
+      "kind": "tcb_structure",
+      "reason": "Check exact carry inputs, both local decision scopes, one registration per rule and complete ordered manifest and binding duties on actual final tree. Check both inventories with their original generators and exact differences."
+    },
+    {
+      "evidence": [
+        "crates/cockpit-verification/tests/formal/linux_diagnostic_budget.rs",
+        "crates/cockpit-cli/tests/formal/diagnostic_first_stop.rs"
+      ],
+      "kind": "verus_proof",
+      "reason": "Retain the accepted native rule adapters, original specification and both registered positive and designated negative phases at their precise original assertions. These paths are planned and evidence remains pending."
+    }
+  ],
+  "paths": [
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs",
+    "tests/ci/configuration-reference-inventory.json",
+    "tests/ci/workflow-execution-inventory.json"
+  ],
+  "requirement": "Joint plan only on 7ae76945d84fdd3a8c0f0b264d4c394412ca8da4, tree fad559e63b0f2d3c0987b2db682c3310939c76a2. Preserve the accepted local checkout and workspace Decision supplements and their report on this ancestor. They govern only their two original scheduling rules, adapters and proof roots. This companion adds advance scope for shared registration and narrowly derived inventories only. Obtain actual independent joint approval of this Decision and the corrected Runtime Decision before any target is edited. Keep the 09294026 → 6b2ac831 source-carry sequence and exact obligations, evidence, modes and non-target blobs required by that Decision. Never copy old approvals into the successor or merge the earlier source edits by retaining their old parents.\n\nFormal planning input and post-carry reference input are, respectively:\ntests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs | 100644 f8ca8fdf5103244c19b850bf39dd13c1adf91f59 -> reference 100644 ebb9ac89e150b996ddfa0023e71074d9bb24134d\ntests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_bound_files.rs | 100644 f074f344af0a1f17b869ad2bac3a5469f11ec02d -> reference 100644 f92892c0737cebc4f339247b9b1956a171490f73\ntests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs | 100644 072971c095e70cc15c3b1b0dd23a1704c0499fac -> reference 100644 1934c79d824b17f36628cef6d9530012694336de\ntests/ci/configuration-reference-inventory.json | 100644 9c72dbaca234e2744b010226117ead5ce7926ea4 -> reference 100644 ea49eb3d0752a421de8be14258588af10e9eab28\ntests/ci/workflow-execution-inventory.json | 100644 172c18d899a8934706cb467109aba55424f803af -> reference 100644 9e69a0ebd24be39712b47a5f458642f940b61db5\n\nCodex is the only writer on the implementation successor. Carry the original sources and obtain the actual Runtime private Reader/holder interface source review; wire its existing budget consumer and obtain its review, then connect only the existing Unix dispatch. Freeze the exact efficiency adapter inputs in the locally accepted Decisions before attaching the two pure scheduling rules and their existing proof inputs. Then register the two roots together using the existing HCI declarations, exact production inputs and ordered required proof phases. Add the exact two designated rejection forms at their original theorem and assertion using the existing registry representation. Extend the bound-input and phase tables only where necessary; if the existing default negative phase expresses the obligation, leave intake_negative_registry.rs byte-identical. Existing roots, rule assumptions, source correspondence, CI routes, Gate membership, selector semantics, and original phase order and failure status stay intact. No new workflow or changes to the runner, approval scope or authority.\n\nAt the final fixed source tree use existing generators only: the configuration reference inventory stays with its existing generator and the workflow execution inventory stays with workflow_execution_digests. Run the existing generation/check once per inventory and compare ordered entries to the exact reference objects. Keep an inventory byte-identical if its generator has no delta. If changed, require independent verification of only entries actually attributable to the approved Runtime/scheduling source and their existing registration, preserving all unrelated fields, identities and order. Stop on unrelated drift or any required path outside this scope. No manual rows or assumed item counts.\n\nVerify newly integrated ordinary source behavior with project Rust 1.100.1 and validate exact proof inputs, positives, designated negatives and final SSOT. Preserve the old Runtime 20/20 and all validated scheduling 100-cell and eight-projection observations at their original trees. Do not claim full native/hosted acceptance or repeat old evidence for unchanged inputs. All new results not_run."
+}

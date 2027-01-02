@@ -1,0 +1,53 @@
+{
+  "id": "joint-ssot-help-reader-ordinary",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective joint ordinary plan on 4eb9023296486d584881f5b50b6d4d94473d0c37, tree b07512a2de4bc09994dd386848079dbf42a2d561. The independently accepted comparison is 0e40cdb444f2dc91426ddf04ef9c332e86e2de58, tree ce67842d83b4ea53c0d914db7b0427f7d9b176ca. Require independent prospective acceptance before editing the six exact targets and independent content acceptance on the final fixed tested source. Retain the original line and all receipts. Reconcile the 42 original review objects and 34 original decisions once, using the 5 existing ancestor anchors and rebinding the 29 later decisions in original order against their final fields before the respective first writes. Preserve original evidence source, execution identity, report and open obligations. The two existing decisions with unmatched current acceptance digests remain open. External anchor and evidence map SHA-256 73def5c0611cb0ec6053021d609c5a4ef28acfd2c47e35434266e06654bf7850. The four exact reviewed overlays apply to the accepted comparison preimages after lawful carryover. Overlay digests: SSOT 1bd4fd844ed8243635e7a12a1aeb626e7dfab1c7873d387499d43f606610e8f3, Reader 59c185ea2d914608f791d3021970dc56a9b61dec475270307d8e50e9f0ea9e57, CLI 20ac5506b0f448d022500bff855a406b2f25ea2a94b385fd9d641406b2981085. SSOT distinguishes lowercase full-width Git identifiers in the existing typed Decision and recognized prospective metadata syntax from actual independent time values. Preserve the existing 57 time-classified reference paths, existing real-value rejection and inventory discipline. Reader adds only the existing authored-page missing-description and delimiter diagnostics in memory. Retain all Reader roles, source identity duties and the existing full-tree run. CLI aligns the shared Audit query/export help with the existing exclusive upper time bound and checks the public parser without dispatch. It compares CLI and MCP empty status in an isolated unattached Git fixture and checks input bytes, without starting a Work Item, granting or consuming authorization, or using private receipts. The full populated status transport remains open. No new Gate, changes to implementation policy, threshold changes or host authority. Audit directory work stays separate. After independent review and exact carryover run the focused ordinary tests, existing SSOT and original inventory generator and compare the reference entries and actual time detection, Reader, CLI ordinary checks, strict applicable Clippy and the repository formatter on one clean fixed source. Do not run hosted CI. Formal preimages: crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs ea2c9329441aab593724a382ae37f14529d1af7f, crates/cockpit-verification/src/documentation_reader.rs 810f92572f773738c5493ec6f53b6a8fc72c2da3, crates/cockpit-cli/src/dispatch/command_schema.rs 6f9f51f297fe8c53cf461803fcd50a7a14ec9b81, crates/cockpit-cli/src/dispatch/tests.rs dc074c5f979200107bbc50a4fc7b7e95dfe0d3ea, crates/cockpit-cli/tests/intelligence.rs 1659fd44d6e728e108aa3d872a78cf1b0b684948. Cargo fixture continuation: keep the unchanged formal fixture preimage ef1abeccfc23af954cc5377881ca3b8bb8227662 and the original ordinary workspace source carry from 92cd12b6a84a44d32a1b2616fc1c9d9b1b8791a3 at a9285999a42f6838c0ce858ae91ad0afe9f56b10, then apply the exact three-line fixture overlay with SHA-256 eb98ad77cec73488fa3d7301c095207a109e71d08357d8db351f313075a058d9. Preserve the isolated historical prospective decision and original test scope. Only the three ordinary synthetic subprocesses stop inheriting the outer Cargo target directory; their fixture-local directories, commands, existing limits and exit, stdout and stderr assertions are preserved. Run the existing full_runner_executes_current_mixed_target_inventory_without_external_metadata and independent_workspace_sets_fixed_batches_in_nested_cargo_tests exact cases with an inherited authorized outer build directory, and verify metadata reports the fixture-local target. Production runner behavior and Linux serial stderr cause remain outside this change.",
+  "paths": [
+    "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs",
+    "crates/cockpit-verification/src/documentation_reader.rs",
+    "crates/cockpit-cli/src/dispatch/command_schema.rs",
+    "crates/cockpit-cli/src/dispatch/tests.rs",
+    "crates/cockpit-cli/tests/intelligence.rs",
+    "crates/cockpit-cli/tests/workspace_package_runner.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Check the existing SSOT classification of narrowly recognized object metadata and actual independent time values. Existing time reference detection and inventory remain authoritative.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs"
+      ]
+    },
+    {
+      "kind": "not_required",
+      "reason": "Only Reader's existing ordinary diagnostics in synthetic content, with full-tree scope and prior duties retained.",
+      "evidence": [
+        "crates/cockpit-verification/src/documentation_reader.rs"
+      ]
+    },
+    {
+      "kind": "not_required",
+      "reason": "Only the public help description and ordinary empty readback fixtures. Existing CLI and MCP contracts and authorization are preserved.",
+      "evidence": [
+        "crates/cockpit-cli/src/dispatch/command_schema.rs",
+        "crates/cockpit-cli/src/dispatch/tests.rs",
+        "crates/cockpit-cli/tests/intelligence.rs"
+      ]
+    },
+    {
+      "kind": "not_required",
+      "reason": "Three ordinary synthetic subprocesses use their own existing fixture directories. Production execution and existing assertions and evidence are retained.",
+      "evidence": [
+        "crates/cockpit-cli/tests/workspace_package_runner.rs"
+      ]
+    }
+  ],
+  "contents": {
+    "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs": "100644 2b6a3ea9eb7705f3fa298356ffe1eb5d56b9c3a9",
+    "crates/cockpit-verification/src/documentation_reader.rs": "100644 6e8c5c8b79c147f23281113b3275588c5d78f666",
+    "crates/cockpit-cli/src/dispatch/command_schema.rs": "100644 e89d4edf7e921b3f06374db362416db0b8021fa3",
+    "crates/cockpit-cli/src/dispatch/tests.rs": "100644 a587ec18b005cba081afd4d48f8cacb21413f3c4",
+    "crates/cockpit-cli/tests/intelligence.rs": "100644 11538380ed371a9cc4ecb8df80b81ced55fadc23",
+    "crates/cockpit-cli/tests/workspace_package_runner.rs": "100644 53b2dbd43adc8d52fbbefab8420cd255c48790c4"
+  }
+}
