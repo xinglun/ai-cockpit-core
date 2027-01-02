@@ -56,6 +56,8 @@ Contract 时，route 使用 Contract 记录的 base revision，
 而不是 `github.event.before`；这样 push 检查与同一 Work Item/PR 的 base 保持一致，
 不会产生重复的伪失败，而 Pull Request 事件仍然是 review authority。
 
+只改检查的显示名称时，保留清单的 `id`。在独立受入的决定中记录原 ID 与替代项的对应关系。确认替代项承接原职责、适用输入、执行条件及平台覆盖。护栏拒绝复用已退役的 ID。
+
 ## 运行收敛与过渡边界
 
 Pull Request 运行共享 workflow/PR 并发组，并且只对 Pull Request 事件启用

@@ -53,7 +53,12 @@ verification/终态步骤前使用显式的 `work-item finalize-plan` 绑定它�
 
 ## 仓库级串行边界
 
-Runtime 在写入新 Contract 前会检查所有 linked worktree。其他非 detached worktree 中的 active Contract/Summary，或不完整的记录对，都会阻止新 Work Item。Replacement 不会暗中终止 predecessor；应使用显式 recovery/supersede decision 并保留 predecessor bytes。
+Runtime 在写入新 Contract 前读取当前检出中的 active 与 archive Contract，取得其中记录的待处理 worktree 和分支绑定。
+它也会列出 Git worktree 清单，但这不表示会跨检出读取 Contract。当既有开工检查判定当前 worktree 或分支与另一个 Work Item 记录的绑定冲突时，阻止新 Work Item。
+记录中的绑定（包括历史绑定）本身并不证明资源实际正被占用。没有此类绑定的 active Work Item 只给出告警；
+本说明依据的合成 CLI 实测中，它没有阻止无关的 Work Item。其他既有开工检查照常适用。
+Replacement 不会暗中终止 predecessor；应使用显式 recovery/supersede decision 并保留 predecessor bytes。
+MCP、带远端的仓库及 checkpoint 之后的阶段未验证。
 
 ## 合并、关闭和清理
 

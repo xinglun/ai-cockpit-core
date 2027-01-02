@@ -72,6 +72,8 @@ recorded base revision rather than `github.event.before`; this keeps push
 checks aligned with the same Work Item/PR base and prevents duplicate false
 failures while the pull-request event remains the review authority.
 
+Keep the manifest `id` when only a check's display name changes. Record a replacement against the original ID in the independently accepted decision. Confirm that the replacement carries the original duties, applicable inputs, execution conditions and platform coverage. The guardrail rejects reuse of a retired ID.
+
 ## Run convergence and transition boundary
 
 Pull Request runs share a workflow/PR concurrency group and set
