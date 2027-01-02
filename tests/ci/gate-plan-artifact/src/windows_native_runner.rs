@@ -535,10 +535,10 @@ fn observe_reader_checkout(repo: &Path, revision: &str) -> serde_json::Value {
 fn retain_reader_observation(receipt: &mut serde_json::Value, observation: serde_json::Value) {
     const FIELD: &str = "readerCheckoutBytes";
     receipt[FIELD] = observation;
-    if !serde_json::to_vec(receipt).is_ok_and(|bytes| bytes.len() < 1024 * 1024) {
-        if let Some(object) = receipt.as_object_mut() {
-            object.remove(FIELD);
-        }
+    if !serde_json::to_vec(receipt).is_ok_and(|bytes| bytes.len() < 1024 * 1024)
+        && let Some(object) = receipt.as_object_mut()
+    {
+        object.remove(FIELD);
     }
 }
 
