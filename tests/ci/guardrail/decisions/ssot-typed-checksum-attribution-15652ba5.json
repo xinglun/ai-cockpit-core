@@ -1,0 +1,17 @@
+{
+  "id": "ssot-typed-checksum-attribution-15652ba5",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective at aa1399d582acd45b96c0a860f2729117e5237894 tree 765647626c879d5847b193d788fa548856afb26a, before the first scanner change with formal preimage ea2c9329441aab593724a382ae37f14529d1af7f. Carry the already reviewed scanner changes and original evidence in order through fixed implementation 15652ba5813532a24bdfd86a781e36cb0d66cc4b tree 69f8482fe7ad2cc1879f57e00b924107c0730937. On current reviewed preimage 2b6a3ea9eb7705f3fa298356ffe1eb5d56b9c3a9, apply only the single-file overlay f6a8dc00b3ce0becb127eeeeceebb250c702d7d039ce259b2b8a0d3bb497289e, giving postimage f91122d2212760e53d1806119a9be93616067db5. Recognize a full canonical lowercase SHA-256 operand in the existing verified Decision requirement using the existing width and hexadecimal parser. Keep structured Git object parsing separate and count each metadata operand once. Recognize the algorithm type label with standard token delimiters independently of surrounding prose; malformed, untyped, numeric-only and non-Decision material must retain conservative checks. An isolated configuration value of 900 seconds on the same line and timeout-minutes remain detected. Preserve the exact shared rule owner lines, original inventory and decision bytes, former rejection and classification branches, original limits, and all real diagnostics. Run the existing structured Git tests, the checksum and actual configuration value cases, full dependency direction, SSOT and original inventory comparison, formatting and strict checker Clippy on the signed fixed implementation. Do not dispatch hosted CI.",
+  "paths": [
+    "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Check the same typed configuration scanner, exact owner lines and conservative handling of real time values.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs"
+      ]
+    }
+  ]
+}
