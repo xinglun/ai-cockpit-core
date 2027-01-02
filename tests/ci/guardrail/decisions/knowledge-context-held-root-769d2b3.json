@@ -20,5 +20,11 @@
         "crates/cockpit-repository/tests/knowledge_projection.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "47d738071a8e27fd28a1b850b901afdd283e87a8a61fb9501fdd9fb5214d73ce",
+    "report": "tests/ci/guardrail/reviews/knowledge-context-held-root-independent-plan-5333bed9.md"
+  }
 }
