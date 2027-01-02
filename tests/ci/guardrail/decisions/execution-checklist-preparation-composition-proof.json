@@ -38,12 +38,14 @@
   "gates": [],
   "retiredGates": [],
   "scopeCorrections": [],
-  "planRevision": null,
-  "contents": {},
+  "planRevision": "3769091490a40f1dfb532bdae9441be6472789d6",
+  "contents": {
+    "crates/cockpit-repository/tests/formal/execution_checklist_preparation.rs": "100644 792219f33bc6864984dc14208bc924500d66aee3"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "reviewer": "OpenAI Codex (independent AI scoped mathematical proof source review)",
     "independentOfImplementer": true,
-    "contentDigest": "b36a15447554221a238d1cb3aad0d4a50276b77f2e3eebebe472c8aaa5425a24",
-    "report": "sha256:57100ef10837d79623b88e1737c1c62d17ae10776f985b20f1f68831f5577977"
+    "contentDigest": "f47961db3a3c9a2e0d0799ad4789fb95569704379c0202082450f075fe9c5b74",
+    "report": "sha256:a21e1d7d3ac0d013c7ee71ad8ef37c5e821fa9403136b028179069407b63a1ff"
   }
 }
