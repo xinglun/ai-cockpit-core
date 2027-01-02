@@ -296,7 +296,6 @@
     "crates/cockpit-protocol/tests/repository_file_size_report.rs": "100644 2b6e4e151a965ba43377b5ab3e6405a071c70d8b",
     "crates/cockpit-repository/src/repository_facade/task_outcome_projection_diagnostic_tests.rs": "100644 570d881556ebab63a71f1707ca2cf6a8e83a2989",
     "crates/cockpit-verification/tests/ssot_projection_boundary.rs": "100644 4df7909dff97346b565d3f61681c227efc41a1ae",
-    "docs/reference/commands.ja.md": "100644 807782c5511c9268780b04d50325d2b47870d659",
     "crates/cockpit-repository/src/governance/assurance_projection.rs": "100644 36a42ba536f8a56c0060652b5326b080675be72e",
     "crates/cockpit-repository/tests/collaboration_admission/dependencies_and_outcomes.rs": "100644 c600312f3818982a9460d777fcb08f7992a28db8",
     "crates/cockpit-core/src/executable_link.rs": "100644 774a280912bfd86714a6949cdf0aaa3c08ed0266",
@@ -323,17 +322,16 @@
     "crates/cockpit-repository/src/governance/runtime/rule_approval.rs": "100644 a99eaffa6314fa1b0e1022f2403c21bb9abeda0b",
     "crates/cockpit-repository/src/lifecycle/finish.rs": "100644 0f288515e13139d694aa7f1b3c8fd75ac05ce3a9",
     "crates/cockpit-verification/src/bin/cockpit-guardrail.rs": "100644 1e3693968405509d462a284655e5fa2fdd07a399",
-    "crates/cockpit-verification/src/guardrail.rs": "100644 6dc9702e739beb523c92215f6d3e653226ebebea",
-    "crates/cockpit-verification/src/guardrail/tests.rs": "100644 d0de3e2a6bd535cfaf1886632f83148e64aa633f",
     "crates/cockpit-cli/tests/support/hosted_handoff_lifecycle.rs": "100644 be557eac618ecbdc542f62993181bf0531c5c1fc",
     "crates/cockpit-repository/src/task_authorization/capacity_roster.rs": "100644 75bf8817a58381670f41c7001cd035fd2b8b7271",
     "crates/cockpit-verification/src/bin/projection_boundary/proof_spec_guard.rs": "100644 0dc670aeb3d19198a465e7c672fdf0b14ccdf9eb",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/run.rs": "100644 225f3802e0bee75a607bc7b4193e374a8b937ce6"
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "f3408d197fb08922b9c830629252e8afc986a3e0d997f718a14d6ca409f9c818",
-    "report": "tests/ci/guardrail/reviews/audit-outcome-carryover-independent-plan-e5677464.md"
-  }
+    "contentDigest": "2961bf02199b424ea9ac1a34664da9288ab52f54f297667ad2798e09ff857acc",
+    "report": "tests/ci/guardrail/reviews/audit-outcome-independent-content-88e54c5b.md"
+  },
+  "planRevision": "7cc30839479a67ade01378b125e0f48182b6add1"
 }

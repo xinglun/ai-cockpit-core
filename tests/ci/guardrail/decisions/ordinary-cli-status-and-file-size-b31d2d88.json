@@ -21,9 +21,10 @@
   ],
   "requirement": "Prospective ordinary-only plan on b31d2d882be77feb4d8772c5d9332782a5ad38e3, tree 8ef55b86787b612ebb5aa8213637c89ecc98a79e. Require committed independent prior acceptance and separate independent content review against the fixed tested tree. Apply only the two exact postimages. Unified diff SHA-256 a4c2f66aeb67139895d4054b571ad4eb76719657f8dc0b5628ec9b94672270e1. Preserve the unaccepted CLI plan 776ef1f1d9b434317f7721de60785e1fd2263381 and both source drafts as provenance. Human CLI status uses the existing report row order, escaped ID and governance state, and optional Summary digest and reported freshness with English, Chinese and Japanese labels. Machine JSON, MCP and decisions remain as before. The file-size test exercises the five existing file classes on both sides of each existing warning and blocking boundary. It also checks report counters, path, limit and metadata. Existing Reader and real repository observations are unchanged. Verify the two existing additions to human_status_display_tests and the exact core_inventory_uses_class_specific_warning_and_block_limits test using the locked offline project toolchain. Run the existing formatter, SSOT, configuration inventory and scope guardrail on the final clean tree. Existing commands, machine contracts, source observation, file-size limits, policy disposition, authorities and registered duties are preserved. The Reader diagnostic path has a different formal preimage and is outside these two targets; its earlier required plan stays separate. Independent host evidence and official CI are outside this batch.",
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "eb6bd8004d250e96496d3efe226e3b1112f3f7a5e957f866b7cf33c51c248150",
-    "report": "tests/ci/guardrail/reviews/audit-outcome-carryover-independent-plan-e5677464.md"
-  }
+    "contentDigest": "540a69166172b0aaab14f6291e3abc979d63e25e779927e0a72a2d03d8e5a013",
+    "report": "tests/ci/guardrail/reviews/audit-outcome-independent-content-88e54c5b.md"
+  },
+  "planRevision": "7cc30839479a67ade01378b125e0f48182b6add1"
 }

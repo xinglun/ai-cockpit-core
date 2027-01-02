@@ -22,9 +22,10 @@
     "ci_dependency_direction"
   ],
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "68367293d259a96645fe02fd98f204e817e3138273a1fc2b983f8e8050bcb824",
-    "report": "tests/ci/guardrail/reviews/audit-outcome-carryover-independent-plan-e5677464.md"
-  }
+    "contentDigest": "b3c48dccbe7effdacfbb60f85445277b8d75267c3634687a66c84aea7401fbac",
+    "report": "tests/ci/guardrail/reviews/audit-outcome-independent-content-88e54c5b.md"
+  },
+  "planRevision": "7cc30839479a67ade01378b125e0f48182b6add1"
 }
