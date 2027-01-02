@@ -13,5 +13,11 @@
         "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "ffdd8cfe6a66baf022183785b210f8dcb646f981bee9a45d8573693a89e03452",
+    "report": "tests/ci/guardrail/reviews/native-failed-case-observation-independent-plan-f1cdbeac.md"
+  }
 }
