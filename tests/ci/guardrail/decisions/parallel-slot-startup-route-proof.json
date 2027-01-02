@@ -28,12 +28,14 @@
   "gates": [],
   "retiredGates": [],
   "scopeCorrections": [],
-  "planRevision": null,
-  "contents": {},
+  "planRevision": "2a8eb0541a3d3f0735bf420ac2723021cf2ffd43",
+  "contents": {
+    "crates/cockpit-repository/tests/formal/parallel_slot_authority.rs": "100644 bafad2236bab2d9687ad1c14cfcc0818978dc5be"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "reviewer": "OpenAI Codex (independent AI scoped proof source content review)",
     "independentOfImplementer": true,
-    "contentDigest": "c923d7df8eac2ada1abc3e491c1c11955feadeeec946b25c0c3e5f3145053706",
-    "report": "sha256:339c0f502d7376fe57f0aa439a4614cdce5834fc222807504710ac4b96441519"
+    "contentDigest": "6224615740c800ec2caa3e783cd51a5921b4618394da84be3d1220a02a4f50a5",
+    "report": "sha256:cc862b01cccc62d9c02eb1c7c306405ff1a4e085b93eebde78f39044a4787279"
   }
 }
