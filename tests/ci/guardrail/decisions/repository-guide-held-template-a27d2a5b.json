@@ -17,11 +17,11 @@
   "contents": {
     "crates/cockpit-repository/src/repository_facade/repository_attachment.rs": "100644 8b2349159df896bfa730a09b842cbdeda51632fb"
   },
-  "planRevision": "a7f2baa759b8ddc8d25588fb626ad734e5c62af4",
+  "planRevision": "7b5f85162338b4f16127f2abdd008d5413c72ca3",
   "acceptance": {
     "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "94afa8e32d932063c0e7f5833c8505ca685934f4b2894e94fdde465ffef9a73d",
-    "report": "tests/ci/guardrail/reviews/typed-checksum-inventory-independent-content-1cf69484.md"
+    "contentDigest": "2abb8b225bac3fab9a2dfa93311d5d9afb7e5eccefe37ea6323402513a07c1fb",
+    "report": "tests/ci/guardrail/reviews/activation-registry-independent-content-5d323eac.md"
   }
 }

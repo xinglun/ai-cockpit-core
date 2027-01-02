@@ -15,14 +15,14 @@
       ]
     }
   ],
+  "planRevision": "37dc9cfdb8c6f4c41454e053f8be9d16518ce8e4",
+  "contents": {
+    "tests/ci/configuration-reference-inventory.json": "100644 ffd2848c02db26a873bba468f39a2aef452acafd"
+  },
   "acceptance": {
     "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "0c80e049f4ce910bb8b7bd7a26f209fa5cf50d3a1a2e003e651353406de1aac8",
-    "report": "tests/ci/guardrail/reviews/typed-checksum-inventory-independent-content-1cf69484.md"
-  },
-  "planRevision": "a925238275cd1f4e05cb7a307999f5d8e9082ce9",
-  "contents": {
-    "tests/ci/configuration-reference-inventory.json": "100644 ffd2848c02db26a873bba468f39a2aef452acafd"
+    "contentDigest": "4c8d9b13f13ab83143a6ace372b617bddcc46aeac626248046be98a41e8db0df",
+    "report": "tests/ci/guardrail/reviews/activation-registry-independent-content-5d323eac.md"
   }
 }
