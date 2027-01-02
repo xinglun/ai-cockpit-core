@@ -1,0 +1,24 @@
+{
+  "id": "knowledge-context-held-root-769d2b3",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective single-source change directly after 769d2b3bf63e6354b9e9ade65e0c76e1b07a2b7b. The unchanged formal preimage is 220ee49c7176cd140cee99422e902c79310feb90. In the existing read-only archive experience query, acquire the already-selected canonical repository root at the original active-contract read point after lifecycle read admission. Keep its existing private PinnedRoot for both initial and repeated active-context reads within this one query. A read for a different committed root or an unconfirmed retained root goes through the existing partial-coverage path, including result clearing at the final comparison. The root stays absent when no context is requested. Reuse existing per-read bounded cap-std bytes, budget accounting, contract and summary parsing, amendment review, root checks, transaction read ownership, HEAD comparison and ordinary result ordering. Preserve separate archive enumeration and per-archive reads; do not change Knowledge cache publication, state, authority, roots, or create any public API. Fixed formatted blob ffac9cb1c442af59903b42907c2316802227f3df and unified diff SHA-256 25a7048aed2197eb52b3bbede82d34d21f5f2eb5b8090a95ef9ae8196e34c6af. After independent planned-first approval, exercise the ordinary public Knowledge query with the existing same-HEAD contract amendments and saved authority bytes fixture, plus ordinary exact and no-context queries. Run existing format, strict package lint, dependency direction, SSOT and guardrail. Treat normal fixture results and actual attached or native platform effects separately.",
+  "paths": [
+    "crates/cockpit-repository/src/knowledge_projection.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Review acquisition at the existing committed context boundary, one-query lifetime, continued old budget and admission checks, and original publication and read surfaces. Reused pin must still be confirmed at every repeated read.",
+      "evidence": [
+        "crates/cockpit-repository/src/knowledge_projection.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Run the ordinary existing read-only archive experience query in the synthetic attached repository with context change and normal selectors. Preserve input bytes and record observed output. A local run does not establish a real attached repository or another platform.",
+      "evidence": [
+        "crates/cockpit-repository/tests/knowledge_projection.rs"
+      ]
+    }
+  ]
+}
