@@ -1033,7 +1033,7 @@ fn execute_inner_until(
         }
         let failed_observation = workspace_failure_observation(
             record,
-            ownership.is_some() || linux_exclusive_workspace_group(group),
+            observe_cases || ownership.is_some() || linux_exclusive_workspace_group(group),
             state == "failed",
             &task_output_directory.path,
         );
