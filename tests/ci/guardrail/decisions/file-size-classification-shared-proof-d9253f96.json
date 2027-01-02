@@ -9,12 +9,10 @@
   ],
   "obligations": [
     {
-      "kind": "verus",
+      "kind": "verus_proof",
       "reason": "Verify the production-shared classification and existing exit and Core identity obligations with the registered fileSizeExit proof.",
       "evidence": [
-        "crates/cockpit-core/tests/formal/file_size_exit.rs",
-        "crates/cockpit-core/src/file_size_exit_rule.rs",
-        "crates/cockpit-core/src/file_size_policy.rs"
+        "crates/cockpit-core/tests/formal/file_size_exit.rs"
       ]
     },
     {
@@ -22,7 +20,8 @@
       "reason": "The production classifier and registered proof consume the same decision rules. Retain the existing Repository producer and physical Gate without weakening its evidence requirements.",
       "evidence": [
         "crates/cockpit-core/src/file_size_policy.rs",
-        "crates/cockpit-core/src/file_size_exit_rule.rs"
+        "crates/cockpit-core/src/file_size_exit_rule.rs",
+        "crates/cockpit-core/tests/formal/file_size_exit.rs"
       ]
     }
   ],
