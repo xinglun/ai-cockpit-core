@@ -32,12 +32,14 @@
   "gates": [],
   "retiredGates": [],
   "scopeCorrections": [],
-  "planRevision": null,
-  "contents": {},
+  "planRevision": "7b9d9a0b628ad261d005b2ff119f7ce7fb9d3cda",
+  "contents": {
+    "crates/cockpit-repository/src/project_governance/linked_update.rs": "100644 2da0cd9a27c96b2ebc050b982684ef6ca08bddfc"
+  },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI scoped fresh plan review)",
+    "reviewer": "OpenAI Codex (independent AI scoped fresh content review)",
     "independentOfImplementer": true,
-    "contentDigest": "3434914e02f278742fd1584f4cdd3debf42efb16c077a8043517b618573ef0ce",
-    "report": "sha256:586942254e7ce27cfe22e9ea0229ec8289614aa18792caea97b986b9e353b237"
+    "contentDigest": "77bdbdce301a02bb108c3d59144323cbd1d0bf1479c41bb3ecb648d3c66ee422",
+    "report": "sha256:11944010382d51c4023df51213dbf4b2570e0eb13b6dacc69d9763418847de5a"
   }
 }
