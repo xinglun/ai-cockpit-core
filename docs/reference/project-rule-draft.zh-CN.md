@@ -50,8 +50,12 @@ restriction = "deny"
 
 保存、暂存或只在本地提交，都不会激活规则。此提交路径可以在配置的 Git 目标写入并读取精确审核的候选，但不能证明托管方排他公开控制、项目规则登记状态或激活。结果中的 `hostAccessControl:false` 和 `projectRuleActivation:false` 表明候选已发布只代表 Git 事实，不代表法律规则生效。远端文件不存在也不能证明仓库从未启用规则。受保护的 Scope 和实际执行需有独立可信的当前登记状态与规则权限，精确绑定仓库、端点、引用及同步内容。权限无法验证、已启用规则缺失、变更或无法观察，都不等于获得许可。独立确认从未启用规则的项目可以仅使用产品规则；未登记保护操作的普通工作不增加审批并可继续。参见[受保护的宿主集成](hosted-object-effect.zh-CN.md)。项目规则只能增加限制，不能授权操作或覆盖 Core 规则。
 
-新增规则或收紧规则直接发布，不需要决定。删除规则、改变适用对象、放宽限制，或删除、改变发布预算，要先等待决定。规则文件在本入口之外被删除时，候选内容与最后一次记录的版本比较，因此重新加入更弱的规则同样需要等待。提交会把现行规则和拟议规则记录在 `.ai/decisions/<work-item>.rule-change.json`，返回 `awaiting_approval`，不发布任何内容，Work Item 状态显示需要人类决定。Agent 到此停止。项目规则负责人用 `ai-cockpit work-item rule-change-decision --repo <path> --id <work-item> --request <request> --human-decision approve_rule_change --actor <name> --authority-source <source> --reason <reason>` 记录指示，或记录 `reject_rule_change`；批准后重新提交未改动的规则。一个决定只覆盖一个分支末端上的一项精确变更，被拒绝的请求不会恢复。
+保留检查比较选择条件和限制。仅改标识仍视为保留。单纯新增规则或把 `require_review` 收紧为 `deny` 无需规则变更决定。删除规则、改变操作类型、目标或目的地且未保留原保护，或放宽 `deny`，均不通过保留检查。此时，满足其他条件的 `submit-project-rule` 请求会等待针对确切变更的批准。若文件在审查之外被删除，按最后记录的版本比较。历史不可读时不能认定原保护已保留。
 
-保证范围分两层。在 AI Cockpit 自身的提交入口内，没有针对该确切变更的批准记录，就不会生成或发送规则提交。入口之外没有保证：决定是自行声明的（`independentApprovalVerified:false`），持有 Git 凭据的任何人（包括 Agent）都可以记录它或直接推送远端。Agent 不得凭自己的判断记录决定。
+单纯新增预算无需决定。删除或更改已有发布预算，即使是调低容量，也需要决定。已登记预算消失时，普通提交也需要决定。委派提交使用已登记的预算。已登记预算消失、预算并非仅限容量或容量成员资格未确认时，委派提交会被拒绝。决定不能替代这些检查。普通 Contract 审查和受管分支发布另行检查，发现规则在批准范围外被删除或项目规则禁止时直接拒绝。
+
+每个 Work Item 仅最后一次提交可等待决定。决定命令不作为 MCP 工具提供。后续拒绝可撤回未使用的批准。等待决定时，提交会把现行规则和拟议规则记录在 `.ai/decisions/<work-item>.rule-change.json`，返回 `awaiting_approval`，不发布任何内容，Work Item 状态显示需要人类决定。Agent 到此停止。项目规则负责人用 `ai-cockpit work-item rule-change-decision --repo <path> --id <work-item> --request <request> --human-decision approve_rule_change --actor <name> --authority-source <source> --reason <reason>` 记录指示，或记录 `reject_rule_change`；批准后重新提交未改动的规则。一个决定只覆盖一个分支末端上的一项确切请求。该请求的当前决定为拒绝时不得发布。
+
+需要规则变更决定时，AI Cockpit 在生成或发送规则提交之前核对该确切变更的批准记录。入口之外没有这项保证。决定是自行声明的（`independentApprovalVerified:false`），持有 Git 凭据的任何人（包括 Agent）都可以记录它或直接推送远端。Agent 不得凭自己的判断记录决定。
 
 推送 Work Item 分支本身，见[发布 Work Item 分支](branch-publication.zh-CN.md)。

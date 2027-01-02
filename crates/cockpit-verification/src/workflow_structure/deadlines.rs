@@ -17,6 +17,67 @@ const LINUX_RELEASE_SOURCE_JOB_MINUTES: u16 = 120;
 pub const ORDINARY_LINUX_GATE_STEP_MINUTES: u16 = 90;
 pub const ORDINARY_LINUX_GATE_STEP_SECONDS: u64 = ORDINARY_LINUX_GATE_STEP_MINUTES as u64 * 60;
 pub const ORDINARY_LINUX_GATE_STEP_MILLIS: u64 = ORDINARY_LINUX_GATE_STEP_SECONDS * 1000;
+pub fn linux_diagnostic_timeouts(
+    profile: &super::workflow_profile::WorkflowProfile,
+) -> [(&'static str, String); 8] {
+    let setup = LINUX_CI_SETUP_MINUTES;
+    let cleanup = MIN_CLEANUP_MINUTES;
+    let prepare = 10;
+    let build = 25;
+    let budget = &profile.budgets;
+    let ordinary = ORDINARY_LINUX_GATE_STEP_MINUTES;
+    let release = budget.native_default_step_minutes;
+    let overhead = 4 * setup + prepare + build + 3 * cleanup;
+    let linux = "endsWith(inputs.native_target, '-unknown-linux-gnu')";
+    let setup_step = format!("${{{{ {linux} && {setup} || 135 }}}}");
+    let small = (ordinary + overhead).max(135);
+    let full = (release + overhead).max(budget.native_default_job_minutes);
+    [
+        (
+            "",
+            format!(
+                "${{{{ {linux} && (inputs.mode == 'release_tests' && {full} || {small}) || 135 }}}}"
+            ),
+        ),
+        ("Checkout exact diagnostic candidate", setup_step.clone()),
+        ("Checkout exact workflow tools", setup_step.clone()),
+        ("Install pinned Rust toolchain", setup_step),
+        (
+            "Prepare declared Linux Gate Cargo inputs",
+            prepare.to_string(),
+        ),
+        (
+            "Build Linux candidate diagnostic executor",
+            build.to_string(),
+        ),
+        (
+            "Run selected Linux Gates and record partial evidence explicitly",
+            format!(
+                "${{{{ inputs.mode == 'release_tests' && {} || {} }}}}",
+                release + cleanup,
+                ordinary + cleanup
+            ),
+        ),
+        (
+            "Retain bounded native Linux diagnostic receipt",
+            cleanup.to_string(),
+        ),
+    ]
+}
+
+#[test]
+fn diagnostic_envelope_keeps_setup_and_teardown_separate() {
+    let profile = &super::workflow_profile::PROFILE;
+    let times = linux_diagnostic_timeouts(profile);
+    assert!(times[0].1.contains("315 || 195"));
+    assert!(times[0].1.ends_with("|| 135 }}"));
+    assert!(times[6].1.contains("220 || 100"));
+    assert_eq!(times[7].1, "10");
+    for (job, owner) in [(195, 90), (315, 210)] {
+        assert_eq!(job - 4 * 10 - 10 - 25 - owner, 3 * 10);
+    }
+}
+
 const WINDOWS_REPOSITORY_JOB: &str = "windows-runtime-suites";
 const WINDOWS_REPOSITORY_JOB_MAX_MINUTES: u16 = 115;
 const WINDOWS_REPOSITORY_SUITE_MAX_MINUTES: u16 = 105;

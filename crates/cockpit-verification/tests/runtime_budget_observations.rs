@@ -6,7 +6,6 @@ use std::{
 };
 use tempfile::TempDir;
 
-// None is a directory. An empty regular file still has Some(bytes).
 type Snapshot = BTreeMap<PathBuf, Option<Vec<u8>>>;
 
 fn snapshot(root: &Path) -> Snapshot {
@@ -58,7 +57,6 @@ fn at_size(total: usize) -> TempDir {
 }
 
 fn assert_rule(dir: &TempDir, message: &str) {
-    // The optional input is always present. No Git index query is needed.
     assert!(
         fs::symlink_metadata(dir.path().join(GENERATED))
             .unwrap()
