@@ -50,5 +50,11 @@
         "crates/cockpit-repository/src/evidence_store.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "3643d0b8436b88dc7ababa7759bd4f48a92c5ba5374bea328540ed2622a126fb",
+    "report": "tests/ci/guardrail/reviews/contract-amendment-held-scan-independent-plan-6f3ed69a.md"
+  }
 }
