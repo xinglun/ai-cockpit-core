@@ -13,5 +13,11 @@
         "crates/cockpit-repository/src/lifecycle.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "6a56d51c6c466a8276ba87f0b79d98c11151432165bd55dcbbda734835b7083a",
+    "report": "tests/ci/guardrail/reviews/local-profile-cache-unused-import-independent-plan-d977980d.md"
+  }
 }
