@@ -21,5 +21,11 @@
         "crates/cockpit-repository/tests/review_correction.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "533611bb6ecd5f6ef8e8a56427d66a659303471e0e1a6394658e68b92097b119",
+    "report": "tests/ci/guardrail/reviews/review-ledger-held-root-independent-plan-b625eded.md"
+  }
 }
