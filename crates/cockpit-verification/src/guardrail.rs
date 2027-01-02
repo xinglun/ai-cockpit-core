@@ -117,7 +117,7 @@ pub enum ObligationKind {
     NotRequired,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Obligation {
     pub kind: ObligationKind,
@@ -188,7 +188,16 @@ pub struct Decision {
     #[serde(default)]
     pub contents: BTreeMap<String, Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    amendment: Option<ForwardAmendment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acceptance: Option<Acceptance>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ForwardAmendment {
+    parent: String,
+    predecessor: String,
 }
 
 impl Decision {
@@ -200,6 +209,13 @@ impl Decision {
     }
 
     fn accepted(&self) -> Result<bool, String> {
+        if self.amendment.is_some()
+            && (!self.gates.is_empty()
+                || !self.retired_gates.is_empty()
+                || !self.scope_corrections.is_empty())
+        {
+            return Ok(false);
+        }
         let current = self.plan_digest()?;
         Ok(self.acceptance.as_ref().is_some_and(|acceptance| {
             acceptance.independent_of_implementer
@@ -580,6 +596,11 @@ fn planned_first(git: &Git<'_>, base: (&str, &Tree), head: &str, decision: &Deci
     if !full_revision(revision)
         || !plan.accepted().unwrap_or(false)
         || shape(&plan) != shape(decision)
+        || plan.amendment != decision.amendment
+        || (decision.amendment.is_some()
+            && (plan.obligations != decision.obligations
+                || !plan.contents.is_empty()
+                || plan.plan_revision.is_some()))
         || git(&["merge-base", "--is-ancestor", revision, head]).is_err()
     {
         return false;
@@ -587,6 +608,9 @@ fn planned_first(git: &Git<'_>, base: (&str, &Tree), head: &str, decision: &Deci
     let Ok(then) = tree_of(git, revision) else {
         return false;
     };
+    if let Some(amendment) = &decision.amendment {
+        return forward_planned_first(git, base, head, revision, &then, decision, amendment);
+    }
     if decision
         .paths
         .iter()
@@ -606,6 +630,203 @@ fn planned_first(git: &Git<'_>, base: (&str, &Tree), head: &str, decision: &Deci
     };
     let after: BTreeSet<&str> = after.lines().collect();
     touching.lines().all(|commit| after.contains(commit))
+}
+
+fn decision_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn regular_mode(entry: &str) -> Option<&str> {
+    let (mode, object) = entry.split_once(' ')?;
+    (matches!(mode, "100644" | "100755") && full_revision(object)).then_some(mode)
+}
+
+fn amendment_history_kept(
+    git: &Git<'_>,
+    parent: &str,
+    head: &str,
+    revision: &str,
+    paths: &[String],
+    record: &str,
+) -> bool {
+    let range = format!("{parent}..{head}");
+    let since = format!("{revision}..{head}");
+    let (Ok(commits), Ok(after)) = (
+        text(git, &["rev-list", &range]),
+        text(git, &["rev-list", "--ancestry-path", &since]),
+    ) else {
+        return false;
+    };
+    let after: BTreeSet<&str> = after.lines().collect();
+    for commit in commits.lines() {
+        let mut args = vec![
+            "--literal-pathspecs",
+            "diff-tree",
+            "--root",
+            "-m",
+            "--no-renames",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "-z",
+            commit,
+            "--",
+            record,
+        ];
+        args.extend(paths.iter().map(String::as_str));
+        let Ok(changes) = git(&args) else {
+            return false;
+        };
+        for changed in changes
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+        {
+            if changed == record.as_bytes()
+                || !after.contains(commit)
+                || !paths.iter().any(|path| path.as_bytes() == changed)
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn canonical_decision<'a>(
+    records: &'a [(String, Decision)],
+    tree: &Tree,
+    id: &str,
+) -> Option<&'a Decision> {
+    let record = format!("{DECISIONS}{id}.json");
+    if !tree
+        .get(&record)
+        .is_some_and(|entry| regular_mode(entry).is_some())
+    {
+        return None;
+    }
+    let mut matching = records.iter().filter(|(_, item)| item.id == id);
+    let (path, decision) = matching.next()?;
+    (path == &record && matching.next().is_none()).then_some(decision)
+}
+
+fn obligation_evidence_fits(
+    git: &Git<'_>,
+    head: &str,
+    kind: ObligationKind,
+    evidence: &str,
+) -> bool {
+    match kind {
+        ObligationKind::VerusProof => registered_proof(git, head, evidence),
+        ObligationKind::NotRequired | ObligationKind::RuleWithdrawn => exists(git, head, evidence),
+        _ => evidence.ends_with(".rs") && exists(git, head, evidence),
+    }
+}
+
+fn forward_planned_first(
+    git: &Git<'_>,
+    base: (&str, &Tree),
+    head: &str,
+    revision: &str,
+    then: &Tree,
+    decision: &Decision,
+    amendment: &ForwardAmendment,
+) -> bool {
+    let parent = amendment.parent.as_str();
+    let predecessor = amendment.predecessor.as_str();
+    let paths: BTreeSet<_> = decision.paths.iter().collect();
+    if !full_revision(parent)
+        || parent == revision
+        || !decision_id(predecessor)
+        || !decision_id(&decision.id)
+        || predecessor == decision.id
+        || decision.baseline != base.0
+        || paths.is_empty()
+        || paths.len() != decision.paths.len()
+        || decision.contents.len() != paths.len()
+        || git(&["merge-base", "--is-ancestor", base.0, parent]).is_err()
+        || !text(git, &["rev-list", "--first-parent", revision])
+            .is_ok_and(|history| history.lines().any(|commit| commit == parent))
+    {
+        return false;
+    }
+    let record = format!("{DECISIONS}{predecessor}.json");
+    let current_record = format!("{DECISIONS}{}.json", decision.id);
+    let (Ok(parent_tree), Ok(after_tree), Ok(parent_records), Ok(plan_records), Ok(head_records)) = (
+        tree_of(git, parent),
+        tree_of(git, head),
+        all_decisions(git, parent),
+        all_decisions(git, revision),
+        all_decisions(git, head),
+    ) else {
+        return false;
+    };
+    let Some(prior) = canonical_decision(&parent_records, &parent_tree, predecessor) else {
+        return false;
+    };
+    let Some(current) = canonical_decision(&head_records, &after_tree, &decision.id) else {
+        return false;
+    };
+    if parent_tree.contains_key(&current_record)
+        || parent_records
+            .iter()
+            .any(|(_, item)| item.id == decision.id)
+        || canonical_decision(&plan_records, then, &decision.id).is_none()
+        || !serde_json::to_vec(current)
+            .is_ok_and(|bytes| serde_json::to_vec(decision).is_ok_and(|expected| bytes == expected))
+        || prior.baseline != base.0
+        || prior.amendment.is_some()
+        || !prior.accepted().unwrap_or(false)
+        || !planned_first(git, base, parent, prior)
+        || after_tree.get(&record) != parent_tree.get(&record)
+        || canonical_decision(&head_records, &after_tree, predecessor).is_none()
+        || prior.obligations.is_empty()
+        || !prior.obligations.iter().all(|obligation| {
+            decision.obligations.contains(obligation)
+                && (obligation.kind == ObligationKind::NotRequired
+                    || !obligation.evidence.is_empty())
+                && obligation.evidence.iter().all(|evidence| {
+                    obligation_evidence_fits(git, parent, obligation.kind, evidence)
+                })
+        })
+    {
+        return false;
+    }
+    let (Ok(parent_links), Ok(head_links)) = (link_targets(git, parent), link_targets(git, head))
+    else {
+        return false;
+    };
+    let proven_before = proven_sources(git, base.0);
+    for path in &decision.paths {
+        let (Some(before), Some(after)) = (parent_tree.get(path), after_tree.get(path)) else {
+            return false;
+        };
+        if is_record(path)
+            || !is_source(git, parent, path, &parent_links)
+            || !is_source(git, head, path, &head_links)
+            || !prior.paths.contains(path)
+            || base.1.get(path) == Some(before)
+            || prior.contents.get(path).and_then(Option::as_ref) != Some(before)
+            || then.get(path) != Some(before)
+            || before == after
+            || regular_mode(before).is_none()
+            || regular_mode(before) != regular_mode(after)
+            || decision.contents.get(path).and_then(Option::as_ref) != Some(after)
+            || ((is_pure_rule(path) || proven_before.contains(path))
+                && !prior.obligations.iter().any(|obligation| {
+                    obligation.kind == ObligationKind::VerusProof
+                        && obligation
+                            .evidence
+                            .iter()
+                            .any(|formal| proves(git, parent, formal, path))
+                }))
+        {
+            return false;
+        }
+    }
+    amendment_history_kept(git, parent, head, revision, &decision.paths, &record)
 }
 
 #[derive(Default, Eq, PartialEq)]
@@ -845,14 +1066,14 @@ fn gate_rows(git: &Git<'_>, revision: &str) -> Result<BTreeMap<String, Value>, S
     Ok(by_id)
 }
 
-fn all_decisions(git: &Git<'_>, head: &str) -> Result<Vec<Decision>, String> {
+fn all_decisions(git: &Git<'_>, head: &str) -> Result<Vec<(String, Decision)>, String> {
     let listing = git(&["ls-tree", "-r", "-z", "--name-only", head, "--", DECISIONS])?;
     let mut all = Vec::new();
     for path in listing.split(|byte| *byte == 0).filter(|p| !p.is_empty()) {
         let path = std::str::from_utf8(path).map_err(|_| "a decision path is not UTF-8")?;
         let decision: Decision = serde_json::from_slice(&blob(git, head, path)?)
             .map_err(|error| format!("invalid change decision {path}: {error}"))?;
-        all.push(decision);
+        all.push((path.to_owned(), decision));
     }
     Ok(all)
 }
@@ -989,7 +1210,11 @@ fn judge(
     releasing: bool,
 ) -> Result<Report, String> {
     let base = baseline.revision.as_str();
-    let history = all_decisions(git, head)?;
+    let history_records = all_decisions(git, head)?;
+    let history: Vec<Decision> = history_records
+        .iter()
+        .map(|(_, decision)| decision.clone())
+        .collect();
     let history_retired: BTreeSet<_> = history
         .iter()
         .flat_map(|decision| &decision.retired_gates)
@@ -1009,6 +1234,17 @@ fn judge(
         .filter(|decision| decision.baseline == base)
         .collect();
     let mut violations = Vec::new();
+    for (path, decision) in &history_records {
+        if decision.amendment.is_some()
+            && decision.baseline != base
+            && before_tree.get(path) != after_tree.get(path)
+        {
+            violations.push(format!(
+                "decision {}: forward amendment uses wrong baseline",
+                decision.id
+            ));
+        }
+    }
     let mut accepted = Vec::new();
     for decision in &decisions {
         let current = decision.accepted()?;
@@ -1036,6 +1272,17 @@ fn judge(
         .zip(&accepted)
         .map(|(decision, ok)| *ok && planned_first(git, (base, &before_tree), head, decision))
         .collect();
+    for ((decision, accepted), planned) in decisions.iter().zip(&accepted).zip(&planned) {
+        if decision.amendment.is_some() && !planned {
+            let reason =
+                if *accepted && decision.plan_revision.is_none() && decision.contents.is_empty() {
+                    "pending forward amendment"
+                } else {
+                    "invalid forward amendment"
+                };
+            violations.push(format!("decision {}: {reason}", decision.id));
+        }
+    }
 
     let changed = changed_paths(git, base, head)?;
     let linked = link_targets(git, head)?;
@@ -1122,13 +1369,7 @@ fn judge(
                 violations.push(format!("decision {} names no evidence", decision.id));
             }
             for evidence in &obligation.evidence {
-                let fits = match obligation.kind {
-                    ObligationKind::VerusProof => registered_proof(git, head, evidence),
-                    ObligationKind::NotRequired | ObligationKind::RuleWithdrawn => {
-                        exists(git, head, evidence)
-                    }
-                    _ => evidence.ends_with(".rs") && exists(git, head, evidence),
-                };
+                let fits = obligation_evidence_fits(git, head, obligation.kind, evidence);
                 if !fits {
                     violations.push(format!(
                         "decision {} evidence {evidence} does not carry its obligation",
