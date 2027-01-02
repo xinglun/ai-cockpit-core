@@ -28,8 +28,6 @@ fn local_git(root: &Path) -> Command {
     command
 }
 
-// The original review tree locates versions only. Their editorial role is
-// established separately by Reader's independently reviewed projection.
 const REVIEW_TREE: &str = "01e870560b5a33cff0cc111d5ab900725f46ac94";
 
 #[derive(Debug, PartialEq, Eq)]

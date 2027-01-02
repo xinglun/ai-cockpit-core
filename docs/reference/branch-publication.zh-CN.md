@@ -22,7 +22,7 @@ verificationGate: docs_acceptance
 - 开发基线上的现行项目规则允许向配置的目标发布。开发基线从未有过规则文件的仓库不增加限制。文件以前存在、现在没有时不发送：要停用规则，应经批准提交一个空规则文件。入口需要已记录的开发基线：首次接入时有多个候选会询问，其他情况用 `attach --development-base <remote>:<branch>` 设置。远端必须是本地路径或规范 SSH，本入口不支持 HTTPS。浅克隆历史无法判断时同样不发送。这项检查发现不了远端历史被改写，或开发基线、远端被切换。
 - 发送前立即重新确认精确的提交、规则和目标。推送是带 lease 保护的快进推送，目标为本地或规范 SSH 远端，不使用仓库的 hook 和配置。
 
-结果为 `refused`（未发送）、`awaiting_approval`、`published` 或 `unconfirmed`。遇到 `unconfirmed` 时重跑同一命令回读远端。
+结果为 `refused`（未发送）、`awaiting_approval`、`published` 或 `unconfirmed`。 现有入口没有同步会话，普通 Contract 与受管分支发布按相同的当前规则审查。Contract 变更后须重新预检并建立检查点。发送结果未确认时只回读远端，不重复发送。再次运行命令时，若远端分支尖端不同且检查通过，仍可能发送。
 
 发送前，入口先在 `.ai/evidence/publications/` 下记录将要发布的内容；写不进去就不发送。之后追加每次尝试的结果，`ai-cockpit audit query` 可列出尝试和已记录的决定。没有结果的尝试可能已到达远端，也可能没有。这些是本地记录，不是远端出具的证明。
 

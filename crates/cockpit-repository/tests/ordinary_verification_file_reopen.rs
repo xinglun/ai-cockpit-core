@@ -1,4 +1,3 @@
-//! File readback only. The evidence reader returns bytes, not a recovery decision.
 use cockpit_core::Digest;
 use cockpit_protocol::digest_json;
 use cockpit_repository::{
@@ -56,7 +55,6 @@ fn write_fixture(root: &Path, repository: &str, full: bool) -> (Vec<u8>, Digest)
         verification_admission: None,
     };
     let mut wire = serde_json::to_value(evidence).unwrap();
-    // Publication omits the receipt key when only a digest is retained.
     if !full {
         wire.as_object_mut().unwrap().remove("receipt");
     }

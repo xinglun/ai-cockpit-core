@@ -659,7 +659,6 @@ fn build_runtime_lineage(repository: &Path, late_parity: bool) -> Result<(), Str
             &repository.join(format!("{ACTIVE}/{ACTIVE_SUCCESSOR}.contract.json")),
         )
         .map_err(|error| error.to_string())?;
-        checkpoint_work_item(repository, ACTIVE_SUCCESSOR).map_err(|error| error.to_string())?;
     }
     write_pending_ledgers(
         repository,

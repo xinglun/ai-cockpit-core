@@ -211,7 +211,6 @@ impl ProjectRuleDraft {
         Ok(Self(rules))
     }
 
-    /// Whether every rule in `self` survives in `next`, unchanged or tightened.
     pub fn is_retained_by(&self, next: &Self) -> bool {
         use ProjectRuleRestriction::Deny;
         self.0.iter().all(|old| {

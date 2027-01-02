@@ -1,4 +1,3 @@
-//! Reopening evidence over stdio observes bytes only. No recovery is requested.
 #[path = "support/pinned_fixture_cli.rs"]
 mod pinned_fixture_cli;
 
@@ -36,7 +35,6 @@ fn assert_fixture(root: &Path, bytes: &[u8]) {
 }
 
 fn requests(id: u64, address: Value) -> fs::File {
-    // A finite input stream supplies EOF immediately after the single read.
     let mut input = tempfile::tempfile().unwrap();
     for message in [
         json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{
@@ -70,7 +68,6 @@ fn fresh_mcp_processes_read_the_same_unknown_evidence_by_path_and_id() {
         "result":"unknown",
         "observations":[]
     });
-    // Include formatting and a final newline in the raw file digest.
     let mut bytes = serde_json::to_vec_pretty(&observation).unwrap();
     bytes.push(b'\n');
     let expected = json!({

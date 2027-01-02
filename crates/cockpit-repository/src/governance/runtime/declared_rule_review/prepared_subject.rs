@@ -106,15 +106,12 @@ impl QualifiedConfiguredRuleCandidate<'_> {
         &self.subject.revision
     }
 
-    /// Exactly what the responsible person is asked to approve.
     pub(crate) fn change_request(
         &self,
         root: &Path,
         enrolled_origin: Option<&Digest>,
     ) -> Result<RuleChangeRequest, NativeObjectRuleReviewError> {
         let subject = self.subject;
-        // A file that vanished from the base is compared with its last version,
-        // so removing it elsewhere cannot turn a weaker rule set into an addition.
         let mut removed = false;
         let mut history_unreadable = false;
         let mut previous = None;
@@ -714,7 +711,6 @@ fn prepare_subject(
 mod prepared_rule;
 use prepared_rule::{same_configured_review_gate, same_prepared_subject};
 
-/// Display labels for the exact change shown to the person deciding.
 const fn effect_label(effect: ProjectRuleEffect) -> &'static str {
     match effect {
         ProjectRuleEffect::ReadProtected => "read_protected",

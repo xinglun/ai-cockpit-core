@@ -65,10 +65,6 @@ pub(crate) fn observe_active_capacity(
     }))
 }
 
-/// The budget origin this clone already enrolled for `repository`, if any.
-/// The configured target only describes its current tip, so a rule file deleted
-/// outside review would otherwise read as "never enrolled". An unreadable record
-/// is `Err`, never "not enrolled".
 pub(crate) fn retained_enrollment_origin(
     journal: &Dir,
     journal_path: &Path,

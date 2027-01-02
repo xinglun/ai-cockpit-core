@@ -268,8 +268,6 @@ fn submit_once(
     }
 }
 
-/// Submits, and when the change waits for a decision, records the synthetic
-/// owner's approval of that exact request and submits the unchanged rule again.
 fn submit(
     root: &Path,
     wi: &str,

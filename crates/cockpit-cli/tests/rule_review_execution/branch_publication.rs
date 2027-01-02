@@ -11,8 +11,6 @@ struct Publication {
 }
 
 impl Publication {
-    /// A checkpointed Work Item on branch `agent`, scoped to `notes.txt`, in a
-    /// repository whose development base publishes `rules`.
     fn new(rules: &str) -> Self {
         Self::with_rules(Some(rules))
     }
@@ -84,7 +82,6 @@ impl Publication {
         }
     }
 
-    /// Intake only admits an operation the project says it supports.
     fn declare_publication_capability(&self) {
         let snapshot = cockpit_git::GitRepository::discover(&self.linked)
             .unwrap()
@@ -271,7 +268,6 @@ fn a_review_rule_waits_for_a_decision_on_the_exact_commit() {
     assert_eq!(sent["structuredContent"]["state"], "published", "{sent}");
     assert_eq!(case.remote_tip().as_deref(), Some(first.as_str()));
 
-    // The approval covered one commit only.
     case.commit("notes.txt", "second");
     let (ok, waiting) = case.publish();
     assert!(!ok && waiting["state"] == "awaiting_approval", "{waiting}");

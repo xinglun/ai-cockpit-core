@@ -1,4 +1,3 @@
-//! Wire observations only. No recording, publication or recovery is performed.
 #[path = "../src/lifecycle/verification_retained_generation_rule.rs"]
 mod retained;
 

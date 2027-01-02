@@ -1,12 +1,8 @@
-//! Admission of repository gates. The rule is shared with its Verus proof.
-
 mod rule;
 
 use rule::is_no;
 pub use rule::{Answer, Assessment, InputEvidence, Territory};
 
-/// A new or changed gate. `unique` means no accepted witness already covers the
-/// same fact, `accepted` that someone independent of the author accepted it.
 #[must_use]
 pub fn new_gate_admitted(
     assessment: Assessment,
@@ -18,7 +14,6 @@ pub fn new_gate_admitted(
     rule::new_gate_admitted!(assessment, territory, evidence, unique, accepted)
 }
 
-/// Whether a gate frozen in the trusted baseline may keep running unchanged.
 #[must_use]
 pub fn legacy_gate_kept(frozen_identity: bool, releasing: bool, replaced: bool) -> bool {
     rule::legacy_gate_kept!(frozen_identity, releasing, replaced)
@@ -29,7 +24,6 @@ pub fn gate_removal_admitted(replacement_accepted: bool, requirement_withdrawn: 
     rule::gate_removal_admitted!(replacement_accepted, requirement_withdrawn)
 }
 
-/// Whether one changed source is covered by the accepted change decisions.
 #[must_use]
 pub fn change_reconciled(
     named: bool,
