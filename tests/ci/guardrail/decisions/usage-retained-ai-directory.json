@@ -1,0 +1,44 @@
+{
+  "id": "usage-retained-ai-directory",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective change on actual linear parent 4db7c411808ede94e244077860f9b590cffc5dd8 after the independently reviewed guardrail and three exact forward corrections; proceed only after the final checker confirms original 32 inherited violations, 328 Gates, and remote develop is fixed to that parent. The original plan 808c248c36319e55702f0e7906bbac9d26292e48, original prior receipt e917f3e2cfe1b6f440d13bb317cfa930e672423f and original source 946d7d7e01f0ed1ae9c8f9cb0061384c90b3f849 identify retained requirements and historical evidence only; this plan requires fresh independent prior and content receipts on the new line. The separate canonical quarantinedCloseUsage registration relocation has actual fixed-tree scope review and four proof stages on 06ad917; do not treat this as current usage proof or earlier product content acceptance. Observe or record usage with one already-open .ai directory per operation and borrow it for the existing relative evidence and usage lock paths. Preserve writer lock-before-create, reader missing-directory-before-lock, existing locking and original absence/error/byte handling, record attribution, frozen consistency, all existing permission/admission checks and path scope. No new Gate or filesystem authority. Exact source 170a4a784a521ecdfc3bbe7c15ab0e4598f7baf2 to 0bcaaaef903cacb7126f95986ec5d5c23706fcbe. Patch SHA-256 e3a280416b57197558a944b8cbcbc6e32dc74ea69379c7db2a5e79bd13c70624. Run the existing actual usage and audit query entry fixtures, both existing proof registrations exactCloseReplay and quarantinedCloseUsage with all phases, and strict context checks on the fixed downstream tree. No claimed other native hosts or production activity.",
+  "paths": [
+    "crates/cockpit-repository/src/usage.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Only reuse the same .ai handle at existing lock and evidence call sites.",
+      "evidence": [
+        "crates/cockpit-repository/src/usage.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Preserve both existing usage-input registrations and exact original phases.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/exact_close_replay.rs",
+        "crates/cockpit-repository/tests/formal/quarantined_close_usage.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Use existing ordinary isolated receipt round trips, incomplete lock behavior and audit query. Other hosts remain open.",
+      "evidence": [
+        "crates/cockpit-repository/tests/usage.rs",
+        "crates/cockpit-repository/tests/audit_query.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped fresh plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "8c45f11556157c955089c197f0a60544b9a65396f2716be2ff1ccf3ba261318a",
+    "report": "sha256:216213d5882141e977e5080082cf18f90fe629629d415287f176303500a03c96"
+  }
+}
