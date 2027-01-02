@@ -1,0 +1,34 @@
+{
+  "id": "terminal-retirement-held-areas",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective change on the independently accepted migration successor 0390d9189c348ca7ac66bd3dead61c50eaa70ba3. Use the exact already-held archive and decisions directories from Areas to reread the retirement manifest, receipt, and member files during terminal archive observation. Keep other callers on the existing two-directory acquisition path; both routes use the existing validation body. Preserve receipt and manifest conditions, member order and limits, diagnostics, root and subject verification, final pending-marker and manifest rereads, and existing unknown outcomes. No new capability, fallback, state change, or Gate. Exact review bytes: crates/cockpit-repository/src/retirement_archive.rs 0edf2cb88821451209c599e20edc4ae913d891de to f5b27d9536047e1e0b8bec55f5b5af0c060b0858; crates/cockpit-repository/src/lifecycle_lock_guard/archive_transaction/terminal_observation.rs 62349d8812f7f251d7b9b00dcd4820bb1d50eb4b to 34ea34fa888d2ff161835a1b586f077532f5e2f1. Patch SHA-256 6e43c9108c668f0715bbbd7ad1d5f8419e8f68d55b76d9d0a512874a80d7e73e. Existing archivePublicationRecovery and archiveTerminalObservation with all prescribed phases apply. Execute the existing normal lost-final-reply fixture on the exact implementation tree, original structural and quality checks, and both proof registrations. Actual runtime custody and other native hosts require separate evidence.",
+  "paths": [
+    "crates/cockpit-repository/src/retirement_archive.rs",
+    "crates/cockpit-repository/src/lifecycle_lock_guard/archive_transaction/terminal_observation.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Check the existing locked subject, area holder, relative bounded reads, unchanged original validation and terminal checks.",
+      "evidence": [
+        "crates/cockpit-repository/src/retirement_archive.rs",
+        "crates/cockpit-repository/src/lifecycle_lock_guard/archive_transaction/terminal_observation.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Retain both existing registrations, source associations and all prescribed assertions and phases.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/archive_publication_recovery.rs",
+        "crates/cockpit-repository/tests/formal/archive_terminal_observation.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Existing isolated ordinary test uses the actual terminal and retirement projection entry points, retaining the original immutable observation checks. Other native hosts remain open.",
+      "evidence": [
+        "crates/cockpit-repository/src/lifecycle_lock_guard/archive_transaction/tests/terminal_reply.rs"
+      ]
+    }
+  ]
+}
