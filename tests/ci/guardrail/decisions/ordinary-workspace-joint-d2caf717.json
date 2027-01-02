@@ -78,5 +78,11 @@
     "crates/cockpit-cli/tests/workspace_package_runner.rs": "100644 a9285999a42f6838c0ce858ae91ad0afe9f56b10",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_negative_registry.rs": "100644 1934c79d824b17f36628cef6d9530012694336de",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/required_checks_proofs.rs": "100644 ee1b0a606eaa8da454f432e1c35d164405494275"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "1eba9368aa8e11eabc9f20d38bca7f8afa123a429ed539b0b38dd3b502d1dac2",
+    "report": "tests/ci/guardrail/reviews/audit-outcome-carryover-independent-plan-e5677464.md"
   }
 }

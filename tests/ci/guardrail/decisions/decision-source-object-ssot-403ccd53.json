@@ -16,5 +16,11 @@
   ],
   "contents": {
     "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs": "100644 5270a8f35f3157d51abce51e8d44effdab1124e9"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "06baa10ab6e3c629c54adb08b66576cc4787929143d028f620fa304ae32b074d",
+    "report": "tests/ci/guardrail/reviews/audit-outcome-carryover-independent-plan-e5677464.md"
   }
 }

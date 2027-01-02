@@ -143,5 +143,11 @@
     "crates/cockpit-repository/tests/ordinary_verification_file_reopen.rs": "100644 0720b999e9d27e742eec2dac24b35503b07375aa",
     "crates/cockpit-cli/tests/rule_review_execution/branch_publication.rs": "100644 399be26f1ccbf99326c1011a74dd447f0c672a69",
     "crates/cockpit-cli/tests/rule_review_execution/rule_retention.rs": "100644 76b295cd6242c35317b226843f21fb6b45b00fae"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "3619976bd45bee8eba1a872119972725132d86fdd8dd6df85b090effbc8c9833",
+    "report": "tests/ci/guardrail/reviews/audit-outcome-carryover-independent-plan-e5677464.md"
   }
 }

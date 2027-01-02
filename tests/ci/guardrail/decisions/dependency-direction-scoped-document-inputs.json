@@ -20,5 +20,11 @@
   "requirement": "Prospective independent scope correction on e2dfd60bf36f14b7a6da67d45607890b650998de, tree b4bd3ae0b36a56c7e6cadad141ebcfb91360154e, companion to the shared scoped presence checker decision. The only target is the existing repository Gate manifest. Its formal preimage is unchanged, and the exact postimage is cc5f9554f61ca29c7015b7954ff3a32a7f985ba0; unified diff SHA-256 2204ee6731b7257694b33d0e13f8d63ece33d01c7d918e1b8a9a32d4f9e842bd. For ci_dependency_direction add only the four existing module declaration and leaf source paths, after the existing projection-boundary pattern. Use the current authority and scope correction route. Retain every existing impact pattern, command, applicability condition, dependency, ordering, candidate preflight setting and every other row. Require independent acceptance of the exact change and verify the existing impact planner, the existing dependency-direction command, the source structure tests, SSOT, inventory and unchanged guardrail on the fixed candidate. A candidate with an edited manifest does not attest natural scheduling for a leaf-only change. Retain that pending legitimate subsequent evidence separately. Do not construct a baseline or start hosted execution.",
   "scopeCorrections": [
     "ci_dependency_direction"
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "68367293d259a96645fe02fd98f204e817e3138273a1fc2b983f8e8050bcb824",
+    "report": "tests/ci/guardrail/reviews/audit-outcome-carryover-independent-plan-e5677464.md"
+  }
 }

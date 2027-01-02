@@ -96,5 +96,11 @@
   "contents": {
     "crates/cockpit-cli/src/workspace_package_runner/amendment_partition.rs": "100644 9102f4f4d2620aac108b6df4a5cdb0ade2278229",
     "crates/cockpit-cli/src/workspace_package_runner/owned_failure.rs": "100644 29b51961eaab585032582981d4dd9ebe25fb9a0d"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "c639fbac99f57b627c7850f838bf3e2c209f6d46f87713fc502667ba2de44c4e",
+    "report": "tests/ci/guardrail/reviews/audit-outcome-carryover-independent-plan-e5677464.md"
   }
 }

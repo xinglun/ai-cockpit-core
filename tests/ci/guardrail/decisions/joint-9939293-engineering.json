@@ -329,5 +329,11 @@
     "crates/cockpit-repository/src/task_authorization/capacity_roster.rs": "100644 75bf8817a58381670f41c7001cd035fd2b8b7271",
     "crates/cockpit-verification/src/bin/projection_boundary/proof_spec_guard.rs": "100644 0dc670aeb3d19198a465e7c672fdf0b14ccdf9eb",
     "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/run.rs": "100644 225f3802e0bee75a607bc7b4193e374a8b937ce6"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "f3408d197fb08922b9c830629252e8afc986a3e0d997f718a14d6ca409f9c818",
+    "report": "tests/ci/guardrail/reviews/audit-outcome-carryover-independent-plan-e5677464.md"
   }
 }
