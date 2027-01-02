@@ -47,6 +47,96 @@ pub(super) struct PredecessorCandidate {
     checkpointed_verification: bool,
 }
 
+fn require_file(path: &Path, is_file: bool) -> Result<(), ObserverError> {
+    if !is_file {
+        return Err(state_error(
+            path,
+            "amendment history contains a non-file entry",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn scan_io<T>(path: &Path, result: std::io::Result<T>) -> Result<T, ObserverError> {
+    result.map_err(|source| ObserverError::Read {
+        path: path.into(),
+        source,
+    })
+}
+
+#[cfg(unix)]
+fn finish_scan(
+    result: Result<(), ObserverError>,
+    identity: Result<(), ObserverError>,
+) -> Result<(), ObserverError> {
+    identity?;
+    result
+}
+
+#[cfg(unix)]
+fn scan_held(
+    directory: &Path,
+    held: &cap_std::fs::Dir,
+    confirm: impl Fn() -> Result<(), ObserverError>,
+    mut visit: impl FnMut(std::ffi::OsString, std::path::PathBuf, bool) -> Result<(), ObserverError>,
+) -> Result<(), ObserverError> {
+    confirm()?;
+    let result = (|| {
+        for entry in scan_io(directory, held.entries())? {
+            let name = scan_io(directory, entry)?.file_name();
+            let path = directory.join(&name);
+            let metadata = scan_io(&path, held.symlink_metadata(&name))?;
+            visit(name, path, metadata.file_type().is_file())?;
+        }
+        Ok(())
+    })();
+    finish_scan(result, confirm())
+}
+
+fn journal_chain(
+    root: &Path,
+    root_dir: &cap_std::fs::Dir,
+    work_item_id: &str,
+    directory: &Path,
+) -> Result<[cap_std::fs::Dir; 3], ObserverError> {
+    let ai = crate::open_cap_directory_nofollow_strict(root_dir, ".ai", &root.join(".ai"))?;
+    let evidence =
+        crate::open_cap_directory_nofollow_strict(&ai, "evidence", &root.join(".ai/evidence"))?;
+    let journal = crate::open_cap_directory_nofollow_strict(
+        &evidence,
+        &format!("{work_item_id}.contract-amendments"),
+        directory,
+    )?;
+    Ok([ai, evidence, journal])
+}
+
+#[cfg(unix)]
+fn confirm_chain(
+    root: &Path,
+    root_dir: &cap_std::fs::Dir,
+    work_item_id: &str,
+    directory: &Path,
+    held: &[cap_std::fs::Dir; 3],
+) -> Result<(), ObserverError> {
+    use crate::legacy_closeout_source::directory_identity;
+    let current = journal_chain(root, root_dir, work_item_id, directory)?;
+    let paths = [
+        root.join(".ai"),
+        root.join(".ai/evidence"),
+        directory.to_owned(),
+    ];
+    for ((before, now), path) in held.iter().zip(&current).zip(paths) {
+        if directory_identity(&path, before)? != directory_identity(&path, now)? {
+            return Err(state_error(
+                &path,
+                "amendment history directory identity changed",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn load_history_with_predecessor(
     root: &Path,
     work_item_id: &str,
@@ -57,25 +147,31 @@ pub(super) fn load_history_with_predecessor(
     if !directory.exists() {
         return Ok((Vec::new(), None, None));
     }
-    let pinned_directory = if predecessor.is_some() {
+    let held = if predecessor.is_some() {
         let root_dir = cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority())
             .map_err(|source| ObserverError::Read {
                 path: root.into(),
                 source,
             })?;
-        let ai = crate::open_cap_directory_nofollow_strict(&root_dir, ".ai", &root.join(".ai"))?;
-        let evidence =
-            crate::open_cap_directory_nofollow_strict(&ai, "evidence", &root.join(".ai/evidence"))?;
-        Some(crate::open_cap_directory_nofollow_strict(
-            &evidence,
-            &format!("{work_item_id}.contract-amendments"),
-            &directory,
-        )?)
+        let chain = journal_chain(root, &root_dir, work_item_id, &directory)?;
+        #[cfg(unix)]
+        {
+            Some((root_dir, chain))
+        }
+        #[cfg(not(unix))]
+        {
+            let [_, _, journal] = chain;
+            Some(journal)
+        }
     } else {
         None
     };
+    #[cfg(unix)]
+    let pinned_directory = held.as_ref().map(|(_, chain)| &chain[2]);
+    #[cfg(not(unix))]
+    let pinned_directory = held.as_ref();
     let read_record = |path: &Path| -> Result<Value, ObserverError> {
-        let Some(pinned) = pinned_directory.as_ref() else {
+        let Some(pinned) = pinned_directory else {
             return crate::read_json(path);
         };
         let name = path
@@ -92,26 +188,11 @@ pub(super) fn load_history_with_predecessor(
         serde_json::from_slice(&bytes).map_err(|error| state_error(path, error.to_string()))
     };
     let mut records = BTreeMap::<u64, (Option<PreparedRecord>, Option<CommittedRecord>)>::new();
-    for item in fs::read_dir(&directory).map_err(|source| ObserverError::Read {
-        path: directory.clone(),
-        source,
-    })? {
-        let item = item.map_err(|source| ObserverError::Read {
-            path: directory.clone(),
-            source,
-        })?;
-        let path = item.path();
-        let metadata = fs::symlink_metadata(&path).map_err(|source| ObserverError::Read {
-            path: path.clone(),
-            source,
-        })?;
-        if !metadata.file_type().is_file() {
-            return Err(state_error(
-                &path,
-                "amendment history contains a non-file entry",
-            ));
-        }
-        let name = item.file_name();
+    let mut visit = |name: std::ffi::OsString,
+                     path: std::path::PathBuf,
+                     is_file: bool|
+     -> Result<(), ObserverError> {
+        require_file(&path, is_file)?;
         let name = name.to_string_lossy();
         let Some((sequence, suffix)) = name.split_once('.') else {
             return Err(state_error(
@@ -144,7 +225,39 @@ pub(super) fn load_history_with_predecessor(
                 ));
             }
         }
+        Ok(())
+    };
+    match &held {
+        #[cfg(unix)]
+        Some((root_dir, chain)) => scan_held(
+            &directory,
+            &chain[2],
+            || confirm_chain(root, root_dir, work_item_id, &directory, chain),
+            &mut visit,
+        )?,
+        _ => {
+            for item in fs::read_dir(&directory).map_err(|source| ObserverError::Read {
+                path: directory.clone(),
+                source,
+            })? {
+                let item = item.map_err(|source| ObserverError::Read {
+                    path: directory.clone(),
+                    source,
+                })?;
+                let path = item.path();
+                let metadata =
+                    fs::symlink_metadata(&path).map_err(|source| ObserverError::Read {
+                        path: path.clone(),
+                        source,
+                    })?;
+                visit(item.file_name(), path, metadata.file_type().is_file())?;
+            }
+        }
     }
+
+    // Keep only the original journal handle alive after the first scan.
+    #[cfg(unix)]
+    let _journal = held.map(|(_, [_, _, journal])| journal);
 
     let mut receipts = Vec::new();
     let mut resource_transition_deferred_reviews: Vec<(u64, Digest, Digest, Digest)> = Vec::new();
@@ -663,3 +776,6 @@ pub(super) fn observed_inputs(root: &Path) -> Result<(Digest, Digest), ObserverE
     })?;
     Ok((source_snapshot, environment))
 }
+
+#[cfg(all(test, unix))]
+mod held_scan_tests;
