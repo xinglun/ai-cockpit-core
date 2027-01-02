@@ -24,7 +24,57 @@ fn token(line: &str, prefix: &str) -> bool {
         })
 }
 
-fn selected(line: &str) -> Vec<&'static str> {
+fn source_object_matches(relative: &str, source: &str) -> Option<(usize, usize)> {
+    let id = relative
+        .strip_prefix("tests/ci/guardrail/decisions/")?
+        .strip_suffix(".json")?;
+    if id.is_empty() || id.contains('/') || !source.contains("900") {
+        return None;
+    }
+    let decision: cockpit_verification::guardrail::Decision = serde_json::from_str(source).ok()?;
+    let marker = "\nOriginal sources:\n";
+    if decision.id != id
+        || decision.paths.is_empty()
+        || decision.requirement.matches(marker).count() != 1
+    {
+        return None;
+    }
+    let (_, listing) = decision.requirement.split_once(marker)?;
+    let mut records = listing.split('\n');
+    let mut seen = std::collections::BTreeSet::new();
+    let mut matches = 0;
+    for path in &decision.paths {
+        let (oid, name) = records
+            .next()?
+            .strip_prefix("100644 blob ")?
+            .split_once('\t')?;
+        if name != path
+            || !seen.insert(name)
+            || name.split('/').any(|part| matches!(part, "" | "." | ".."))
+            || name.contains(['\\', '"'])
+            || name.chars().any(char::is_control)
+            || !matches!(oid.len(), 40 | 64)
+            || !oid
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+            || !oid.bytes().any(|b| b.is_ascii_alphabetic())
+        {
+            return None;
+        }
+        matches += oid.matches("900").count();
+    }
+    if records.next().is_some() || matches == 0 || source.matches("\"requirement\"").count() != 1 {
+        return None;
+    }
+    let value = serde_json::to_string(&decision.requirement).ok()?;
+    let field = format!("\"requirement\": {value}");
+    let line = source
+        .lines()
+        .position(|line| line.trim().trim_end_matches(',') == field)?;
+    Some((line, matches))
+}
+
+fn selected(line: &str, source_matches: usize) -> Vec<&'static str> {
     let mut families = Vec::new();
     if ["macos-", "ubuntu-", "windows-"]
         .iter()
@@ -68,7 +118,7 @@ fn selected(line: &str) -> Vec<&'static str> {
         families.push("action pin");
     }
     if line.contains("timeout-minutes")
-        || (line.contains("900") && {
+        || (line.matches("900").count() > source_matches && {
             let lower = line.to_ascii_lowercase();
             ["timeout", "budget", "deadline", "duration"]
                 .iter()
@@ -309,8 +359,12 @@ fn collect(root: &Path, dir: &Path, output: &mut Vec<Reference>) -> Result<(), S
         );
         let source = fs::read_to_string(&path).map_err(|e| format!("{relative}: {e}"))?;
         let mut lines = BTreeMap::<&str, Vec<&str>>::new();
-        for line in source.lines().map(str::trim) {
-            let mut families = selected(line);
+        let metadata = source_object_matches(&relative, &source);
+        for (index, line) in source.lines().map(str::trim).enumerate() {
+            let source_matches = metadata
+                .filter(|(row, _)| *row == index)
+                .map_or(0, |(_, count)| count);
+            let mut families = selected(line, source_matches);
             if exact_budget_owner && !line.is_empty() && !families.contains(&"time budget") {
                 families.push("time budget");
             }
@@ -416,6 +470,64 @@ pub(super) fn refresh_projections(root: &Path, paths: &[&str]) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decision_object_ids_are_distinct_from_time_values() {
+        let repo = tempfile::tempdir().unwrap();
+        let path = "tests/ci/guardrail/decisions/example.json";
+        let file = repo.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let oid = "ed47b15450e61fd4d28bd3218362e2e0b67900d7";
+        let record = format!("100644 blob {oid}\tsrc/lib.rs");
+        let decision = |text: &str, rows: &str| {
+            serde_json::to_string_pretty(&serde_json::json!({
+                "id": "example", "baseline": "a".repeat(40),
+                "requirement": format!("{text}\nOriginal sources:\n{rows}"),
+                "paths": ["src/lib.rs"], "obligations": []
+            }))
+            .unwrap()
+        };
+        let source = decision("Check budget and RUNNER_TEMP", &record);
+        fs::write(&file, &source).unwrap();
+        let actual = snapshot(repo.path()).unwrap();
+        let line = source
+            .lines()
+            .find(|line| line.contains(oid))
+            .unwrap()
+            .trim();
+        assert_eq!(
+            actual,
+            vec![Reference {
+                path: path.into(),
+                family: "Git and temporary environment".into(),
+                occurrences: 1,
+                sha256: format!("{:x}", Sha256::digest(format!("{line}\n").as_bytes())),
+            }]
+        );
+        for input in [
+            decision("budget 900", &record),
+            decision("timeout-minutes", &record),
+            decision(&format!("budget {oid}"), &record),
+            decision("budget", &format!("{record}\n{record}")),
+            decision("budget", &record.replace("src/lib.rs", "src/main.rs")),
+            decision("budget", &record.replace(oid, &"9000".repeat(10))),
+            decision("budget", &record.replace("blob", "tree")),
+            source.replace("example", "other"),
+            source.replace("Check budget", "Check budget 900"),
+            format!("budget {oid}"),
+        ] {
+            fs::write(&file, &input).unwrap();
+            assert!(
+                snapshot(repo.path())
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry.family == "time budget"),
+                "{input}"
+            );
+        }
+        assert!(selected("budget 900", 0).contains(&"time budget"));
+        assert_eq!(source_object_matches("example.json", &source), None);
+    }
 
     #[test]
     fn budget_owners_are_exactly_bound() {
