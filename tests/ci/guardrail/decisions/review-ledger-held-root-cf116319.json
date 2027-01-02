@@ -1,0 +1,25 @@
+{
+  "id": "review-ledger-held-root-cf116319",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective single-source migration on independently accepted Knowledge successor cf1163193f980fe4535ea9e93749331c56f58243. The protected source formal preimage and current blob are c2a5aa054a18c69b5b5fbde6867e3b274560c7a3. The denial-only review ledger already holds the verified repository root and decisions directory. For existing parent identity rechecks, reopen the relative decisions chain under that exact held root, confirm the retained root remains current, and compare the resulting directory identity to the original held target. Reuse the existing cap-std no-follow traversal and original directory identity checks. Keep the original lifecycle guard, first ordinary open, publisher directory and immutable bytes, root confirmation, original errors for the stable directory, review correction classification, existing preflight readback, authority and replay rules. Unconfirmed or displaced parents still fail with no ambient reopening for decisions traversal. Host observations in PinnedRoot::require_current remain verification only. Do not change a receipt, authorization, public API, Gate, typed rule, output, or caller scope. The approved preview is normal Unix fixture plus existing cross-platform source, not Windows native evidence. Formatted postimage 79e1c82f56776b2c1830ee06f6be51b9fb48a80e, diff SHA-256 05e2d7086c7b2c33a38248eddaf3bfcd187a7ac56d850be8dfcd14f17a17c8b0. After independent prior approval, run the existing public denial-only correction/read/replay and chain-order cases through the isolated ordinary fixture, the existing private immutable-writer and captured-parent fixture to ensure unchanged native local outcomes, formatting, strict Clippy, full dependency direction, existing SSOT and guardrail. Do not use actual human approvals or externally attached data.",
+  "paths": [
+    "crates/cockpit-repository/src/review_ledger.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Trace all five existing call sites and confirm that the first recorded root is borrowed for the relative repeat observations and that the same held directory is still used for publication. Preserve the old refusal, lifecycle and authority checks.",
+      "evidence": [
+        "crates/cockpit-repository/src/review_ledger.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Record normal isolated review ledger publication, reread, replay, and the already registered owned-fixture parent identity observation on the actual local supported host, without external or personal evidence. Preserve other native host obligations.",
+      "evidence": [
+        "crates/cockpit-repository/src/review_ledger.rs",
+        "crates/cockpit-repository/tests/review_correction.rs"
+      ]
+    }
+  ]
+}
