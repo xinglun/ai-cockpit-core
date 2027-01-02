@@ -689,8 +689,9 @@ fn check_measured(
         }
     }
 
-    let workflow =
-        read_normalized_text(&root.join("docs/reference/agent-workflow.md"))?.to_lowercase();
+    let workflow = inputs
+        .text(root, "docs/reference/agent-workflow.md")?
+        .to_lowercase();
     let reuse_heading = &policy.workflow_reuse.heading;
     let reuse_offset = workflow
         .find(reuse_heading)
@@ -708,8 +709,7 @@ fn check_measured(
         }
     }
 
-    let manifest_path = root.join("tests/ci/repository_gate_manifest.json");
-    let manifest_text = read_normalized_text(&manifest_path)?;
+    let manifest_text = inputs.text(root, "tests/ci/repository_gate_manifest.json")?;
     let manifest: Value =
         serde_json::from_str(&manifest_text).map_err(|source| BudgetError::Json {
             action: "parse gate manifest",
@@ -1101,6 +1101,54 @@ mod tests {
         let expected = check(&root, BudgetMode::Runtime).unwrap();
         assert_eq!(scoped(&root).unwrap(), expected);
         assert_eq!(check(&root, BudgetMode::Runtime).unwrap(), expected);
+    }
+
+    #[test]
+    fn scoped_budget_reads_all_four_text_inputs_through_budget_inputs() {
+        struct RecordingInputs<'a> {
+            scoped: ScopedInputs<'a>,
+            reads: std::cell::RefCell<Vec<String>>,
+        }
+
+        impl BudgetInputs for RecordingInputs<'_> {
+            fn entry(&self, root: &Path, relative: &str) -> io::Result<ReadSetEntry> {
+                self.scoped.entry(root, relative)
+            }
+
+            fn text(&self, root: &Path, relative: &str) -> Result<String> {
+                self.reads.borrow_mut().push(relative.to_owned());
+                self.scoped.text(root, relative)
+            }
+
+            fn guide(&self, path: &Path, relative: &str) -> Result<bool> {
+                self.scoped.guide(path, relative)
+            }
+        }
+
+        let (_tmp, root) = fixture();
+        let directory = Dir::from_std_file(fs::File::open(&root).unwrap());
+        let inputs = RecordingInputs {
+            scoped: ScopedInputs {
+                directory: &directory,
+            },
+            reads: std::cell::RefCell::new(Vec::new()),
+        };
+        let mode = BudgetMode::Runtime;
+        let policy = mode.policy(&root).unwrap();
+        let report = check_measured(&root, mode, &policy, &inputs, |_| {
+            panic!("the fixture already contains the optional generated file")
+        })
+        .unwrap();
+        assert_eq!(report, check(&root, mode).unwrap());
+        assert_eq!(
+            inputs.reads.into_inner(),
+            [
+                "agents/skills/ordinary-work-item.md",
+                "docs/reference/agent-workflow.md",
+                "tests/ci/repository_gate_manifest.json",
+                "agents/skills/README.md",
+            ]
+        );
     }
 
     #[test]
