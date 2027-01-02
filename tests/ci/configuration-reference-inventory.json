@@ -533,6 +533,7 @@
   {"path":"tests/ci/guardrail/decisions/reader-checkout-and-archive-4536da3.json","family":"time budget","occurrences":1,"sha256":"abf607ee90ba9833ba279a99e6799bba3bece01797e1c5e3fa9017241d0b44de"},
   {"path":"tests/ci/guardrail/decisions/runtime-reader-joint-09294026.json","family":"toolchain","occurrences":1,"sha256":"11f096a2ead6c0f357719a0c9927ce64471ffa964f74c8a473e15f1f022d25df"},
   {"path":"tests/ci/guardrail/decisions/runtime-scheduling-shared-d12882c6.json","family":"toolchain","occurrences":1,"sha256":"b67b530917b8e40c700a87ff0687ce46037e10625dd3ca8c3ffa01e3793da20f"},
+  {"path":"tests/ci/guardrail/decisions/ssot-typed-checksum-attribution-15652ba5.json","family":"time budget","occurrences":1,"sha256":"d7c95a8fdf39ebdb17e5f63ba6130ad9d4d33bdf47f0a495c3fd1626bb39ddb4"},
   {"path":"tests/ci/guardrail/ledger.json","family":"time budget","occurrences":1,"sha256":"62cf59aa60cfb7dce5c02c3176cbb37e69c2869301ee305c4f0f2f6729fcdf64"},
   {"path":"tests/ci/hci_formal_budget.rs","family":"time budget","occurrences":8,"sha256":"d6b7bda5079077396e2f92303a50f8efa03cb46383b0511d5f7c5d4e5f62e86d"},
   {"path":"tests/ci/native_verification_dispatch.rs","family":"Git and temporary environment","occurrences":1,"sha256":"ef9851ed93af835688399cd2569d704ec7a04bf755e517389c591485f1888f8d"},
