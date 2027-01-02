@@ -20,15 +20,16 @@
     }
   ],
   "contents": {
-    "crates/cockpit-repository/src/repository_facade/repository_profile.rs": "100644 e9c748c4c5ade1d24040782c129388a4b3fb24e8",
     "crates/cockpit-repository/src/legacy_closeout_source.rs": "100644 47a8ddb7c516985de5a1b328720eb025299ff54b",
     "crates/cockpit-repository/src/repository_facade/capability_diagnostics.rs": "100644 9a7e39bf54fbfd83d6f08b8098df2085ecf02231",
+    "crates/cockpit-repository/src/repository_facade/repository_profile.rs": "100644 e9c748c4c5ade1d24040782c129388a4b3fb24e8",
     "crates/cockpit-repository/tests/intelligence.rs": "100644 6e160416678f2bdb7c6ab0dcb183a252b277df0b"
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "48d3d446df5961e768a5e67ce8f5464a62ba9486dc3f073348b29cd3df97a302",
-    "report": "tests/ci/guardrail/reviews/capability-report-held-root-independent-plan-47fbb19d.md"
-  }
+    "contentDigest": "e5997d948c1111c52cdc5e51f31757848ddb088e9854bb88c6c5c3d334946894",
+    "report": "tests/ci/guardrail/reviews/capability-report-held-root-d9253f96-independent-content-33563e25.md"
+  },
+  "planRevision": "134ba611327495d1104eed25d7f7356f58ea1dde"
 }
