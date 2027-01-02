@@ -23,11 +23,11 @@
     "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs": "100644 5d657724d686f45616e4aa8d868d870772528236",
     "tests/ci/repository_gate_manifest.json": "100644 2c500e755239023e307b96f7fcea75c4f531f4c0"
   },
-  "planRevision": "7556762772376d94868381863f14c4ae7273ccea",
+  "planRevision": "f491d2ee297182c6decc7499b9c5dc6cd1af83be",
   "acceptance": {
     "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "f22c568e98617def84af18270917fe7bd7de0c83790bf83a74755964c579aa53",
-    "report": "tests/ci/guardrail/reviews/activation-registry-independent-content-5d323eac.md"
+    "contentDigest": "f3f4776b019d37fbe20c5eac48e501c7421b8ea665c5a4daa0067fc144583ef0",
+    "report": "tests/ci/guardrail/reviews/windows-reader-receipt-independent-content-ec8cf2e9.md"
   }
 }
