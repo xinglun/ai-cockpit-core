@@ -1370,6 +1370,42 @@ mod markdown_link_tests {
     }
 
     #[test]
+    fn authored_frontmatter_reports_missing_fields_and_unterminated_delimiters() {
+        for (path, frontmatter) in [
+            (
+                "docs/reference/reader-notes.md",
+                "---\nauthor: fixture\ntitle: Notes\naudience: [maintainer]\nstatus: current\nauthority: example\nverificationGate: docs_acceptance\n---\n# Notes\n",
+            ),
+            (
+                "docs/work-items/WI-1230.md",
+                "---\nauthor: fixture\ntitle: Notes\naudience: agent\nstatus: implemented\nauthority: example\nlastVerifiedBy: fixture\nworkItemId: WI-1230\n---\n# Notes\n",
+            ),
+        ] {
+            let mut findings = Vec::new();
+            assert!(read_frontmatter(
+                Path::new(path),
+                frontmatter,
+                &mut findings,
+                ReaderMode::Runtime,
+            ));
+            assert_eq!(findings, [format!("{path}: missing description:")]);
+        }
+
+        let path = Path::new("docs/reference/reader-notes.md");
+        let mut findings = Vec::new();
+        assert!(!read_frontmatter(
+            path,
+            "---\ntitle: Notes\n",
+            &mut findings,
+            ReaderMode::Runtime,
+        ));
+        assert_eq!(
+            findings,
+            ["docs/reference/reader-notes.md: malformed frontmatter delimiters"]
+        );
+    }
+
+    #[test]
     fn source_documentation_uses_core_editorial_scope() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         super::check(&root, ReaderMode::Runtime).unwrap();

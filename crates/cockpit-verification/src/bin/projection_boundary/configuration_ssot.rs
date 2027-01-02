@@ -24,26 +24,47 @@ fn token(line: &str, prefix: &str) -> bool {
         })
 }
 
-fn source_object_matches(relative: &str, source: &str) -> Option<(usize, usize)> {
-    let id = relative
-        .strip_prefix("tests/ci/guardrail/decisions/")?
-        .strip_suffix(".json")?;
-    if id.is_empty() || id.contains('/') || !source.contains("900") {
-        return None;
-    }
-    let decision: cockpit_verification::guardrail::Decision = serde_json::from_str(source).ok()?;
+fn full_oid(oid: &str) -> bool {
+    cockpit_core::lower_hex::has_width(oid, &[40, 64])
+        && oid.bytes().any(|byte| matches!(byte, b'a'..=b'f'))
+}
+
+fn prospective_object_matches(requirement: &str, paths: &[String]) -> usize {
+    let header = requirement
+        .strip_prefix("Prospective ")
+        .and_then(|text| text.split_once(". "))
+        .and_then(|(sentence, _)| sentence.split_once(" plan on "))
+        .and_then(|(_, objects)| objects.split_once(", tree "))
+        .filter(|(commit, tree)| full_oid(commit) && full_oid(tree))
+        .map_or(0, |(commit, tree)| {
+            commit.matches("900").count() + tree.matches("900").count()
+        });
+    let preimages = (|| {
+        let (_, listing) = requirement.rsplit_once(". Exact preimages: ")?;
+        let mut records = listing.strip_suffix('.')?.split(", ");
+        let mut count = 0;
+        for path in paths {
+            let (name, oid) = records.next()?.rsplit_once(' ')?;
+            if name != path || !full_oid(oid) {
+                return None;
+            }
+            count += oid.matches("900").count();
+        }
+        records.next().is_none().then_some(count)
+    })();
+    header + preimages.unwrap_or(0)
+}
+
+fn original_source_matches(requirement: &str, paths: &[String]) -> Option<usize> {
     let marker = "\nOriginal sources:\n";
-    if decision.id != id
-        || decision.paths.is_empty()
-        || decision.requirement.matches(marker).count() != 1
-    {
+    if requirement.matches(marker).count() != 1 {
         return None;
     }
-    let (_, listing) = decision.requirement.split_once(marker)?;
+    let (_, listing) = requirement.split_once(marker)?;
     let mut records = listing.split('\n');
     let mut seen = std::collections::BTreeSet::new();
     let mut matches = 0;
-    for path in &decision.paths {
+    for path in paths {
         let (oid, name) = records
             .next()?
             .strip_prefix("100644 blob ")?
@@ -53,17 +74,33 @@ fn source_object_matches(relative: &str, source: &str) -> Option<(usize, usize)>
             || name.split('/').any(|part| matches!(part, "" | "." | ".."))
             || name.contains(['\\', '"'])
             || name.chars().any(char::is_control)
-            || !matches!(oid.len(), 40 | 64)
-            || !oid
-                .bytes()
-                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-            || !oid.bytes().any(|b| b.is_ascii_alphabetic())
+            || !full_oid(oid)
         {
             return None;
         }
         matches += oid.matches("900").count();
     }
-    if records.next().is_some() || matches == 0 || source.matches("\"requirement\"").count() != 1 {
+    records.next().is_none().then_some(matches)
+}
+
+fn source_object_matches(relative: &str, source: &str) -> Option<(usize, usize)> {
+    let id = relative
+        .strip_prefix("tests/ci/guardrail/decisions/")?
+        .strip_suffix(".json")?;
+    if id.is_empty() || id.contains('/') || !source.contains("900") {
+        return None;
+    }
+    let decision: cockpit_verification::guardrail::Decision = serde_json::from_str(source).ok()?;
+    if decision.id != id || decision.paths.is_empty() {
+        return None;
+    }
+    let requirement = &decision.requirement;
+    let matches = if requirement.contains("\nOriginal sources:\n") {
+        original_source_matches(requirement, &decision.paths)?
+    } else {
+        prospective_object_matches(requirement, &decision.paths)
+    };
+    if matches == 0 || source.matches("\"requirement\"").count() != 1 {
         return None;
     }
     let value = serde_json::to_string(&decision.requirement).ok()?;
@@ -527,6 +564,35 @@ mod tests {
         }
         assert!(selected("budget 900", 0).contains(&"time budget"));
         assert_eq!(source_object_matches("example.json", &source), None);
+    }
+
+    #[test]
+    fn prospective_object_metadata_preserves_independent_budget_values() {
+        let path = "tests/ci/guardrail/decisions/example.json";
+        let commit = "ed47b15450e61fd4d28bd3218362e2e0b67900d7";
+        let tree = "a".repeat(40);
+        let preimage = format!("{}900b", "a".repeat(60));
+        let decisions = |checks: &str, preimage: &str| {
+            serde_json::to_string_pretty(&serde_json::json!({
+                "id": "example", "baseline": "a".repeat(40),
+                "requirement": format!(
+                    "Prospective documentation-only plan on {commit}, tree {tree}. {checks}. Exact preimages: src/lib.rs {preimage}."
+                ),
+                "paths": ["src/lib.rs"], "obligations": []
+            }))
+            .unwrap()
+        };
+        for (checks, preimage, expected) in [
+            ("Run the existing budgets", preimage.as_str(), false),
+            ("Run with a budget of 900 seconds", preimage.as_str(), true),
+            ("Run with timeout-minutes", preimage.as_str(), true),
+            ("Run the existing budgets", "900", true),
+        ] {
+            let source = decisions(checks, preimage);
+            let (row, matches) = source_object_matches(path, &source).unwrap();
+            let line = source.lines().nth(row).unwrap();
+            assert_eq!(selected(line, matches).contains(&"time budget"), expected);
+        }
     }
 
     #[test]

@@ -191,6 +191,52 @@ fn read_only_projection_commands_leave_repository_bytes_unchanged() {
 }
 
 #[test]
+fn empty_work_item_status_index_matches_cli_and_mcp_without_writes() {
+    let directory = repository();
+    let executable = crate::stable_fixture_cli::path();
+    let binary = executable.as_str();
+    let before = tree_manifest(directory.path());
+
+    let run = |args: &[&str]| {
+        let output = Command::new(binary)
+            .args(["work-item", "status", "--all", "--repo"])
+            .arg(directory.path())
+            .args(args)
+            .output()
+            .expect("read empty status index");
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    let machine: serde_json::Value =
+        serde_json::from_slice(&run(&["--json"])).expect("machine status index");
+    assert_eq!(machine["items"], serde_json::json!([]));
+    let human = String::from_utf8(run(&[])).expect("human status index");
+    assert!(human.lines().any(|line| line == "Items: 0"));
+    assert!(!human.lines().any(|line| line.starts_with("  - ")));
+
+    let runtime = cockpit_protocol::RuntimeContext {
+        runtime_version: env!("CARGO_PKG_VERSION").into(),
+        protocol_version: cockpit_protocol::PROTOCOL_VERSION,
+        runtime_digest: cockpit_core::Digest::sha256_bytes(
+            &fs::read(binary).expect("read runtime binary"),
+        ),
+    };
+    let response = cockpit_mcp::handle_request_for_repo(
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "work_item_status", "arguments": {"all": true}}
+        }),
+        directory.path(),
+        &runtime,
+    );
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    assert_eq!(response["result"]["structuredContent"], machine);
+    assert_eq!(tree_manifest(directory.path()), before);
+}
+
+#[test]
 fn all_work_item_status_cli_emits_stable_repository_index() {
     let directory = repository();
     let pinned_executable = crate::stable_fixture_cli::path();

@@ -802,6 +802,13 @@ fn check_help_describes_report_output_and_repeated_revalidation_references() {
             .collect::<Vec<_>>()
             .join(" ")
     };
+    for command in ["query", "export"] {
+        let audit = help(&["ai-cockpit", "audit", command]);
+        assert!(
+            audit.contains("Exclusive upper timestamp bound for the audit query"),
+            "{command}: {audit}"
+        );
+    }
     let gate = help(&["ai-cockpit", "gate"]);
     assert!(gate.contains("output path, relative to --repo"));
     assert!(gate.contains("Overwrites an existing file; paths inside .ai are rejected"));
