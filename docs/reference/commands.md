@@ -1098,8 +1098,10 @@ For an interrupted, attempt-bound recording, use `verify --work-item <WI> --reco
   [--reported-model <model>] [--actor <actor>] [--event-type <type>]
   [--limit <1..100>] [--cursor <cursor>] [--display-timezone <IANA>]` emits a
   read-only typed page. Time bounds apply only to Runtime `recordedAt` (`from`
-  inclusive, `to` exclusive); missing timestamps remain unknown. The cursor
-  binds filters and source bytes, and a changed source returns `stale_cursor`.
+  inclusive, `to` exclusive); missing timestamps remain unknown. The defaults are 50 entries and UTC.
+  For the next page, keep the same normalized filters, limit, and display time
+  zone. A changed source snapshot returns `stale_cursor`; changed parameters
+  on the same snapshot or a malformed cursor return `invalid_cursor`.
   `capability show --surface audit-query` describes the CLI/MCP parameters.
 - Adding any query filter to `audit export` selects the same typed page and
   pagination behavior; no-filter export retains its schema-v1 manifest.

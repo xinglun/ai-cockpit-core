@@ -26,8 +26,10 @@ Contract、验证证据、归档和最终 Outcome 仍是权威记录。
 ```text
 ai-cockpit knowledge query --repo /path/to/repository \
   --topic <topic> --component <component> \
-  --state verified --work-item-id <id>
+  --state archived --work-item-id <id>
 ```
+
+`archived` 匹配两个版本索引中投影记录的状态。该值本身无法证明验证通过、结案、部署或清理完成。
 
 Runtime 对提供的条件采用 AND 语义，返回稳定且绑定仓库的记录。`--v2` 返回包含 truth state、confidence、证据引用、unknowns 和 snapshot digest 的 `KnowledgeV2Record`。
 显式查询可能在仓库本地的 `.ai/knowledge/` 下物化或重建派生索引；响应会报告
@@ -39,10 +41,18 @@ source digest 仅用于缓存校验；归档记录仍是事实来源。
 
 ## 已归档工作项的事实
 
-CLI 使用 `ai-cockpit knowledge query --repo <repository> --experience`，MCP 在
-`knowledge_query` 中指定 `{"view":"experience"}`。已知归档工作项时用
-`--work-item-id` / `workItemId` 精确查找；要查与当前活动工作项范围重叠的
-归档，用 `--context-work-item` / `contextWorkItemId`。两边都考虑排除项。
+普通索引查询支持按 topic、component 和 state 筛选，CLI 还支持 `--v2`。
+使用归档 experience 视图时，可按需要选择以下 CLI 用法：
+
+- 已知归档：`ai-cockpit knowledge query --repo <repository> --experience --work-item-id <archived-id>`
+- 查找范围重叠的归档：`ai-cockpit knowledge query --repo <repository> --experience --context-work-item <active-id>`
+
+MCP 的 `knowledge_query` 对应传入 `{"view":"experience","workItemId":"<archived-id>"}`
+或 `{"view":"experience","contextWorkItemId":"<active-id>"}`。两个入口的上下文参数都要求使用
+experience 模式。CLI 的 `--experience` 不能与 `--v2`、`--topic`、`--component`、
+`--state` 同用。MCP 的 experience 视图不接收 `topic`、`component` 或 `state`。
+
+两边都考虑排除项。
 范围重叠只是线索，不证明当前适用，也不构成授权。此视图只读，不创建索引。
 
 查询分别显示当前 HEAD、已核验的当前 Contract 摘要和历史验证快照，并引用校验过的

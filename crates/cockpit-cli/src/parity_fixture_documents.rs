@@ -583,6 +583,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn missing_evidence_report_distinguishes_missing_findings_from_empty_findings() {
+        for report in [
+            serde_json::json!({"state":"failed"}),
+            serde_json::json!({"state":"failed", "findings": null}),
+        ] {
+            assert_eq!(
+                validate_missing_evidence_report(&report),
+                Err(MissingEvidenceReportError::NoFindings)
+            );
+        }
+        assert_eq!(
+            validate_missing_evidence_report(&serde_json::json!({
+                "state":"failed", "findings": [],
+            })),
+            Err(MissingEvidenceReportError::InconsistentResult)
+        );
+    }
+
     fn shared_fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/ci/fixtures/governance-integrity")

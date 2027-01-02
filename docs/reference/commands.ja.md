@@ -842,9 +842,10 @@ Agent は次の順序で capability を発見します。repository-bound の st
 - `audit export --repo <path>`: 既存の監査マニフェストまたは絞り込んだページを標準出力に表示します。外部保管先への送信は行いません。
 - `audit query --repo <path> [--work-item-id <id>] [--from <RFC3339>] [--to <RFC3339>]
   [--reported-model <model>] [--actor <actor>] [--event-type <type>]
-  [--limit <1..100>] [--cursor <cursor>] [--display-timezone <IANA>]` は読み取り専用の typed page を返します。
-  時間範囲は Runtime `recordedAt` のみに適用し、別の時刻から補完しません。source が変わると cursor は `stale_cursor` を返します。
-  `capability show --surface audit-query` で CLI/MCP parameter を確認できます。
+  [--limit <1..100>] [--cursor <cursor>] [--display-timezone <IANA>]` は読取専用の型付き頁。
+  `recordedAt` のみ（補完なし）。既定50件・UTC。次頁も正規化済み条件・上限・時区を維持。
+  元データ更新は `stale_cursor`。同一データで条件変更、または不正カーソルは `invalid_cursor`。
+  `capability show --surface audit-query`。
 - `audit export` に query filter を指定すると同じ page 形式を使い、filter のない呼び出しは schema-v1 manifest を維持します。
   従来の `--output` は検証済みの出力先がないため、監査データを読み取る前に拒否します。ファイルを作成せず、標準出力にも切り替えません。
   `capability show --surface audit-export`

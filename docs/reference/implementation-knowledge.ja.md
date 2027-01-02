@@ -25,8 +25,10 @@ capabilityClaims:
 ```text
 ai-cockpit knowledge query --repo /path/to/repository \
   --topic <topic> --component <component> \
-  --state verified --work-item-id <id>
+  --state archived --work-item-id <id>
 ```
+
+`archived` は両バージョンのインデックスで投影された行の状態に一致します。この値だけでは検証、クローズ、デプロイ、後片付けの完了は確認できません。
 
 指定した filter は AND で評価され、repository に bind された安定した record が返ります。`--v2` は truth state、confidence、evidence reference、unknown、snapshot digest を含む `KnowledgeV2Record` を選択します。明示的な Query は repository-local な `.ai/knowledge/` の derived index を materialize または rebuild することがあり、response の `projection.materialization`、`projection.path`、`projection.writeBoundary=repository-local-derived` で境界を示します。この write は新しい変更を authorize せず、Contract、evidence、archive、decision の authority を変更しません。
 
@@ -34,10 +36,18 @@ Lifecycle command は Knowledge を黙って materialize しません。index �
 
 ## アーカイブ済み Work Item の事実
 
-CLI は `ai-cockpit knowledge query --repo <repository> --experience`、MCP は
-`knowledge_query` に `{"view":"experience"}` を指定します。アーカイブ ID が
-既知なら `--work-item-id` / `workItemId`、現在の Work Item と対象範囲が重なる
-アーカイブを探すには `--context-work-item` / `contextWorkItemId` を使います。
+通常のインデックス検索では topic、component、state で絞り込めます。
+CLI では `--v2` も指定できます。アーカイブの experience ビューには次の CLI を使います。
+
+- 既知のアーカイブ: `ai-cockpit knowledge query --repo <repository> --experience --work-item-id <archived-id>`
+- 対象範囲が重なるアーカイブ: `ai-cockpit knowledge query --repo <repository> --experience --context-work-item <active-id>`
+
+MCP の `knowledge_query` には `{"view":"experience","workItemId":"<archived-id>"}`
+または `{"view":"experience","contextWorkItemId":"<active-id>"}` を渡します。
+コンテキストの指定には、CLI と MCP のどちらでも experience が必要です。
+CLI の `--experience` は `--v2`、`--topic`、`--component`、`--state` と併用できません。
+MCP の experience では `topic`、`component`、`state` を指定できません。
+
 両方の除外範囲を適用します。範囲の重なりは手がかりであり、現在の適用可能性や
 権限を証明しません。この表示は読み取り専用で、索引を作成しません。
 
