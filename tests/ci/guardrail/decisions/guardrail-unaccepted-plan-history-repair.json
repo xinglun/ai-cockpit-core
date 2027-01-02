@@ -54,16 +54,19 @@
   "gates": [],
   "retiredGates": [],
   "scopeCorrections": [],
-  "planRevision": null,
-  "contents": {},
+  "planRevision": "a831a5974558403294738000b839fe6bce90e175",
+  "contents": {
+    "crates/cockpit-verification/src/guardrail.rs": "100644 7ed7ffd861c70d2459c0e4523f6e751b07972d7a",
+    "crates/cockpit-verification/src/guardrail/tests.rs": "100644 eec96611b0737a1e77babbb2c57a55575e01c387"
+  },
   "amendment": {
     "parent": "8625bf7289d96f33f505a8ccd9d3025923c7ae67",
     "predecessor": "guardrail-prospective-source-transition-v2"
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "reviewer": "OpenAI Codex (independent AI scoped checker source content review)",
     "independentOfImplementer": true,
-    "contentDigest": "efe12888ec7e6d1702daf8dc6acf7b10d61d8fd88eaf17c42d3f21e9da068389",
-    "report": "sha256:34f5e720bd1c3b3d1b959408e9c9c56d43f252c3fc540189b87968d4908b95e1"
+    "contentDigest": "a15fcaf9f8917832271d6c09e9f56faeac96e61ed584c32674a2039f1b50efbf",
+    "report": "sha256:7f9cb56d951e50bd51f22b2f93bf6339114db8517f776e29ee0ef83a6fccc78d"
   }
 }
