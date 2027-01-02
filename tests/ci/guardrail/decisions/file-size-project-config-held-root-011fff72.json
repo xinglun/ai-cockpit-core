@@ -22,5 +22,11 @@
     "crates/cockpit-repository/src/registered_worktree_evidence/projection_read.rs": "100644 5770b9b01f28018b8488acade314d091891a5687",
     "crates/cockpit-repository/src/tracked_development_base.rs": "100644 f05ff3889b459ffa9e1293a5f131d1fcf8a2ef4b",
     "crates/cockpit-repository/src/repository_file_size.rs": "100644 a0f73f5ca0d8dfc28af1b9347803477545c87701"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "592ee34ef5a57b00bac81e8002ca737f4d26a6e3e3c4f9da98e6b535dd2aef54",
+    "report": "tests/ci/guardrail/reviews/file-size-held-root-independent-plan-c84f6ab3.md"
   }
 }
