@@ -30,5 +30,11 @@
         "crates/cockpit-repository/src/lifecycle_lock_guard/archive_transaction/tests/terminal_reply.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "41dfeaf3c58d1081881f557615e9c8394183ec0833c02a2135194a5597365119",
+    "report": "tests/ci/guardrail/reviews/terminal-retirement-held-areas-independent-plan-e5803da.md"
+  }
 }
