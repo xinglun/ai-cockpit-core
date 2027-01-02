@@ -16,14 +16,14 @@
       ]
     }
   ],
-  "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI scoped content review)",
-    "independentOfImplementer": true,
-    "contentDigest": "a47a149a09d2b800627f1b472bdb345849b4e78f132220a89a145f514f21bdb1",
-    "report": "tests/ci/guardrail/reviews/file-size-canonical-source-binding-072ddf33-independent-content-33563e25.md"
-  },
   "contents": {
     "crates/cockpit-verification/src/bin/projection_boundary/business_rule_source_binding/ordinary_pure.rs": "100644 1e312bb3673e3e719076ff904c6ccb7a5c9c178d"
   },
-  "planRevision": "6b6dede41ba16f68f1eb301d620790905dad6d5b"
+  "planRevision": "0c0c14649f14fde81d53a90b4bba93be41b1fb56",
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
+    "independentOfImplementer": true,
+    "contentDigest": "d9bc4c66b40197097f61f7846c71f61e94e1cb863671f7db09f708af95aa2a35",
+    "report": "tests/ci/guardrail/reviews/typed-checksum-inventory-independent-content-1cf69484.md"
+  }
 }

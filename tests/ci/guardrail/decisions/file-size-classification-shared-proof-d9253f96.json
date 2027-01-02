@@ -30,11 +30,11 @@
     "crates/cockpit-core/src/file_size_policy.rs": "100644 901d61202fad07de9672b12d509ab751d6f1c3ef",
     "crates/cockpit-core/tests/formal/file_size_exit.rs": "100644 35b52f5791c3bade1d3a822bb2ad1446d77257b4"
   },
+  "planRevision": "cf9afa8b60b66425f836617ec13cc78ab4442d04",
   "acceptance": {
     "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "999c0d67774a2a2e4db1b86c0de8ddd12a4c9c4034ae215c755911e810064c69",
-    "report": "tests/ci/guardrail/reviews/file-size-classification-independent-content-a614a0a8.md"
-  },
-  "planRevision": "4a27a329fd67ceb5c966869800e567843c939aca"
+    "contentDigest": "1081b12d6bd24bee8f82256db51316e57842f1710d9f9cb79f03033477143d7c",
+    "report": "tests/ci/guardrail/reviews/typed-checksum-inventory-independent-content-1cf69484.md"
+  }
 }
