@@ -1,0 +1,34 @@
+{
+  "id": "file-size-classification-shared-proof-d9253f96",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective production and proof source binding at d9253f96b63cdb6613f61f9ae0fd9c408e8f939d, tree c988f873300f6410c28f3ac0a142542de0063fba. Each of the three targets matches the formal baseline before its first write. Exact overlay SHA-256 e1cf475eef9eda4c659b4e097eaf86cdd0a80127455408665d20d67068f07e2c. Use the existing file size rule source for both production classification and the existing fileSizeExit Verus root. Keep the constructor precondition and public API. Under the established positive ordered yellow and red limits prove the necessary and sufficient regions for Green, Yellow, grandfathered red, reported red and blocking red, including that ReportOnly never yields RedBlocking. The executable order and outcome remain identical, including the same-path debt comparison. Retain the original fileSizeExit registration, producer inputs, positive and three named negative phases, and the existing native ci_hci_object_file_size_advisory_outcome Gate. Do not replace actual repository inventory, debt provenance, report aggregation, or native evidence with the pure properties. After independent prior acceptance run the existing Core ordinary classifier, actual ordinary Repository advisory outcome plus the attached checkout report fixture, the registered root's existing phases with the added positive obligation, fmt, applicable strict Clippy, dependency direction, SSOT and inventory. Do not dispatch hosted CI for this batch.",
+  "paths": [
+    "crates/cockpit-core/src/file_size_exit_rule.rs",
+    "crates/cockpit-core/src/file_size_policy.rs",
+    "crates/cockpit-core/tests/formal/file_size_exit.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "verus",
+      "reason": "Verify the production-shared classification and existing exit and Core identity obligations with the registered fileSizeExit proof.",
+      "evidence": [
+        "crates/cockpit-core/tests/formal/file_size_exit.rs",
+        "crates/cockpit-core/src/file_size_exit_rule.rs",
+        "crates/cockpit-core/src/file_size_policy.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "The production classifier and registered proof consume the same decision rules. Retain the existing Repository producer and physical Gate without weakening its evidence requirements.",
+      "evidence": [
+        "crates/cockpit-core/src/file_size_policy.rs",
+        "crates/cockpit-core/src/file_size_exit_rule.rs"
+      ]
+    }
+  ],
+  "contents": {
+    "crates/cockpit-core/src/file_size_exit_rule.rs": "100644 47eb8d6eea2c4f2e3ecbb361ebba5b21b799c403",
+    "crates/cockpit-core/src/file_size_policy.rs": "100644 901d61202fad07de9672b12d509ab751d6f1c3ef",
+    "crates/cockpit-core/tests/formal/file_size_exit.rs": "100644 35b52f5791c3bade1d3a822bb2ad1446d77257b4"
+  }
+}
