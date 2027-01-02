@@ -1,0 +1,26 @@
+{
+  "id": "evidence-knowledge-pure-layer-8f0cf97b",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective dependency-direction scope extension from d1072fac3849151116367e21616dc04d388888b1, tree d54f1e2fc03e1741c4262648dcc181028fb91b5e. Both formal preimages match the baseline, before the first original write of these targets. Preserve the previously accepted production structure on 7b715f10c80f842fed026c0e16fb34853bc14b64 and carry 8f0cf97ba38d5a6fe8ce3ed592ab43ef37b5aa95 in the existing source order, preserving original prior anchors, reviewed contents, reports and unobserved duties. Apply the approved overlay after carrying the exact two current source objects. Unified diff SHA-256 a434751bf13654aaba48e8ee65ffa0e23c9a6462aff13510fe721a4b0975fbe7. Use the same production pure-business visitor and regular-source checks over the two whole additional source roots, cockpit-evidence and cockpit-knowledge, currently one and two Rust files. Keep the Core and Protocol roots, Reader and Budget policies, existing module and test responsibilities and authority boundaries. Recognize the exact existing pure calls std::convert::identity and std::slice::from_ref, and the current explicit cfg(test) import scope without admitting production synchronization. Retain the existing syntax restrictions and dependency graph checks. Do not extend the batch to ReviewReceipt, its external call provider, a file allowlist, a new execution entry, Gate or authority. Append only the two source-root patterns to the existing ci_dependency_direction impact inputs, preserving every existing pattern and Gate or pre-push entry. Update only the existing pure syntax and coverage assertions. After independent signing, verify fixed-tree dependencies, actual four source roots, pure syntax and Gate selection, the normal Evidence and Knowledge crate tests, strict applicable Clippy, formatting, SSOT, 57 budget records, generated inventory and guardrail. The passing 36 normal tests on the comparison tree are baseline evidence only. A source syntax pass does not attest transitive effects or a natural leaf-only candidate selection. Do not dispatch hosted CI for this batch.",
+  "paths": [
+    "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs",
+    "tests/ci/repository_gate_manifest.json"
+  ],
+  "scopeCorrections": [
+    "ci_dependency_direction"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify both new complete production roots through the existing syntax boundary and the authoritative impact selection. Preserve existing protections and keep actual native, transitive and natural-selection evidence distinct.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs",
+        "crates/cockpit-verification/src/gate_plan.rs"
+      ]
+    }
+  ],
+  "contents": {
+    "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs": "100644 5d657724d686f45616e4aa8d868d870772528236",
+    "tests/ci/repository_gate_manifest.json": "100644 2c500e755239023e307b96f7fcea75c4f531f4c0"
+  }
+}
