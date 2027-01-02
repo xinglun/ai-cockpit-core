@@ -1,0 +1,69 @@
+{
+  "id": "guardrail-unaccepted-plan-history-repair",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective isolated checker-source upgrade on actual independently accepted develop 8625bf7289d96f33f505a8ccd9d3025923c7ae67 tree 7a9dca1d2a4c696665e6577d4f4a3a148ddd6430. Exact predecessor guardrail-prospective-source-transition-v2 with actual accepted contents and original obligations preserved. Add only a typed unaccepted-plan-history repair origin to existing forward amendment structure, distinct from unchanged Accepted and PlannedPending. Real historical blocker: native_local_gate_dispatch original independent 9bfbd8d plan preceded actual 9e0b and 6062 source changes; later d7ad45e plan-only revised receipt after source has same baseline/id/scope/obligations but appended requirement and different digest. No old source gets retrospective acceptance, no fake earlier plan, no backfill, no source-history rewrite. Permit only a single precisely bound genuine original and later plan-only canonical record at exact actual Git objects, identical original paths and obligations, original plan before every original path touch, first/superseding literal per-parent history with no hidden merge/revert/alias/other accepted content including formal base tree; selected actual parent regular preimage and independent prospective new correction before actual new substantive source touch and new content acceptance after full final source review. No existing content/accepted transition downgrade, no no-op, no checker-source restoration via this origin, no new Gate/scopes/authority. Preserve normal V2 and existing exact digest, original raw history errors remain evidence. New source-recovery origin only allows future actual current-source content acceptance, never proves historical execution. Verify original guardrail tests and new genuine Git positive plus refusal variants including base alias/canonical/prior selected content deleted, late/unaccepted/scope/obligation/merge/revert/duplicate/stale/no-op/early source. Build stable old and new checker independently; old source rule must validate exact new source prior/receipt; compare full original real parent and final red/328 Gate retention, no unrelated red removal or bypass. Integration into current Gate candidate is separate actual source composition and evidence. User approved prospective independent guardrail upgrades preserving original protections. No permission/security-setting operation. Rebind on actual newest independently accepted develop after 27 unchanged old violations and 328 retained Gate entries. Prior sibling c4e5ffa/85245dc produced actual new checker 83 regressions and old/new same old28 pending/final and independently scoped source receipt; that is preserved historical evidence, not transferred acceptance. Exact accepted predecessor and both source objects remain unchanged at this new stable parent. Repeat actual original83 and strict structural checks and actual old/new checker on newly fixed implementation and final receipt, preserving actual latest 27 red and all Gate entries. No historic native content receives credit.",
+  "paths": [
+    "crates/cockpit-verification/src/guardrail.rs",
+    "crates/cockpit-verification/src/guardrail/tests.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify the full before-and-after object bindings, reporting-only retention and preserved exact registered paths. Verify preserved original inventories and final regeneration with the existing SSOT and regression checks.",
+      "evidence": [
+        "crates/cockpit-verification/src/guardrail/tests.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs",
+        "crates/cockpit-cli/src/workspace_package_runner/progress.rs",
+        "tests/ci/gate-plan-artifact/src/windows_native_runner.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Separately record each ordinary regression, actual Linux diagnostic coverage and Windows native byte and directory observations. Prior local tests and static compatibility cannot settle the hosted failure or the original native duties.",
+      "evidence": [
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs",
+        "crates/cockpit-cli/src/workspace_package_runner/progress.rs",
+        "tests/ci/gate-plan-artifact/src/windows_native_runner.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Independently review exact old and new checker source and ordinary synthetic Git-history regressions, preserving all original duties and comparing real frozen-parent and candidate diagnostics without suppressing unrelated red items.",
+      "evidence": [
+        "crates/cockpit-verification/src/guardrail/tests.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Independently review the exact new source-transition model, real bounded earlier Git ancestor chain, original independently accepted plan for all original paths and exact selected pending preimages without any retrospective content acceptance; unchanged old canonical receipt identities, obligations, Gate and proof/row protections; actual old/new complete checker reports and fixed candidate ordinary/structural results.",
+      "evidence": [
+        "crates/cockpit-verification/src/guardrail.rs",
+        "crates/cockpit-verification/src/guardrail/tests.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Independent actual before/after checker source, exact immutable Git history and new forward repair origin tests; old accepted source evidence and original obligations retained. New origin is explicitly nonretroactive, actual current-source only, rejects malformed/aliased/late/previous accepted semantics and checker changes.",
+      "evidence": [
+        "crates/cockpit-verification/src/guardrail.rs",
+        "crates/cockpit-verification/src/guardrail/tests.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "amendment": {
+    "parent": "8625bf7289d96f33f505a8ccd9d3025923c7ae67",
+    "predecessor": "guardrail-prospective-source-transition-v2"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "efe12888ec7e6d1702daf8dc6acf7b10d61d8fd88eaf17c42d3f21e9da068389",
+    "report": "sha256:34f5e720bd1c3b3d1b959408e9c9c56d43f252c3fc540189b87968d4908b95e1"
+  }
+}
