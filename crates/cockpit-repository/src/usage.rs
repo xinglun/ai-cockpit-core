@@ -95,14 +95,14 @@ fn read_error(path: &Path, source: std::io::Error) -> ObserverError {
     }
 }
 
-fn root_directory(root: &Path) -> Result<Dir, ObserverError> {
-    Dir::open_ambient_dir(root, ambient_authority()).map_err(|source| read_error(root, source))
+fn usage_ai_directory(root: &Path) -> Result<Dir, ObserverError> {
+    let base = Dir::open_ambient_dir(root, ambient_authority())
+        .map_err(|source| read_error(root, source))?;
+    open_cap_directory_nofollow_strict(&base, ".ai", &root.join(".ai"))
 }
 
-fn usage_directory(root: &Path, create: bool) -> Result<Option<Dir>, ObserverError> {
-    let base = root_directory(root)?;
-    let ai = open_cap_directory_nofollow_strict(&base, ".ai", &root.join(".ai"))?;
-    let evidence = open_cap_directory_nofollow_strict(&ai, "evidence", &root.join(".ai/evidence"))?;
+fn usage_directory(root: &Path, ai: &Dir, create: bool) -> Result<Option<Dir>, ObserverError> {
+    let evidence = open_cap_directory_nofollow_strict(ai, "evidence", &root.join(".ai/evidence"))?;
     let path = root.join(".ai/evidence/usage");
     if create {
         return create_and_open_cap_directory(&evidence, "usage", &path).map(Some);
@@ -125,14 +125,12 @@ fn usage_directory(root: &Path, create: bool) -> Result<Option<Dir>, ObserverErr
     }
 }
 
-fn usage_lock(root: &Path, create: bool) -> Result<fs::File, ObserverError> {
-    let base = root_directory(root)?;
-    let ai = open_cap_directory_nofollow_strict(&base, ".ai", &root.join(".ai"))?;
+fn usage_lock(root: &Path, ai: &Dir, create: bool) -> Result<fs::File, ObserverError> {
     let locks_path = root.join(".ai/locks");
     let locks = if create {
-        create_and_open_cap_directory(&ai, "locks", &locks_path)?
+        create_and_open_cap_directory(ai, "locks", &locks_path)?
     } else {
-        open_cap_directory_nofollow_strict(&ai, "locks", &locks_path)?
+        open_cap_directory_nofollow_strict(ai, "locks", &locks_path)?
     };
     let path = locks_path.join("usage.lock");
     if create {
@@ -745,10 +743,11 @@ pub(super) fn record_usage_from_source(
         ));
     }
     let request = &resolved;
-    let lock = usage_lock(&root, true)?;
+    let ai = usage_ai_directory(&root)?;
+    let lock = usage_lock(&root, &ai, true)?;
     lock.lock()
         .map_err(|source| read_error(&root.join(".ai/locks/usage.lock"), source))?;
-    let usage = usage_directory(&root, true)?.expect("created usage directory");
+    let usage = usage_directory(&root, &ai, true)?.expect("created usage directory");
     let records = receipt_records(&root, &usage)?;
     if let Some((existing, _)) = records
         .iter()
@@ -837,7 +836,8 @@ fn query_work_item_usage_unchecked(
     cutoff: Option<&str>,
     reported_model: Option<&str>,
 ) -> Result<UsageSummary, ObserverError> {
-    let Some(usage) = usage_directory(root, false)? else {
+    let ai = usage_ai_directory(root)?;
+    let Some(usage) = usage_directory(root, &ai, false)? else {
         let cutoff = cutoff.map(str::to_owned).unwrap_or_else(now_nanos);
         DateTime::parse_from_rfc3339(&cutoff)
             .map_err(|_| state_error(root, "usage cutoff must be RFC3339 with offset"))?;
@@ -847,7 +847,7 @@ fn query_work_item_usage_unchecked(
             "no_usage_receipts",
         ));
     };
-    let lock = usage_lock(root, false)?;
+    let lock = usage_lock(root, &ai, false)?;
     fs::File::lock_shared(&lock)
         .map_err(|source| read_error(&root.join(".ai/locks/usage.lock"), source))?;
     let cutoff = cutoff.map(str::to_owned).unwrap_or_else(now_nanos);
@@ -866,10 +866,11 @@ pub fn read_work_item_usage_receipts(
     let cutoff = cutoff.map(str::to_owned).unwrap_or_else(now_nanos);
     let cutoff_time = DateTime::parse_from_rfc3339(&cutoff)
         .map_err(|_| state_error(&root, "usage cutoff must be RFC3339 with offset"))?;
-    let Some(usage) = usage_directory(&root, false)? else {
+    let ai = usage_ai_directory(&root)?;
+    let Some(usage) = usage_directory(&root, &ai, false)? else {
         return Ok(Vec::new());
     };
-    let lock = usage_lock(&root, false)?;
+    let lock = usage_lock(&root, &ai, false)?;
     fs::File::lock_shared(&lock)
         .map_err(|source| read_error(&root.join(".ai/locks/usage.lock"), source))?;
     let records = receipt_records(&root, &usage)?;
@@ -888,10 +889,11 @@ pub fn read_work_item_usage_receipts(
 pub(super) fn all_usage_receipts(
     root: &Path,
 ) -> Result<Vec<(UsageReceipt, UsageReceiptRef)>, ObserverError> {
-    let Some(usage) = usage_directory(root, false)? else {
+    let ai = usage_ai_directory(root)?;
+    let Some(usage) = usage_directory(root, &ai, false)? else {
         return Ok(Vec::new());
     };
-    let lock = usage_lock(root, false)?;
+    let lock = usage_lock(root, &ai, false)?;
     fs::File::lock_shared(&lock)
         .map_err(|source| read_error(&root.join(".ai/locks/usage.lock"), source))?;
     let records = receipt_records(root, &usage)?;
