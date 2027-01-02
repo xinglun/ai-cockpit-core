@@ -1,0 +1,39 @@
+{
+  "id": "parallel-slot-startup-route-proof",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective first write on actual independently accepted develop parent 8a2f1ece1384adeb46e2524fd9807dca83bb419f tree 30c242026fe385d3255dcb863de6ee58799f8fc9. Sole regular source preimage 100644 82191e276abd900ad05c61178e3e283c875734f9 is identical to formal baseline with no intermediate source edits. Carry only the reviewed actual same-source typed publication selection and startup route proof from 2730804b; target exact source postimage 100644 bafad2236bab2d9687ad1c14cfcc0818978dc5be. Production uses the existing writer_pending_publication purpose enumeration and typed startup route. The original bool theorem and separate model lemma do not by themselves link both real shared rules. Prove the actual shared selector and typed route together, including the normal pending Hold and absent Committed effects in the pure result only; preserve all existing positive and designated negative obligations without modifying rule, controller, registration, permissions, spec weakening, or any Gate or prePush row. Existing real physical platform and lifecycle duties remain independently pending and are not proven by this change. Exact shared input objects and original existing registry must be checked before writing and after actual positive/negative execution; no old tree result substituted.",
+  "paths": [
+    "crates/cockpit-repository/tests/formal/parallel_slot_authority.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Confirm exact three unchanged production rule inputs, actual caller and original registry retain the real enum selection and same-source typed route. No controller or production behavior change, no new authority.",
+      "evidence": [
+        "crates/cockpit-repository/src/authorization_rules.rs",
+        "crates/cockpit-repository/src/lifecycle_lock_guard/authority_termination_startup_rule.rs",
+        "crates/cockpit-repository/src/lifecycle_lock_guard/batch_ledger_publication_rule.rs",
+        "crates/cockpit-repository/src/lifecycle_lock_guard.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_slot_proofs.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Run the existing registered parallelSlotAuthority root and all four original stages and exact designated negative assertions on the actual fixed tree; positive, negative, negativeBorrowedParallelAuthority, negativeParallelAcquisitionRepairsPending. Source proof change only, original AST binding and all production paths retained. Do not count this as physical/native evidence.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/parallel_slot_authority.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "c923d7df8eac2ada1abc3e491c1c11955feadeeec946b25c0c3e5f3145053706",
+    "report": "sha256:339c0f502d7376fe57f0aa439a4614cdce5834fc222807504710ac4b96441519"
+  }
+}
