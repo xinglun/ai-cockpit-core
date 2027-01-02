@@ -27,8 +27,10 @@ authoritative records.
 ```text
 ai-cockpit knowledge query --repo /path/to/repository \
   --topic <topic> --component <component> \
-  --state verified --work-item-id <id>
+  --state archived --work-item-id <id>
 ```
+
+The `archived` filter matches the projection row state in both index versions. It does not establish verification, closure, deployment, or cleanup.
 
 The Runtime applies the supplied filters conjunctively and returns stable,
 repository-bound records. `--v2` requests the richer `KnowledgeV2Record`
@@ -56,10 +58,19 @@ the legacy index remains readable.
 
 ## Archived Work Item facts
 
-Use `ai-cockpit knowledge query --repo <repository> --experience` or MCP
-`knowledge_query` with `{"view":"experience"}`. Use `--work-item-id` / `workItemId`
-for a known archived Work Item. Use `--context-work-item` / `contextWorkItemId`
-to find archives whose declared scope overlaps the current active Work Item.
+The ordinary index query supports topic, component and state filters. The CLI
+also supports `--v2`. For the archive experience view, use one of these CLI forms:
+
+- Known archive: `ai-cockpit knowledge query --repo <repository> --experience --work-item-id <archived-id>`
+- Overlapping scope: `ai-cockpit knowledge query --repo <repository> --experience --context-work-item <active-id>`
+
+For MCP `knowledge_query`, use `{"view":"experience","workItemId":"<archived-id>"}`
+or `{"view":"experience","contextWorkItemId":"<active-id>"}`. The context
+parameter requires experience mode in both transports. Keep the ordinary
+filters out of this view: CLI `--experience` cannot be combined with
+`--v2`, `--topic`, `--component` or `--state`; MCP experience does not
+accept `topic`, `component` or `state`.
+
 Both scopes honor exclusions. An overlap is a lead, not proof of current
 applicability or authorization. This view is read-only and never writes an index.
 

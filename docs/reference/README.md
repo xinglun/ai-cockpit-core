@@ -42,8 +42,8 @@ Look up an exact command, rule, or evidence boundary here. If you are not sure w
 ## Supported project examples
 
 - [C# stack adaptation](csharp-adaptation.md) — Rust-native C#/.NET adopter mapping with an explicit installation boundary.
-- [Android fixture adaptation](android-fixture-adaptation.md) — file-by-file Rust-native Android fixture mapping with an explicit installation boundary.
-- [Flutter fixture adaptation](flutter-fixture-adaptation.md) — file-by-file Rust-native Flutter fixture mapping with an explicit installation boundary.
+- [Android fixture adaptation](android-fixture-adaptation.md) — Explains why historical comparison material is omitted from this source distribution.
+- [Flutter fixture adaptation](flutter-fixture-adaptation.md) — Explains why historical comparison material is omitted from this source distribution.
 - [iOS Swift Package fixture adaptation](ios-swift-fixture-adaptation.md) — file-by-file Rust-native Swift Package mapping with an explicit installation boundary.
 - [Python fixture adaptation](python-fixture-adaptation.md) — file-by-file Rust-native Python fixture mapping with an explicit installation boundary.
 - [TypeScript web fixture adaptation](typescript-fixture-adaptation.md) — file-by-file Rust-native TypeScript/web fixture mapping with an explicit installation boundary.

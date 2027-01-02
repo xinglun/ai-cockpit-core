@@ -800,7 +800,7 @@ Agent 应按以下顺序发现能力：启动绑定仓库的 stdio 服务，调�
 - `audit query --repo <path> [--work-item-id <id>] [--from <RFC3339>] [--to <RFC3339>]
   [--reported-model <model>] [--actor <actor>] [--event-type <type>]
   [--limit <1..100>] [--cursor <cursor>] [--display-timezone <IANA>]` 输出只读类型化分页。
-  时间边界只过滤 Runtime `recordedAt`，不从其他时间推断；来源变化使 cursor 返回 `stale_cursor`。
+  时间边界只过滤 Runtime `recordedAt`，不从其他时间推断。默认每页 50 条，显示时区为 UTC。续页须保持相同的规范化筛选条件、条数上限和显示时区。来源快照变化返回 `stale_cursor`，同一快照下参数变化或游标损坏返回 `invalid_cursor`。
   `capability show --surface audit-query` 描述 CLI/MCP 参数。
 - 给 `audit export` 增加任一查询过滤参数时，它使用同一分页结构；无过滤调用仍输出 v1 manifest。
   没有经过验证的目标时，旧参数 `--output` 会在读取审计数据或写文件前被拒绝，不会改用标准输出。

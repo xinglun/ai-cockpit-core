@@ -42,8 +42,8 @@ capabilityClaims:
 ## プロジェクトの適用例
 
 - [C# stack adaptation](csharp-adaptation.ja.md) — 明示的な install boundary を持つ Rust-native C#/.NET adopter 対応。
-- [Android fixture adaptation](android-fixture-adaptation.ja.md) — 明示的な install boundary を持つ file-by-file Rust-native Android fixture 対応。
-- [Flutter fixture 適応](flutter-fixture-adaptation.ja.md) — 明示的な install boundary を持つ file-by-file Rust-native Flutter fixture 対応。
+- [Android fixture adaptation](android-fixture-adaptation.ja.md) — このソース配布に過去の比較資料が含まれていない理由を説明します。
+- [Flutter fixture 適応](flutter-fixture-adaptation.ja.md) — このソース配布に過去の比較資料が含まれていない理由を説明します。
 - [iOS Swift Package fixture 適応](ios-swift-fixture-adaptation.ja.md) — 明示的な install boundary を持つ file-by-file Rust-native Swift Package 対応。
 - [Python fixture 適応](python-fixture-adaptation.ja.md) — 明示的な install boundary を持つ file-by-file Rust-native Python fixture 対応。
 - [TypeScript Web fixture 適応](typescript-fixture-adaptation.ja.md) — 明示的な install boundary を持つ file-by-file Rust-native TypeScript/Web fixture 対応。

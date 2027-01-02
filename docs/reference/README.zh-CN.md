@@ -42,8 +42,8 @@ capabilityClaims:
 ## 项目接入示例
 
 - [C# 技术栈适配](csharp-adaptation.zh-CN.md)——Rust 原生的 C#/.NET adopter 映射与明确的安装边界。
-- [Android fixture 适配](android-fixture-adaptation.zh-CN.md)——逐文件的 Rust 原生 Android fixture 映射与明确的安装边界。
-- [Flutter fixture 适配](flutter-fixture-adaptation.zh-CN.md)——逐文件的 Rust 原生 Flutter fixture 映射与明确的安装边界。
+- [Android fixture 适配](android-fixture-adaptation.zh-CN.md)——说明此源码分发为何省略历史比较材料。
+- [Flutter fixture 适配](flutter-fixture-adaptation.zh-CN.md)——说明此源码分发为何省略历史比较材料。
 - [iOS Swift Package fixture 适配](ios-swift-fixture-adaptation.zh-CN.md)——逐文件的 Rust 原生 Swift Package 映射与明确的安装边界。
 - [Python fixture 适配](python-fixture-adaptation.zh-CN.md)——逐文件的 Rust 原生 Python fixture 映射与明确的安装边界。
 - [TypeScript Web fixture 适配](typescript-fixture-adaptation.zh-CN.md)——逐文件的 Rust 原生 TypeScript/Web fixture 映射与明确的安装边界。
