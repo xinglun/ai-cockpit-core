@@ -917,6 +917,8 @@ fn execute_inner_until(
     let mut failed = None;
     let mut executed_groups = BTreeSet::new();
     let mut group_reports = Vec::with_capacity(target_plan.groups.len());
+    #[cfg(target_os = "linux")]
+    let mut passed_case_budget = 64 * 1024;
     let mut test_group_timings = Vec::with_capacity(records.len());
     let mut executions = BTreeMap::new();
     for group in &target_plan.groups {
@@ -1037,6 +1039,17 @@ fn execute_inner_until(
             state == "failed",
             &task_output_directory.path,
         );
+        #[cfg(target_os = "linux")]
+        if state == "passed"
+            && matches!(group.kind.as_str(), "test" | "bin")
+            && let Some(names) = diagnostic.as_deref()
+        {
+            if let Some(remaining) = admit_passed_target(&group.id, names, passed_case_budget) {
+                passed_case_budget = remaining;
+            } else {
+                diagnostic = None;
+            }
+        }
         let mut group_report = json!({
             "id": group.id,
             "package": group.package,
@@ -1943,7 +1956,7 @@ fn workspace_cleanup_diagnostic(record: &VerificationExecutionRecord) -> String 
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn repository_passes(stdout: &str) -> Option<String> {
+fn libtest_passes(stdout: &str) -> Option<String> {
     let mut lines = stdout.lines().filter(|l| !l.is_empty());
     let count = lines
         .next()?
@@ -1972,7 +1985,14 @@ fn repository_passes(stdout: &str) -> Option<String> {
         passed.len(),
         count - passed.len()
     );
-    if passed.is_empty() || !lines.next()?.starts_with(&summary) || lines.next().is_some() {
+    let duration = lines.next()?.strip_prefix(&summary)?.strip_suffix('s')?;
+    let valid_duration = duration.split_once('.').is_some_and(|(seconds, fraction)| {
+        !seconds.is_empty()
+            && seconds.bytes().all(|byte| byte.is_ascii_digit())
+            && fraction.len() == 2
+            && fraction.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    if passed.is_empty() || !valid_duration || lines.next().is_some() {
         return None;
     }
     let names = passed.join("\n");
@@ -2006,10 +2026,98 @@ pub(crate) fn observed_repository_passes(report: &Value) -> Option<Vec<&str>> {
     Some(names.into_iter().collect())
 }
 
+#[cfg(target_os = "linux")]
+fn admit_passed_target(id: &str, names: &str, remaining: usize) -> Option<usize> {
+    if !owned_failure::valid_id(id) || names.is_empty() || names.len() > 8192 {
+        return None;
+    }
+    // Account for both the name payload and the per-name and per-group JSON framing.
+    remaining.checked_sub(4 * names.len() + id.len() + 192)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn observed_test_target_passes(report: &Value) -> Vec<Value> {
+    let Some(groups) = report["groups"].as_array() else {
+        return Vec::new();
+    };
+    let mut remaining = 64 * 1024;
+    let mut output = Vec::new();
+    for group in groups {
+        let Some((id, package, kind, target)) = (|| {
+            Some((
+                group["id"].as_str()?,
+                group["package"].as_str()?,
+                group["kind"].as_str()?,
+                group["name"].as_str()?,
+            ))
+        })() else {
+            continue;
+        };
+        if !matches!(kind, "test" | "bin")
+            || id != format!("{package}/{kind}/{target}")
+            || group["args"] != json!([format!("--{kind}"), target])
+            || group["state"] != "passed"
+            || group["exitCode"] != 0
+            || group["processExitCode"] != 0
+            || !group["failureReason"].is_null()
+            || group["timedOut"] != false
+            || !group["terminationSignal"].is_null()
+        {
+            continue;
+        }
+        let Some(names) = group["diagnostic"].as_str() else {
+            continue;
+        };
+        let Some(next) = admit_passed_target(id, names, remaining) else {
+            continue;
+        };
+        let mut unique = BTreeSet::new();
+        if !names
+            .split('\n')
+            .all(|name| progress::valid_failed_case(name) && unique.insert(name))
+        {
+            continue;
+        }
+        remaining = next;
+        output.push(json!({"id":id, "state":"passed", "exitCode":0, "names":unique}));
+    }
+    output
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn observed_test_targets_require_complete_passes_and_respect_the_budget() {
+    let group = json!({
+        "id":"example/test/normal", "package":"example", "kind":"test", "name":"normal",
+        "args":["--test", "normal"], "state":"passed", "exitCode":0, "processExitCode":0,
+        "timedOut":false, "terminationSignal":null, "diagnostic":"ordinary::ok"
+    });
+    let mut bin = group.clone();
+    bin["kind"] = json!("bin");
+    bin["id"] = json!("example/bin/normal");
+    bin["args"] = json!(["--bin", "normal"]);
+    let observed = observed_test_target_passes(&json!({"groups":[group.clone(),bin]}));
+    assert_eq!(observed.len(), 2);
+    assert_eq!(observed[0]["names"], json!(["ordinary::ok"]));
+    assert_eq!(observed[1]["id"], "example/bin/normal");
+    for (key, value) in [
+        ("diagnostic", Value::Null),
+        ("diagnostic", json!("ordinary::ok\nordinary::ok")),
+        ("diagnostic", json!("a".repeat(8193))),
+        ("timedOut", json!(true)),
+        ("processExitCode", json!(1)),
+    ] {
+        let mut incomplete = group.clone();
+        incomplete[key] = value;
+        assert!(observed_test_target_passes(&json!({"groups":[incomplete]})).is_empty());
+    }
+    assert!(admit_passed_target("example/test/normal", "ordinary::ok", 1).is_none());
+}
+
 #[test]
 fn repository_passes_require_complete_unique_library_output() {
     let output = "running 2 tests\ntest a::first ... ok\ntest a::second ... ignored\ntest result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s\n";
-    assert_eq!(repository_passes(output).as_deref(), Some("a::first"));
+    assert_eq!(libtest_passes(output).as_deref(), Some("a::first"));
     for invalid in [
         output.replace("second", "first"),
         output.replace(" ... ok", " ... FAILED"),
@@ -2017,8 +2125,10 @@ fn repository_passes_require_complete_unique_library_output() {
         output.replace("1 ignored", "0 ignored"),
         output.replace("a::first", "a first"),
         format!("{output}{output}"),
+        output.replace("0.01s", ""),
+        output.replace("0.01s", "value1s"),
     ] {
-        assert!(repository_passes(&invalid).is_none());
+        assert!(libtest_passes(&invalid).is_none());
     }
 }
 
@@ -2043,12 +2153,14 @@ fn warning_diagnostics(
     if diagnostics.is_empty() {
         #[cfg(target_os = "linux")]
         if record.passed
-            && group.package == "cockpit-repository"
-            && group.kind == "lib"
-            && group.args == ["--lib"]
             && let Some(observation) = _observation
         {
-            *observation = repository_passes(&stdout);
+            let kind = group.kind.as_str();
+            let repository_library =
+                group.package == "cockpit-repository" && kind == "lib" && group.args == ["--lib"];
+            if repository_library || matches!(kind, "test" | "bin") {
+                *observation = libtest_passes(&stdout);
+            }
         }
         return Ok(partition_evidence);
     }
