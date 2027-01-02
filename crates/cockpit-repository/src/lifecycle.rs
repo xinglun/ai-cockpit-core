@@ -281,7 +281,7 @@ pub(crate) use local_node::{
     capture_local_node_input, local_node_fact_links, publish_validated_local_node,
 };
 use local_node::{
-    local_causal_gap, local_dependency_reuse_supported, local_facts, local_node_error,
+    local_causal_gap, local_dependency_reuse_supported, local_node_error,
     local_observation_matches, local_parent_inventory_valid, local_run_completed,
     local_run_parent_binding_matches, successful_local_record,
 };
