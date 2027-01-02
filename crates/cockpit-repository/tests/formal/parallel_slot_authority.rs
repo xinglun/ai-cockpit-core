@@ -7,8 +7,11 @@ use rule::native_task_action_admitted;
 mod writer_rule;
 #[path = "../../src/lifecycle_lock_guard/batch_ledger_publication_rule.rs"]
 mod publication_rule;
-use writer_rule::{WriterPurpose, retain_pending_during_parallel_coordination};
-use publication_rule::{PublicationStartup, publication_startup_route};
+use writer_rule::{
+    WriterPurpose, retain_pending_during_authority_termination,
+    retain_pending_during_parallel_coordination, writer_pending_publication,
+};
+use publication_rule::{PendingPublication, PublicationStartup, publication_startup_route};
 
 verus! {
     #[verifier::external_type_specification]
@@ -16,6 +19,9 @@ verus! {
 
     #[verifier::external_type_specification]
     struct ExPublicationStartup(PublicationStartup);
+
+    #[verifier::external_type_specification]
+    struct ExPendingPublication(PendingPublication);
 
     fn admission_requires_current_explicit_parallel_authority(
         active: bool, explicitly_allowed: bool, exact_caller: bool,
@@ -30,8 +36,13 @@ verus! {
     fn parallel_acquire_does_not_repair_pending(pending: bool) -> (will_repair: bool)
         ensures !will_repair,
     {
-        let hold = retain_pending_during_parallel_coordination!(WriterPurpose::ParallelCoordination);
-        matches!(publication_startup_route!(!hold, pending), PublicationStartup::Recover)
+        let selected = writer_pending_publication!(WriterPurpose::ParallelCoordination);
+        let route = publication_startup_route!(selected => pending);
+        proof {
+            assert(pending ==> matches!(route, PublicationStartup::Hold));
+            assert(!pending ==> matches!(route, PublicationStartup::Committed));
+        }
+        matches!(route, PublicationStartup::Recover)
     }
 
     #[cfg(cockpit_verus_negative_parallel_acquire_recovers)]
