@@ -16,5 +16,11 @@
   ],
   "contents": {
     "crates/cockpit-repository/src/repository_facade/repository_attachment.rs": "100644 8b2349159df896bfa730a09b842cbdeda51632fb"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "3e62ee9944587ed65ac306a34cc5dbfaea05b0ceb646662a06d43abcc632d10b",
+    "report": "tests/ci/guardrail/reviews/repository-guide-held-template-independent-plan-442e209b.md"
   }
 }
