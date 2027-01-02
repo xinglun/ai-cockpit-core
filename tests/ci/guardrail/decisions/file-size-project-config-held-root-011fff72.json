@@ -1,0 +1,26 @@
+{
+  "id": "file-size-project-config-held-root-011fff72",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective change at 7cc30839479a67ade01378b125e0f48182b6add1, tree 4105afe67041d8315f110acde514b766a8fc49dc. Before the first ProjectionRoot source write, projection_read.rs is absent just as on the formal baseline. The other targets match their formal baseline. Carry the existing reviewed projection source and file-size changes in their original order through 011fff726a3ca6251f6327abbf279f9397a161c9, preserving all prior anchors, reports, execution evidence and unresolved duties. Apply the exact reviewed overlay only after the three carried preimages are present. Unified diff SHA-256 b7254f2b2ff67d859dccba2e50b1020fae9fac4bdd9950a35f63c95bf581870b. At the existing non-Core file-size input, retain the canonical primary checkout as the sole permitted root and keep its existing .ai precheck errors. Open it once through the existing pinned reader, then use that same held directory for both content reads. Keep the existing relative .ai/cockpit.toml path, no-follow and regular type checks, original displayed path and one MiB read bound, UTF-8, and comparison of the original bytes. Keep first read and UTF-8 errors ahead of the post-read identity check. Any absence must be confirmed from the held root and followed by a successful identity check before returning None; a root that cannot be confirmed returns an error. This explicitly strengthens the previously path-only missing case. Keep the established changed-during-observation diagnostic on a successful reread with differing contents. The existing path reader for other callers retains its behavior. The Core committed-inventory branch, all budgets, policy decisions, permissions, authority roots and Gate inventory retain their existing behavior. The new normal fixture covers initial directory and file absence, two equal reads preserving original CRLF bytes and ordinary change detection using one test-owned root. After independent signing verify existing repository_file_size normal tests, the new normal temporary fixture, original pinned and bounded read duties, dependency direction, format, applicable strict Clippy, SSOT and the original generated inventory. Keep separate the actual physical directory and platform evidence and ReviewReceipt and Audit identity duties. Do not perform authority operations, exercise abnormal access, add a new layer or Gate, or dispatch hosted CI.",
+  "paths": [
+    "crates/cockpit-repository/src/registered_worktree_evidence/projection_read.rs",
+    "crates/cockpit-repository/src/tracked_development_base.rs",
+    "crates/cockpit-repository/src/repository_file_size.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Use the existing verified canonical root and same held directory for the two normal reads, and confirm absence and first-error order without broadening a production authority boundary.",
+      "evidence": [
+        "crates/cockpit-repository/src/registered_worktree_evidence/projection_read.rs",
+        "crates/cockpit-repository/src/tracked_development_base.rs",
+        "crates/cockpit-repository/src/repository_file_size.rs"
+      ]
+    }
+  ],
+  "contents": {
+    "crates/cockpit-repository/src/registered_worktree_evidence/projection_read.rs": "100644 5770b9b01f28018b8488acade314d091891a5687",
+    "crates/cockpit-repository/src/tracked_development_base.rs": "100644 f05ff3889b459ffa9e1293a5f131d1fcf8a2ef4b",
+    "crates/cockpit-repository/src/repository_file_size.rs": "100644 a0f73f5ca0d8dfc28af1b9347803477545c87701"
+  }
+}
