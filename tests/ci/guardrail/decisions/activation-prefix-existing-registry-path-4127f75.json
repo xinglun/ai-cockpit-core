@@ -22,5 +22,11 @@
         "crates/cockpit-repository/tests/formal/activation_publication_prefix.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "a21816272de22be4ee4a8dbce4276507b13a9689ee94c595c05345ada98a8e4b",
+    "report": "tests/ci/guardrail/reviews/activation-prefix-existing-registry-independent-plan-398d48ac.md"
+  }
 }
