@@ -1,0 +1,17 @@
+{
+  "id": "windows-reader-receipt-let-chain-da0b5adc",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective at c46424fcca59f834ee162c5eae205b86e83f4fb9 tree f43d4f3781bc0d62463bcbf079c535c9bc26c862 before the first write of the formal preimage 0d84698074cd6d6c46d7e3bac67ff959a12cfbbd. Preserve the original accepted ordering and content through da0b5adc78e517efc85637eac052c3894df3fb74 tree 5118df0bc81d8fff78dfca5a1ff58cdb7a7f2368. Apply only the exact approved one-hunk source overlay f44b47e95424e14386eac06e5d882f0f1893992877e9d3310934e37f2d494aeb to 330522d2ee0a6e3ceac3ac46510a0f9ec16aa892, giving 34eba3d1ee4a999c1c8ad9f3a2edaf729c6ef821. Resolve the actual collapsible_if at retain_reader_observation. Keep observation assignment first, serialization and the existing size comparison next, then object access only when the size check fails or serialization errors, then removal of just the existing field when the receipt is an object. The short-circuit behavior, action ordering, failures, size limit, permissions, Gate and assertions remain identical. Run windows_reader_checkout_observation_keeps_existing_receipt_size_bound, the existing related ordinary aggregate checks as applicable, actual full package tests-target strict Clippy, format, full dependency direction and SSOT on the final fixed tree. Do not treat host-independent fixtures or a cross check as a real Windows execution. Preserve the initial failed lint record. Do not dispatch CI.",
+  "paths": [
+    "tests/ci/gate-plan-artifact/src/windows_native_runner.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Check the existing bounded observation projection and exact short circuit with the original lint and size regression.",
+      "evidence": [
+        "tests/ci/gate-plan-artifact/src/windows_native_runner.rs"
+      ]
+    }
+  ]
+}
