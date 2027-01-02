@@ -1,0 +1,53 @@
+{
+  "id": "guardrail-prospective-amendment-v1",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Independently reviewed one-time checker transition from actual develop c1aaa904914d1b8bd4bd5e5b2211a92c09feff66, unchanged baseline 4941bc76260c85b748c7460c10ec269f7bf4b501. Only guardrail.rs and guardrail/tests.rs. Preserve old original planned_first and canonical digest of all ordinary Decisions. Allow a prospective amendment only for nonempty unique existing regular source paths with unchanged mode, exact parent commit on first-parent line before accepted plan, explicit unique original independently accepted predecessor Decision at parent and its exact mode/blob and valid original planned_first and original proof/obligations. Preserve predecessor receipt bytes throughout parent to head, no pre-plan touch including merge or change-revert. Bind full obligations and amendment data in accepted plan shape; carry all original obligations without reduction; actual final content independently accepted. Do not allow new/deleted paths, Gate claims, retirement, scope corrections, privilege change, or arbitrary exception or history rewrite; existing required rows, proofs and gate admission checks unchanged. Old checker frozen and tested on actual parent; old checker cannot pass new schema/bytes and must not be represented otherwise. Independent source and content review of the exact candidate and comparison of original/new checker diagnostics, original and new ordinary regression tests including negative fixtures, fmt, strict Clippy, dependency and source policy; original unrelated red remains red. No baseline advance or new gate. Generic rule adds no historical Markdown dependency. No automatic approval, no claim of hosted or native release evidence.",
+  "paths": [
+    "crates/cockpit-verification/src/guardrail.rs",
+    "crates/cockpit-verification/src/guardrail/tests.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Verify the full before-and-after object bindings, reporting-only retention and preserved exact registered paths. Verify preserved original inventories and final regeneration with the existing SSOT and regression checks.",
+      "evidence": [
+        "crates/cockpit-verification/src/guardrail/tests.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs",
+        "crates/cockpit-cli/src/workspace_package_runner/progress.rs",
+        "tests/ci/gate-plan-artifact/src/windows_native_runner.rs",
+        "crates/cockpit-verification/src/bin/projection_boundary/configuration_ssot.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Separately record each ordinary regression, actual Linux diagnostic coverage and Windows native byte and directory observations. Prior local tests and static compatibility cannot settle the hosted failure or the original native duties.",
+      "evidence": [
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs",
+        "crates/cockpit-cli/src/workspace_package_runner/progress.rs",
+        "tests/ci/gate-plan-artifact/src/windows_native_runner.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Independently review exact old and new checker source and ordinary synthetic Git-history regressions, preserving all original duties and comparing real frozen-parent and candidate diagnostics without suppressing unrelated red items.",
+      "evidence": [
+        "crates/cockpit-verification/src/guardrail/tests.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "amendment": {
+    "parent": "c1aaa904914d1b8bd4bd5e5b2211a92c09feff66",
+    "predecessor": "joint-native-diagnostics-and-gate-retention-8064df91"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "92cba1c428019eb41c60d67b3825afc3241ec4b7cf4b650dfa02e0ccee9c764e",
+    "report": "sha256:5df107b270420ddbc7be4db76bd97ed7df6d48cf99ed26bab986c90bbf7b66e8"
+  }
+}
