@@ -1701,6 +1701,9 @@ pub(super) fn run_with_hosts(
                             index.counts["red"],
                             index.counts["unknown"]
                         );
+                        for row in human_status_index_rows(&index.items) {
+                            println!("{row}");
+                        }
                     }
                     return Ok(());
                 }
@@ -1799,6 +1802,15 @@ pub(super) fn run_with_hosts(
                     println!("{phase}: {}", snapshot.lifecycle_phase);
                     println!("{governance}: {}", snapshot.governance_state);
                     println!("{activity}: {}", snapshot.activity_health);
+                    let (summary, freshness) = human_status_evidence_lines(
+                        language,
+                        snapshot.source_digests.get("summary"),
+                        &snapshot.evidence_freshness.state,
+                    );
+                    if let Some(summary) = summary {
+                        println!("{summary}");
+                    }
+                    println!("{freshness}");
                     if let Some(observation) = snapshot
                         .completion_domains
                         .get("lastRemoteCleanupObservation")
@@ -2460,4 +2472,93 @@ pub(super) fn run_with_hosts(
         }
     }
     Ok(())
+}
+
+fn human_status_index_rows(
+    items: &[cockpit_protocol::WorkItemStatusIndexEntry],
+) -> impl Iterator<Item = String> + '_ {
+    items.iter().map(|item| {
+        format!(
+            "  - {}: {}",
+            item.work_item_id.escape_debug(),
+            item.governance_state.escape_debug()
+        )
+    })
+}
+
+fn human_status_evidence_lines(
+    language: &str,
+    summary: Option<&cockpit_core::Digest>,
+    freshness: &str,
+) -> (Option<String>, String) {
+    let (summary_label, freshness_label) = match language {
+        "zh" => ("状态报告的 Summary 摘要", "验证证据新鲜度"),
+        "ja" => ("状態が報告した Summary ダイジェスト", "検証証拠の鮮度"),
+        _ => (
+            "Summary digest reported by status",
+            "Verification evidence freshness",
+        ),
+    };
+    (
+        summary.map(|digest| format!("{summary_label}: {digest}")),
+        format!("{freshness_label}: {freshness}"),
+    )
+}
+
+#[cfg(test)]
+mod human_status_display_tests {
+    use super::{human_status_evidence_lines, human_status_index_rows};
+    use cockpit_core::Digest;
+    use cockpit_protocol::WorkItemStatusIndexEntry;
+
+    #[test]
+    fn status_index_rows_use_report_order_and_escape_each_field() {
+        let item = |id: &str, state: &str| WorkItemStatusIndexEntry {
+            work_item_id: id.into(),
+            governance_state: state.into(),
+            status_digest: Digest::sha256_bytes(b"status display fixture"),
+            status: None,
+            unknowns: Vec::new(),
+            diagnostics: Vec::new(),
+        };
+        let items = [
+            item("WI-Z", "yellow"),
+            item("WI-A\nexample", "unknown\tstate"),
+        ];
+        assert_eq!(
+            human_status_index_rows(&items).collect::<Vec<_>>(),
+            ["  - WI-Z: yellow", r"  - WI-A\nexample: unknown\tstate"]
+        );
+        assert!(human_status_index_rows(&[]).next().is_none());
+    }
+
+    #[test]
+    fn status_evidence_lines_use_reported_values_and_localized_labels() {
+        let digest = Digest::sha256_bytes(b"displayed Summary fixture");
+        for (language, summary_label, freshness_label) in [
+            (
+                "en",
+                "Summary digest reported by status",
+                "Verification evidence freshness",
+            ),
+            ("zh", "状态报告的 Summary 摘要", "验证证据新鲜度"),
+            (
+                "ja",
+                "状態が報告した Summary ダイジェスト",
+                "検証証拠の鮮度",
+            ),
+        ] {
+            assert_eq!(
+                human_status_evidence_lines(language, Some(&digest), "stale"),
+                (
+                    Some(format!("{summary_label}: {digest}")),
+                    format!("{freshness_label}: stale"),
+                )
+            );
+            assert_eq!(
+                human_status_evidence_lines(language, None, "unknown"),
+                (None, format!("{freshness_label}: unknown"))
+            );
+        }
+    }
 }
