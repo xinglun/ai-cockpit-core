@@ -669,6 +669,79 @@ fn parse_cargo_phases(stdout: &str, stderr: &str) -> ReportedCargoPhases {
     }
 }
 
+pub(crate) const WORKSPACE_PROFILE_CASE: &str =
+    "native_coverage_applies_worker_and_thread_profiles_to_the_written_report";
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum WorkspaceFixtureProfile {
+    Serial,
+    Minimum,
+    EmptyEnv,
+    Parallel,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum WorkspaceProfileAssertion {
+    ExitStatus,
+    StdoutEmpty,
+    StderrEmpty,
+    ReportPath,
+    ReportState,
+    Workers,
+    TestThreads,
+    GroupTimeout,
+    Spawned,
+    PeakConcurrency,
+    Executed,
+    ThreadMarker,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct WorkspaceProfileFailure {
+    fixture_profile: WorkspaceFixtureProfile,
+    assertion: WorkspaceProfileAssertion,
+}
+
+fn workspace_profile_failure(stdout: &str, case: &str) -> Option<WorkspaceProfileFailure> {
+    if case != WORKSPACE_PROFILE_CASE {
+        return None;
+    }
+    const HEADER: &str =
+        "---- native_coverage_applies_worker_and_thread_profiles_to_the_written_report stdout ----";
+    let mut blocks = stdout.lines().enumerate().filter(|(_, line)| {
+        line.strip_prefix("---- ")
+            .and_then(|header| header.split_whitespace().next())
+            == Some(case)
+    });
+    let (start, header) = blocks.next()?;
+    if header != HEADER || blocks.next().is_some() {
+        return None;
+    }
+    let mut markers = stdout
+        .lines()
+        .skip(start + 1)
+        .take_while(|line| !line.starts_with("---- ") && *line != "failures:")
+        .filter_map(|line| line.strip_prefix("COCKPIT_WORKSPACE_PROFILE_FAILURE:"));
+    let marker = markers.next()?;
+    if marker.len() > 48 || markers.next().is_some() {
+        return None;
+    }
+    let (profile, assertion) = marker.split_once(':')?;
+    Some(WorkspaceProfileFailure {
+        fixture_profile: WorkspaceFixtureProfile::deserialize(serde::de::value::StrDeserializer::<
+            serde::de::value::Error,
+        >::new(profile))
+        .ok()?,
+        assertion: WorkspaceProfileAssertion::deserialize(serde::de::value::StrDeserializer::<
+            serde::de::value::Error,
+        >::new(assertion))
+        .ok()?,
+    })
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct FailedTestObservation {
@@ -684,6 +757,8 @@ pub(crate) struct FailedTestObservation {
     pub(crate) cleanup_phase: Option<ReportedCleanupPhase>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) panic_position: Option<(u32, u16)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) workspace_profile_failure: Option<WorkspaceProfileFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) case_step: Option<CaseStepObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -711,6 +786,13 @@ pub(crate) fn failure_observation(stdout: &str, stderr: &str) -> FailedTestObser
         panic_position: reported_failed_case
             .as_deref()
             .and_then(|case| libtest::panic_position(stdout, case)),
+        workspace_profile_failure: reported_failed_case
+            .as_deref()
+            .filter(|case| {
+                phases.libtest_finished_ms.is_some()
+                    && libtest::panic_position(stdout, case).is_some()
+            })
+            .and_then(|case| workspace_profile_failure(stdout, case)),
         cleanup_phase: None,
         case_step: case_steps::observe(stdout, stderr, reported_failed_case.as_deref()),
         activation_io_failure: reported_failed_case
