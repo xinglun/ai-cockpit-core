@@ -25,5 +25,11 @@
   "contents": {
     "crates/cockpit-repository/src/registered_worktree_evidence.rs": "100644 0117e0a8c4bbbfefa59e4fd722d67bf952703d1c",
     "crates/cockpit-repository/src/outcome_render/render_tests.rs": "100644 1b53f6ada748271d50859ecf77b0649a2ec7bfdc"
+  },
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "f756b3f6d18314828527c7313ea3708b55aa459c8782bd8e7238d7775b45e1c2",
+    "report": "tests/ci/guardrail/reviews/audit-bounded-reader-outcome-independent-plan-95e391f5.md"
   }
 }
