@@ -1,0 +1,26 @@
+{
+  "id": "activation-prefix-existing-registry-path-4127f75",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective at fe8212e05c6bfdd038053c9022e4a29c39a3827e tree 368dfca84298cee4233b051d1492a67d53d471c0, before the first writes to both targets, which match the formal baseline. Keep the guardrail registered_proof predicate and its existing PROOF_REGISTRY directory unchanged. Its exact quoted formal path search cannot see the root binary declaration; the current ordered intake registry already refers to exactly one activationPublicationPrefix root. After independent prior approval carry all previously accepted sources and evidence in their original order to 4127f75f0542751496b99f37b6bff3214b5c122b tree 1c1117b5e70497e2ccfa7fb9017ab48e93c2f39a. Apply only overlay SHA-256 e7c8dd680b1a2485de20f6d2bd198553237335cbf9a0c4febfa987c0ad4067e1, moving the exact existing declaration into intake_proofs.rs and reusing the existing import. Exact carried preimages and postimages are tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs c17d68f9c3531550fa2a3385f29c2f00343fe1fc to 456e47593e9414d0f76d803dec08d95b1e1cd452; tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs 991cfec284172d583bbcdf0f66feb6bb7d8ec7c6 to 7e487837fea82c2bcc4f06e60916da1dd881c37d. Keep the single registration tuple, key and order, formal source path and bytes, positive theorem, designated negative and exact assertion, original four producer paths, BOUND_FILES and all existing selection and physical witnesses. The two actual proof phases on 4127f75 retain their real identity. On the fixed new tree check unique registry selection, full emitted proof inventory against the predecessor, existing activation registration and custody tests, formal phases as required, actual guardrail, dependency direction, SSOT, formatting and strict lint. Other native evidence remains separately pending. No hosted CI dispatch.",
+  "paths": [
+    "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
+    "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Move the unique value into the already authoritative registry without changing binding, ordering or physical duties.",
+      "evidence": [
+        "tests/ci/gate-plan-artifact/src/bin/cockpit-hci-formal.rs",
+        "tests/ci/gate-plan-artifact/src/bin/cockpit_hci_formal/intake_proofs.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Preserve the existing activationPublicationPrefix positive and designated negative on their existing registered source.",
+      "evidence": [
+        "crates/cockpit-repository/tests/formal/activation_publication_prefix.rs"
+      ]
+    }
+  ]
+}
