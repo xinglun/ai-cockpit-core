@@ -19,8 +19,8 @@ pub(crate) fn completed_linked_update(
 ) -> Option<Box<ProbeOutcomeSummary>> {
     with_read_only_observation(|| {
         let policy_path = root.join(PROFILE_POLICY_PATH);
-        let directory =
-            cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority()).ok()?;
+        let pinned = crate::legacy_closeout_source::PinnedRoot::open(root).ok()?;
+        let directory = pinned.directory().ok()?;
         let candidate = read_linked_profile_policy(root, &directory).ok()??;
         let git = GitRepository::discover(root).ok()?;
         let head = snapshot.head.as_deref()?;
@@ -61,6 +61,7 @@ pub(crate) fn completed_linked_update(
         {
             return None;
         }
+        pinned.require_current().ok()?;
         let current = ProbeOutcomeBinding {
             repository_id: contract.repository_id.clone(),
             work_item_id: contract.work_item_id.clone(),
