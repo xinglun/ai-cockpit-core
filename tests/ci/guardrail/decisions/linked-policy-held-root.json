@@ -1,0 +1,43 @@
+{
+  "id": "linked-policy-held-root",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Fresh independent prospective plan directly after actual usage implementation 20d59c53b62d669f2f05bba0b2298637dfb470a1 tree 3643b870d17fae3070d17e07098e274e76141037. The original usage/linked plans and previous source evidence at 946d7d7/c151034 remain historical, not new-tree acceptance. The actual current usage candidate is not content-accepted. Preserve the old quarantinedCloseUsage registration-location diagnostic as history; the separate canonical registration correction is independently content-accepted on 4db7c411, current actual checker and usage proof tests must verify it. Preserve current remaining source policy failures and original evidence. This plan affects only the unchanged linked policy source and its existing proof, neither of which overlaps the usage source or registration repair. In the existing linked project update outcome observation, use the already canonical checkout root from finish to retain one verified PinnedRoot for the two existing policy byte reads. Check root continuity after the second observation and before returning a completed probe. An unconfirmed root stays on the existing no-projection route. Keep policy, digests, observed Git relations, scope, errors returned to callers, permissions, and finish publication unchanged. No new filesystem authority, gate or write. Source a7e68cbc951f860d3cb43d4eeae0fc8577f12993 to 2da0cd9a27c96b2ebc050b982684ef6ca08bddfc; diff SHA-256 56b761e7f9e0695f3254d1ea0222818c0bfc1214cff45a9de16fff9ca28a1cc5. After independent prior review, run linked_declaration_is_enforced_at_finish_not_during_verification, existing probeOutcomePublication proof phases and fixed candidate strict checks.",
+  "paths": [
+    "crates/cockpit-repository/src/project_governance/linked_update.rs"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Review the existing canonical caller and retained root API, byte comparison, and optional publication point.",
+      "evidence": [
+        "crates/cockpit-repository/src/project_governance/linked_update.rs",
+        "crates/cockpit-repository/src/lifecycle/finish.rs"
+      ]
+    },
+    {
+      "kind": "verus_proof",
+      "reason": "Retain existing probeOutcomePublication input association and all phases.",
+      "evidence": [
+        "crates/cockpit-protocol/tests/formal/probe_outcome_publication.rs"
+      ]
+    },
+    {
+      "kind": "physical_witness",
+      "reason": "Run the existing isolated normal linked policy finish verification. Runtime real-host identity and other platforms remain separate.",
+      "evidence": [
+        "crates/cockpit-cli/tests/verify_rejected_route_parity.rs"
+      ]
+    }
+  ],
+  "gates": [],
+  "retiredGates": [],
+  "scopeCorrections": [],
+  "planRevision": null,
+  "contents": {},
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI scoped fresh plan review)",
+    "independentOfImplementer": true,
+    "contentDigest": "3434914e02f278742fd1584f4cdd3debf42efb16c077a8043517b618573ef0ce",
+    "report": "sha256:586942254e7ce27cfe22e9ea0229ec8289614aa18792caea97b986b9e353b237"
+  }
+}
