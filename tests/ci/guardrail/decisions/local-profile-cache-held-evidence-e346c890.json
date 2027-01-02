@@ -22,5 +22,11 @@
         "crates/cockpit-repository/tests/verification_attempts.rs"
       ]
     }
-  ]
+  ],
+  "acceptance": {
+    "reviewer": "OpenAI Codex (independent AI prospective review)",
+    "independentOfImplementer": true,
+    "contentDigest": "0d8f0acec6902c5f307b3d50f6b8ce87296f72b39ce4a3b5876aa5addf180ff6",
+    "report": "tests/ci/guardrail/reviews/local-profile-cache-held-evidence-independent-plan-0b327a16.md"
+  }
 }
