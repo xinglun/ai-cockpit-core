@@ -8,6 +8,9 @@ use std::{
 };
 use thiserror::Error;
 
+#[cfg(unix)]
+mod scoped_presence;
+
 const POLICY_PATH: &str = "crates/cockpit-cli/src/documentation_budget_policy.json";
 const WORKSPACE_COVERAGE_REGRESSION_COMMAND: [&str; 11] = [
     "cargo",
@@ -129,12 +132,159 @@ struct ProtectedRegression {
     entry_point: String,
 }
 
+enum ReadSetEntry {
+    File(u64),
+    Other,
+    Missing,
+}
+
+trait BudgetInputs {
+    fn entry(&self, root: &Path, relative: &str) -> io::Result<ReadSetEntry>;
+    fn text(&self, root: &Path, relative: &str) -> Result<String>;
+    fn guide(&self, path: &Path, relative: &str) -> Result<bool>;
+}
+
+struct PathInputs;
+
+impl BudgetInputs for PathInputs {
+    fn entry(&self, root: &Path, relative: &str) -> io::Result<ReadSetEntry> {
+        match fs::symlink_metadata(root.join(relative)) {
+            Ok(metadata) if metadata.file_type().is_file() => {
+                Ok(ReadSetEntry::File(metadata.len()))
+            }
+            Ok(_) => Ok(ReadSetEntry::Other),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(ReadSetEntry::Missing),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn text(&self, root: &Path, relative: &str) -> Result<String> {
+        read_normalized_text(&root.join(relative))
+    }
+
+    fn guide(&self, path: &Path, _: &str) -> Result<bool> {
+        Ok(path.is_file())
+    }
+}
+
+#[cfg(unix)]
+pub struct RuntimeBudgetBorrow<'a> {
+    pub root: &'a Path,
+    pub directory: &'a cap_std::fs::Dir,
+    pub validated: &'a fs::Metadata,
+}
+
+#[cfg(unix)]
+#[derive(Debug)]
+pub enum ScopedBudgetError {
+    Root(BudgetError),
+    Budget(BudgetError),
+}
+
+#[cfg(unix)]
+struct ScopedInputs<'a> {
+    directory: &'a cap_std::fs::Dir,
+}
+
+#[cfg(unix)]
+impl BudgetInputs for ScopedInputs<'_> {
+    fn entry(&self, _: &Path, relative: &str) -> io::Result<ReadSetEntry> {
+        use scoped_presence::Presence;
+        match scoped_presence::entry_presence(self.directory, Path::new(relative)) {
+            Presence::Present(metadata) if metadata.file_type().is_file() => {
+                Ok(ReadSetEntry::File(metadata.len()))
+            }
+            Presence::Present(_) => Ok(ReadSetEntry::Other),
+            Presence::ConfirmedAbsent => Ok(ReadSetEntry::Missing),
+            Presence::Unresolved(error) => Err(error),
+        }
+    }
+
+    fn text(&self, root: &Path, relative: &str) -> Result<String> {
+        let text = crate::documentation_reader::scoped_read::DocumentRead::borrow(self.directory)
+            .read_text(Path::new(relative))
+            .map_err(|source| BudgetError::File {
+                action: "read",
+                path: root.join(relative),
+                source,
+            })?;
+        Ok(crate::text_normalization::normalize_text_line_endings(
+            &text,
+        ))
+    }
+
+    fn guide(&self, _: &Path, relative: &str) -> Result<bool> {
+        use scoped_presence::Presence;
+        match scoped_presence::guide_presence(self.directory, Path::new(relative)) {
+            Presence::Present(observed) => Ok(observed.unwrap_or(false)),
+            Presence::ConfirmedAbsent => Ok(false),
+            Presence::Unresolved(source) => Err(BudgetError::File {
+                action: "inspect",
+                path: PathBuf::from(relative),
+                source,
+            }),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn confirm_pair(input: &RuntimeBudgetBorrow<'_>) -> Result<()> {
+    use cap_std::fs::MetadataExt as _;
+    use std::os::unix::fs::MetadataExt as _;
+    let paired = input.directory.dir_metadata().and_then(|opened| {
+        if input.validated.is_dir()
+            && opened.is_dir()
+            && (input.validated.dev(), input.validated.ino()) == (opened.dev(), opened.ino())
+        {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "source directory identity could not be confirmed",
+            ))
+        }
+    });
+    paired.map_err(|source| BudgetError::File {
+        action: "inspect",
+        path: input.root.to_path_buf(),
+        source,
+    })
+}
+
+#[cfg(unix)]
+fn conclude(
+    observed: Result<String>,
+    terminal: Result<()>,
+) -> std::result::Result<String, ScopedBudgetError> {
+    let report = observed.map_err(ScopedBudgetError::Budget)?;
+    terminal.map_err(ScopedBudgetError::Root)?;
+    Ok(report)
+}
+
+#[cfg(unix)]
+pub fn check_runtime_scoped(
+    input: RuntimeBudgetBorrow<'_>,
+) -> std::result::Result<String, ScopedBudgetError> {
+    confirm_pair(&input).map_err(ScopedBudgetError::Root)?;
+    let observed = BudgetMode::Runtime.policy(input.root).and_then(|policy| {
+        check_measured(
+            input.root,
+            BudgetMode::Runtime,
+            &policy,
+            &ScopedInputs {
+                directory: input.directory,
+            },
+            |relative| confirm_untracked(input.root, relative, false),
+        )
+    });
+    conclude(observed, confirm_pair(&input))
+}
+
 pub fn check(root: &Path, mode: BudgetMode) -> Result<String> {
     let policy = mode.policy(root)?;
     if mode == BudgetMode::ColdCompatibility {
         check_clean_measurement(&policy)?;
     }
-    check_measured(root, mode, &policy, |relative| {
+    check_measured(root, mode, &policy, &PathInputs, |relative| {
         confirm_untracked(root, relative, false)
     })
 }
@@ -151,7 +301,7 @@ pub fn check_exported_source(
     pinned.remaining()?;
     check_clean_measurement(&policy)?;
     pinned.confirm_budget_inputs(&policy)?;
-    let report = check_measured(root, mode, &policy, |relative| {
+    let report = check_measured(root, mode, &policy, &PathInputs, |relative| {
         pinned.confirm_undelivered(relative)
     })?;
     pinned.confirm_budget_inputs(&policy)?;
@@ -494,9 +644,10 @@ fn check_measured(
     root: &Path,
     mode: BudgetMode,
     policy: &DocumentationBudgetPolicy,
+    inputs: &impl BudgetInputs,
     confirm_omission: impl Fn(&str) -> Result<()>,
 ) -> Result<String> {
-    let (sizes, omitted) = measure_read_set_with(root, policy, confirm_omission)?;
+    let (sizes, omitted) = measure_read_set_with(root, policy, inputs, confirm_omission)?;
     let baseline_bytes = policy.baseline_bytes;
     let maximum_bytes = policy.maximum_bytes;
     let total = sizes.values().sum::<u64>();
@@ -509,8 +660,9 @@ fn check_measured(
         return Err(failure("the default read set did not shrink"));
     }
 
-    let ordinary =
-        read_normalized_text(&root.join("agents/skills/ordinary-work-item.md"))?.to_lowercase();
+    let ordinary = inputs
+        .text(root, "agents/skills/ordinary-work-item.md")?
+        .to_lowercase();
     for forbidden in &policy.ordinary_forbidden {
         if ordinary.contains(forbidden) {
             return Err(failure(format!(
@@ -620,10 +772,10 @@ fn check_measured(
         }
     }
 
-    let index = read_normalized_text(&root.join("agents/skills/README.md"))?;
+    let index = inputs.text(root, "agents/skills/README.md")?;
     for guide_id in &policy.guide_ids {
         let guide_path = root.join("agents/skills").join(format!("{guide_id}.md"));
-        if !guide_path.is_file() {
+        if !inputs.guide(&guide_path, &format!("agents/skills/{guide_id}.md"))? {
             return Err(failure(format!(
                 "missing task guide: {}",
                 guide_path.display()
@@ -659,7 +811,7 @@ fn measure_read_set(
     policy: &DocumentationBudgetPolicy,
     fixture: bool,
 ) -> Result<(BTreeMap<String, u64>, Vec<String>)> {
-    measure_read_set_with(root, policy, |relative| {
+    measure_read_set_with(root, policy, &PathInputs, |relative| {
         confirm_untracked(root, relative, fixture)
     })
 }
@@ -689,16 +841,29 @@ fn confirm_untracked(root: &Path, relative: &str, fixture: bool) -> Result<()> {
 fn measure_read_set_with(
     root: &Path,
     policy: &DocumentationBudgetPolicy,
+    inputs: &impl BudgetInputs,
     confirm_omission: impl Fn(&str) -> Result<()>,
 ) -> Result<(BTreeMap<String, u64>, Vec<String>)> {
     let mut sizes = BTreeMap::new();
     let mut omitted = Vec::new();
     for relative in &policy.read_set {
-        let path = Path::new(relative);
-        let full_path = root.join(path);
-        let metadata = match fs::symlink_metadata(&full_path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        let entry = inputs
+            .entry(root, relative)
+            .map_err(|source| BudgetError::File {
+                action: "inspect",
+                path: Path::new(relative).to_path_buf(),
+                source,
+            })?;
+        match entry {
+            ReadSetEntry::File(size) => {
+                sizes.insert(relative.to_string(), size);
+            }
+            ReadSetEntry::Other => {
+                return Err(failure(format!(
+                    "read-set entry is not a regular file: {relative}"
+                )));
+            }
+            ReadSetEntry::Missing => {
                 if relative != &policy.optional_generated_file {
                     return Err(failure(format!(
                         "required read-set entry is missing: {relative}"
@@ -706,22 +871,8 @@ fn measure_read_set_with(
                 }
                 confirm_omission(relative)?;
                 omitted.push(relative.to_string());
-                continue;
             }
-            Err(source) => {
-                return Err(BudgetError::File {
-                    action: "inspect",
-                    path: path.to_path_buf(),
-                    source,
-                });
-            }
-        };
-        if !metadata.file_type().is_file() {
-            return Err(failure(format!(
-                "read-set entry is not a regular file: {relative}"
-            )));
         }
-        sizes.insert(relative.to_string(), metadata.len());
     }
     Ok((sizes, omitted))
 }
@@ -880,5 +1031,166 @@ mod deadline_tests {
         let late = early + Duration::from_secs(1);
         assert_eq!(effective_deadline(early, late), early);
         assert_eq!(effective_deadline(late, early), early);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use cap_std::fs::Dir;
+    use std::os::unix::fs::symlink;
+
+    fn fixture() -> (tempfile::TempDir, PathBuf) {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let policy = BudgetMode::Runtime.policy(&source).unwrap();
+        let guides = policy
+            .guide_ids
+            .iter()
+            .map(|id| format!("agents/skills/{id}.md"));
+        for relative in policy.read_set.iter().cloned().chain(guides).chain(
+            [
+                "docs/reference/agent-workflow.md",
+                "tests/ci/repository_gate_manifest.json",
+            ]
+            .map(String::from),
+        ) {
+            let target = root.join(&relative);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            if relative == policy.optional_generated_file {
+                fs::write(target, b"{}").unwrap();
+            } else {
+                fs::copy(source.join(&relative), target).unwrap();
+            }
+        }
+        (tmp, root)
+    }
+
+    fn scoped(root: &Path) -> std::result::Result<String, ScopedBudgetError> {
+        let validated = fs::metadata(root).unwrap();
+        let directory = Dir::from_std_file(fs::File::open(root).unwrap());
+        check_runtime_scoped(RuntimeBudgetBorrow {
+            root,
+            directory: &directory,
+            validated: &validated,
+        })
+    }
+
+    fn rule(root: &Path) -> String {
+        match scoped(root) {
+            Err(ScopedBudgetError::Budget(BudgetError::Rule(message))) => message,
+            other => panic!("expected a rule failure, got {other:?}"),
+        }
+    }
+
+    fn unreadable(root: &Path) -> PathBuf {
+        match scoped(root) {
+            Err(ScopedBudgetError::Budget(BudgetError::File {
+                action: "inspect",
+                path,
+                ..
+            })) => path,
+            other => panic!("expected an unresolved input, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scoped_report_matches_path_report() {
+        let (_tmp, root) = fixture();
+        let expected = check(&root, BudgetMode::Runtime).unwrap();
+        assert_eq!(scoped(&root).unwrap(), expected);
+        assert_eq!(check(&root, BudgetMode::Runtime).unwrap(), expected);
+    }
+
+    #[test]
+    fn mismatched_pair_reads_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let validated = fs::metadata(other.path()).unwrap();
+        let directory = Dir::from_std_file(fs::File::open(tmp.path()).unwrap());
+        let result = check_runtime_scoped(RuntimeBudgetBorrow {
+            root: tmp.path(),
+            directory: &directory,
+            validated: &validated,
+        });
+        assert!(matches!(
+            result,
+            Err(ScopedBudgetError::Root(BudgetError::File { action: "inspect", path, .. }))
+                if path == tmp.path()
+        ));
+    }
+
+    #[test]
+    fn first_budget_error_survives_the_final_check() {
+        assert!(matches!(
+            conclude(Err(failure("first")), Err(failure("terminal"))),
+            Err(ScopedBudgetError::Budget(BudgetError::Rule(message))) if message == "first"
+        ));
+        assert!(matches!(
+            conclude(Ok("report".into()), Err(failure("terminal"))),
+            Err(ScopedBudgetError::Root(BudgetError::Rule(message))) if message == "terminal"
+        ));
+    }
+
+    #[test]
+    fn confirmed_absence_and_entry_kind_keep_their_rules() {
+        let (_tmp, root) = fixture();
+        let generated = root.join(".ai/agent-interface.json");
+        fs::remove_file(&generated).unwrap();
+        assert!(
+            git_at(&root, true)
+                .args(["init", "--quiet"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert_eq!(
+            scoped(&root).unwrap(),
+            check(&root, BudgetMode::Runtime).unwrap()
+        );
+        symlink("../AGENTS.md", &generated).unwrap();
+        assert_eq!(
+            rule(&root),
+            "read-set entry is not a regular file: .ai/agent-interface.json"
+        );
+        fs::remove_file(root.join("AGENTS.md")).unwrap();
+        assert_eq!(rule(&root), "required read-set entry is missing: AGENTS.md");
+    }
+
+    #[test]
+    fn unresolved_entry_is_not_absent() {
+        let (tmp, root) = fixture();
+        fs::rename(root.join(".ai"), tmp.path().join("outside")).unwrap();
+        symlink(tmp.path().join("outside"), root.join(".ai")).unwrap();
+        assert_eq!(unreadable(&root), Path::new(".ai/README.md"));
+    }
+
+    #[test]
+    fn guide_outcomes_and_total_keep_their_rules() {
+        let (tmp, root) = fixture();
+        let policy = BudgetMode::Runtime.policy(&root).unwrap();
+        let guide_id = policy
+            .guide_ids
+            .iter()
+            .find(|id| !policy.read_set.contains(&format!("agents/skills/{id}.md")))
+            .unwrap();
+        let relative = format!("agents/skills/{guide_id}.md");
+        let guide = root.join(&relative);
+        let missing = format!("missing task guide: {}", guide.display());
+        fs::remove_file(&guide).unwrap();
+        assert_eq!(rule(&root), missing);
+        fs::create_dir(&guide).unwrap();
+        assert_eq!(rule(&root), missing);
+        fs::remove_dir(&guide).unwrap();
+        fs::write(tmp.path().join("outside.md"), b"guide").unwrap();
+        symlink(tmp.path().join("outside.md"), &guide).unwrap();
+        assert_eq!(unreadable(&root), Path::new(&relative));
+        fs::write(
+            root.join("AGENTS.md"),
+            vec![b'x'; policy.maximum_bytes as usize + 1],
+        )
+        .unwrap();
+        assert!(rule(&root).starts_with("ordinary default read set grew beyond the budget: "));
     }
 }
