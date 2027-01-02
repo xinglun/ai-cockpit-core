@@ -1,0 +1,38 @@
+{
+  "id": "pure-business-and-observed-targets-066f9c1b",
+  "baseline": "4941bc76260c85b748c7460c10ec269f7bf4b501",
+  "requirement": "Prospective joint plan anchored at 18d9da87840f863e6451fa1d66daabe9da9f6e48, tree 7cf3bfd80c62fc2a6690ed9147327cc958f9c474. The four target preimages exactly match the formal baseline. Carry the previously implemented sources in their original order through accepted tree 066f9c1b1296e8795cbbd50cf56cf5b2ef9cda92 and preserve the earlier valid prior anchors, review records, evidence identity and all open duties. The first originally changed observation path follows this parent and the structure paths follow later. Apply the joint overlay only after obtaining all four carried preimages. The exact rustfmt-checked unified diff SHA-256 is bdf33a62355562f3d115e031d16461b105e2a788a9442104daf665e57b9a8733. Run the existing dependency direction visitor across the actual Core and Protocol Rust production source roots, currently 38 and 23 files. Reuse its regular-source check, syntax visitor and application entrypoint. Preserve inline test-only scope, local module declarations, existing narrow rules, pure data including path values, and current dependency directions. Check direct ambient file, process, environment and capability syntax and path observation, foreign interfaces and existing macro token checks. This syntax boundary does not establish whole-call-chain effect analysis. Extend only the existing dependency-direction Gate impact input patterns to the two source roots, preserving all original scheduling and checks. The attached observation uses only already executed ordinary test and bin targets with successful exits, complete libtest summary and existing report custody; keep the existing library projection, bounded names, earlier terminal classifications and the report limit. Retain eight KiB per target and a conservative shared sixty-four KiB budget; incomplete or omitted remains unknown. Publish only validated case names and target identifiers. Do not add another execution, selection inventory, Gate, retirement, original output or authority. After independent prior acceptance, validate the fixed candidate through existing dependency direction and impact selection, real production source scans, existing ordinary Core and Protocol data tests, pure syntax unit tests, existing workspace normal reports and synthetic complete, truncated, duplicate and budget-exhausted summaries, strict applicable Clippy, format, SSOT, the existing inventory generator and guardrail. Keep separately any real Linux native, leaf-only candidate scheduling and production effects not observed. Do not start hosted CI, change thresholds, or perform unauthorized filesystem or live authority operations.",
+  "paths": [
+    "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs",
+    "tests/ci/repository_gate_manifest.json",
+    "crates/cockpit-cli/src/workspace_package_runner.rs",
+    "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs"
+  ],
+  "scopeCorrections": [
+    "ci_dependency_direction"
+  ],
+  "obligations": [
+    {
+      "kind": "tcb_structure",
+      "reason": "Bind the two complete production source roots and their original dependency checks to the existing syntax and scheduling boundary, retaining existing protections and actual module custody.",
+      "evidence": [
+        "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs",
+        "crates/cockpit-verification/src/gate_plan.rs"
+      ]
+    },
+    {
+      "kind": "tcb_structure",
+      "reason": "Observe only complete ordinary execution receipts and bounded case names through the existing native diagnostic reporting path. Validate the original custody and unknown handling without inferring a real native run or Gate retirement.",
+      "evidence": [
+        "crates/cockpit-cli/src/workspace_package_runner.rs",
+        "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs"
+      ]
+    }
+  ],
+  "contents": {
+    "crates/cockpit-verification/src/bin/projection_boundary/module_direction.rs": "100644 bdd1f618879c888a05e2f77cefebb9fd31e84850",
+    "tests/ci/repository_gate_manifest.json": "100644 e82a9a982e7bd123f5152a778b8521fe2b4977d0",
+    "crates/cockpit-cli/src/workspace_package_runner.rs": "100644 0a46f12eac5399a5c2b25f97dd53ca62ed0fecc2",
+    "crates/cockpit-cli/src/local_repository_gates/hosted/diagnostic.rs": "100644 7faee4bea5411120908f7a2eca4b8fbab8b9bcaa"
+  }
+}
