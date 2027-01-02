@@ -255,7 +255,6 @@ pub(super) fn load_history_with_predecessor(
         }
     }
 
-    // Keep only the original journal handle alive after the first scan.
     #[cfg(unix)]
     let _journal = held.map(|(_, [_, _, journal])| journal);
 

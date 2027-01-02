@@ -2031,7 +2031,6 @@ fn admit_passed_target(id: &str, names: &str, remaining: usize) -> Option<usize>
     if !owned_failure::valid_id(id) || names.is_empty() || names.len() > 8192 {
         return None;
     }
-    // Account for both the name payload and the per-name and per-group JSON framing.
     remaining.checked_sub(4 * names.len() + id.len() + 192)
 }
 

@@ -19,8 +19,6 @@ fn same(a: &Metadata, b: &Metadata) -> io::Result<()> {
     }
 }
 
-// Native lookup determines name equivalence. A complete enumeration and a
-// second lookup on that same parent corroborate only a missing component.
 fn component(parent: &Dir, name: &OsStr) -> io::Result<Option<Metadata>> {
     let missing = match parent.symlink_metadata(name) {
         Ok(meta) => return Ok(Some(meta)),
@@ -77,8 +75,6 @@ fn inspect(root: &Dir, relative: &Path) -> io::Result<Option<Metadata>> {
             same(&initial, &root.dir_metadata()?)?;
             return Ok(Some(meta));
         }
-        // Resolve intermediate components from the original scope, retaining
-        // the actual parent handle for the next component's observation.
         let next = root.open_dir(&prefix)?;
         same(&next.dir_metadata()?, &root.metadata(&prefix)?)?;
         same(&meta, &root.symlink_metadata(&prefix)?)?;
@@ -114,8 +110,6 @@ pub(super) fn guide_presence(directory: &Dir, relative: &Path) -> Presence<io::R
         Presence::ConfirmedAbsent => return Presence::ConfirmedAbsent,
         Presence::Unresolved(error) => return Presence::Unresolved(error),
     };
-    // Only an independently observed ordinary entry can carry a known
-    // metadata error. A changed entry or failed scope check stays unresolved.
     let result = directory.metadata(relative);
     let confirmed = (|| {
         let current = inspect(directory, relative)?
