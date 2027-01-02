@@ -83,6 +83,31 @@ fn original_source_matches(requirement: &str, paths: &[String]) -> Option<usize>
     records.next().is_none().then_some(matches)
 }
 
+fn checksum_reference_matches(prose: &str) -> usize {
+    let mut tokens = prose
+        .split(|ch: char| {
+            ch.is_ascii_whitespace()
+                || matches!(
+                    ch,
+                    ':' | '=' | ',' | ';' | '.' | '`' | '(' | ')' | '[' | ']'
+                )
+        })
+        .filter(|token| !token.is_empty())
+        .peekable();
+    let mut matches = 0;
+    while let Some(token) = tokens.next() {
+        if (token.eq_ignore_ascii_case("sha-256") || token.eq_ignore_ascii_case("sha256"))
+            && let Some(digest) = tokens.peek()
+            && digest.len() == 64
+            && full_oid(digest)
+        {
+            matches += digest.matches("900").count();
+            let _ = tokens.next();
+        }
+    }
+    matches
+}
+
 fn source_object_matches(relative: &str, source: &str) -> Option<(usize, usize)> {
     let id = relative
         .strip_prefix("tests/ci/guardrail/decisions/")?
@@ -95,11 +120,22 @@ fn source_object_matches(relative: &str, source: &str) -> Option<(usize, usize)>
         return None;
     }
     let requirement = &decision.requirement;
-    let matches = if requirement.contains("\nOriginal sources:\n") {
-        original_source_matches(requirement, &decision.paths)?
+    let (prose, objects) = if let Some((prose, _)) = requirement.split_once("\nOriginal sources:\n")
+    {
+        (
+            prose,
+            original_source_matches(requirement, &decision.paths)?,
+        )
     } else {
-        prospective_object_matches(requirement, &decision.paths)
+        let prose = requirement
+            .rsplit_once(". Exact preimages: ")
+            .map_or(requirement.as_str(), |(prose, _)| prose);
+        (
+            prose,
+            prospective_object_matches(requirement, &decision.paths),
+        )
     };
+    let matches = objects + checksum_reference_matches(prose);
     if matches == 0 || source.matches("\"requirement\"").count() != 1 {
         return None;
     }
@@ -592,6 +628,79 @@ mod tests {
             let (row, matches) = source_object_matches(path, &source).unwrap();
             let line = source.lines().nth(row).unwrap();
             assert_eq!(selected(line, matches).contains(&"time budget"), expected);
+        }
+    }
+
+    #[test]
+    fn decision_checksums_do_not_consume_actual_budget_tokens() {
+        let repo = tempfile::tempdir().unwrap();
+        let path = "tests/ci/guardrail/decisions/example.json";
+        let file = repo.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let checksum = format!("{}900{}", "a".repeat(30), "b".repeat(31));
+        let original = format!("100644 blob {}\tsrc/lib.rs", "a".repeat(40));
+        for (requirement, expected) in [
+            (
+                format!("Use SHA-256 {checksum}; keep original timeouts."),
+                false,
+            ),
+            (format!("Keep duration policy. sha256:{checksum}"), false),
+            (
+                format!("Use SHA256={checksum} with a budget of 900 seconds."),
+                true,
+            ),
+            (
+                format!("Use SHA-256 {checksum} with timeout-minutes."),
+                true,
+            ),
+            (
+                format!(
+                    "Use SHA-256 {} and keep original deadlines.",
+                    &checksum[..63]
+                ),
+                true,
+            ),
+            (
+                format!("Use SHA-256 {checksum}z and keep original deadlines."),
+                true,
+            ),
+            (
+                format!(
+                    "Use SHA-256 {} and keep original deadlines.",
+                    checksum.to_uppercase()
+                ),
+                true,
+            ),
+            (
+                format!("Keep the budget; ordinary identifier {checksum}."),
+                true,
+            ),
+            (
+                format!(
+                    "Use SHA-256 {} and keep original timeouts.",
+                    "9000".repeat(16)
+                ),
+                true,
+            ),
+            (
+                format!("Use SHA-256 {checksum} and keep budgets.\nOriginal sources:\n{original}"),
+                false,
+            ),
+        ] {
+            let decision = serde_json::to_string_pretty(&serde_json::json!({
+                "id": "example", "baseline": "a".repeat(40), "requirement": requirement,
+                "paths": ["src/lib.rs"], "obligations": []
+            }))
+            .unwrap();
+            fs::write(&file, decision).unwrap();
+            assert_eq!(
+                snapshot(repo.path())
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry.family == "time budget"),
+                expected,
+                "{requirement}"
+            );
         }
     }
 
