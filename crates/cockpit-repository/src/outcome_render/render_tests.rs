@@ -880,6 +880,45 @@ fn human_renderer_preserves_blockers_and_unknowns_in_summary() {
 }
 
 #[test]
+fn human_outcome_unknowns_keep_order_and_empty_text_in_three_languages() {
+    use super::{OutcomeRenderView, render_human_outcome_with_view};
+
+    let mut fixture = input(HumanDecisionProjection::Missing, false);
+    for (language, heading, empty) in [
+        ("en", "Unknowns", "Not recorded"),
+        ("zh", "未知项", "未记录"),
+        ("ja", "不明点", "未記録"),
+    ] {
+        for view in [OutcomeRenderView::Summary, OutcomeRenderView::Full] {
+            fixture.outcome.unknowns = vec!["fixture-unknown-a".into(), "fixture-unknown-z".into()];
+            fixture.outcome.human_benefit_report.unknowns.clear();
+            let ordered = render_human_outcome_with_view(&fixture, language, view);
+
+            fixture.outcome.unknowns.reverse();
+            fixture.outcome.human_benefit_report.unknowns =
+                vec!["fixture-unknown-z".into(), "fixture-unknown-a".into()];
+            let repeated = render_human_outcome_with_view(&fixture, language, view);
+            assert_eq!(repeated, ordered, "{language}");
+            assert!(
+                repeated.contains("- fixture-unknown-a\n- fixture-unknown-z"),
+                "{language}: {repeated}"
+            );
+
+            fixture.outcome.unknowns.clear();
+            fixture.outcome.human_benefit_report.unknowns.clear();
+            let absent = render_human_outcome_with_view(&fixture, language, view);
+            assert!(!absent.contains("fixture-unknown-"), "{language}: {absent}");
+            if matches!(view, OutcomeRenderView::Full) {
+                assert!(
+                    absent.contains(&format!("\n{heading}\n- {empty}\n")),
+                    "{language}: {absent}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn superseded_history_is_not_rendered_as_current_failure() {
     let mut input = input(HumanDecisionProjection::Missing, false);
     input.outcome.historical_status = Some("superseded".into());
