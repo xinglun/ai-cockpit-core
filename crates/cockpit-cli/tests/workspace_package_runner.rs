@@ -26,6 +26,7 @@ use tempfile::TempDir;
 fn fixture_runtime() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ai-cockpit"));
     local_test_environment::isolate(&mut command);
+    command.env_remove("CARGO_TARGET_DIR");
     command
 }
 
@@ -478,6 +479,7 @@ fn cargo_workspace(test_body: &str, build_script: Option<&str>) -> (TempDir, Pat
     }
     let lock = Command::new("cargo")
         .args(["generate-lockfile", "--offline"])
+        .env_remove("CARGO_TARGET_DIR")
         .current_dir(&repository)
         .output()
         .expect("generate fixture lockfile");
@@ -488,6 +490,7 @@ fn cargo_workspace(test_body: &str, build_script: Option<&str>) -> (TempDir, Pat
     );
     let metadata = Command::new("cargo")
         .args(["metadata", "--locked", "--format-version", "1", "--no-deps"])
+        .env_remove("CARGO_TARGET_DIR")
         .current_dir(&repository)
         .output()
         .expect("read fixture metadata");

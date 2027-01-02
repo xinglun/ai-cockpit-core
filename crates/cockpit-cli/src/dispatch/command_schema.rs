@@ -784,7 +784,7 @@ pub(super) struct AuditQueryArgs {
     #[arg(help = "Inclusive lower timestamp bound for the audit query")]
     #[arg(long)]
     pub(super) from: Option<String>,
-    #[arg(help = "Inclusive upper timestamp bound for the audit query")]
+    #[arg(help = "Exclusive upper timestamp bound for the audit query")]
     #[arg(long)]
     pub(super) to: Option<String>,
     #[arg(help = "Filter by reported model label; the label remains a caller claim")]
