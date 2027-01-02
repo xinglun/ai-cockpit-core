@@ -211,8 +211,10 @@
   "gates": [],
   "retiredGates": [],
   "scopeCorrections": [],
-  "planRevision": null,
-  "contents": {},
+  "planRevision": "9589c9f099ae18f26cf836bcd6b25363ce76c393",
+  "contents": {
+    "crates/cockpit-repository/src/documentation_status.rs": "100644 cab0e506a72e67cb098b607adb278bc822ef791a"
+  },
   "amendment": {
     "parent": "904c6d1a1380d05e60aecc38a8c63c64846a8b53",
     "predecessor": "joint-9939293-repository",
@@ -225,9 +227,9 @@
     }
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "98a798066183cb8a81436d1b26ffdf90652a27bc6548e212a4e6a8b683dce2ae",
-    "report": "sha256:3c4340e8e4439bdb9498aabd09cb11d806aaf9d6b1018d5ab8cb87f7580daa65"
+    "contentDigest": "8820f4190fe793e92c8fc55f7c3acc0f696aaba5dc5d412425308396b439a770",
+    "report": "sha256:09daf739788dbd1b0cca1e6232a6cdee1e9d1f807c0c30efcbad8b8d1b51688c"
   }
 }

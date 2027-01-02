@@ -36,16 +36,18 @@
   "gates": [],
   "retiredGates": [],
   "scopeCorrections": [],
-  "planRevision": null,
-  "contents": {},
+  "planRevision": "9589c9f099ae18f26cf836bcd6b25363ce76c393",
+  "contents": {
+    "crates/cockpit-repository/src/registered_worktree_evidence/projection_read.rs": "100644 25928b8c02c67af0f24ed74d2c190f379dc38285"
+  },
   "amendment": {
     "parent": "904c6d1a1380d05e60aecc38a8c63c64846a8b53",
     "predecessor": "file-size-project-config-held-root-011fff72"
   },
   "acceptance": {
-    "reviewer": "OpenAI Codex (independent AI prospective plan review)",
+    "reviewer": "OpenAI Codex (independent AI scoped content review)",
     "independentOfImplementer": true,
-    "contentDigest": "c34da5aaf817c3eb4164a94733eba1a804e028dbeae4c21b66e03a00178f96e7",
-    "report": "sha256:3c4340e8e4439bdb9498aabd09cb11d806aaf9d6b1018d5ab8cb87f7580daa65"
+    "contentDigest": "83a24dbef72d1161c6b8697aec416bd46860ebd8fa8a0d52350e9eee2d1857eb",
+    "report": "sha256:09daf739788dbd1b0cca1e6232a6cdee1e9d1f807c0c30efcbad8b8d1b51688c"
   }
 }
