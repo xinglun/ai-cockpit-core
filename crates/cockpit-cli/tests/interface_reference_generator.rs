@@ -95,6 +95,17 @@ fn generator_with_binary(repo: &Path, args: &[&str], binary: Option<&Path>) -> O
 }
 
 #[test]
+fn checked_in_command_references_match_the_built_interface() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = generator_with_binary(
+        &repo,
+        &["--check"],
+        Some(Path::new(env!("CARGO_BIN_EXE_ai-cockpit"))),
+    );
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
 fn check_is_read_only_and_write_replaces_only_the_generated_regions() {
     let root = tempdir().expect("temporary repository");
     let mut expected = Vec::new();
